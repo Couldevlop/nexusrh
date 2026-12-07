@@ -24,7 +24,17 @@ metadata:
       add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
     # ── Rate limiting (OWASP A06, DoS protection) ─────────────────────────────
     nginx.ingress.kubernetes.io/limit-rps: "30"
-    nginx.ingress.kubernetes.io/limit-connections: "10"
+    # limit-connections est VOLONTAIREMENT ABSENTE. Avec HTTP/2, nginx compte
+    # chaque FLUX multiplexe comme une connexion : `limit_conn 10` refusait en
+    # 503 la majeure partie des chunks d'une page. Mesure du 07/12/2026 sur la
+    # production : 171 refus pour 224 succes sur /assets/ en 24 h (43 %
+    # d'echecs), journal du controleur « limiting connections by zone ».
+    # L'application etant decoupee en ~200 chunks, ouvrir /dashboard en reclame
+    # des dizaines d'un coup : au 11e, 503 → « Failed to fetch dynamically
+    # imported module » → ecran « Mise a jour de l'application » en boucle.
+    # http2_max_concurrent_streams vaut 128 : toute valeur inferieure peut
+    # couper un client legitime. La protection utile reste limit-rps ci-dessus
+    # (30 r/s, burst 150). Ne pas la remettre sans relire ce commentaire.
     # ── Proxy timeouts ────────────────────────────────────────────────────────
     nginx.ingress.kubernetes.io/proxy-connect-timeout: "10"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "60"

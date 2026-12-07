@@ -202,7 +202,7 @@ Désactiver `templates/secret.yaml` dans `Chart.yaml` et déployer une `External
 | **A07** Auth failures | JWT_SECRET injecté via K8s Secret (`stringData`), jamais ConfigMap |
 | **A10** SSRF | Egress NetworkPolicies limitées aux ports 5432/6379/9000/587/443 |
 | Headers HTTP | X-Frame-Options DENY, CSP, HSTS 1 an, X-Content-Type-Options, Referrer-Policy |
-| Rate limiting | `limit-rps: 30`, `limit-connections: 10` sur Ingress NGINX |
+| Rate limiting | `limit-rps: 30` (burst 150) sur Ingress NGINX. **`limit-connections` retiree le 07/12/2026** : en HTTP/2 nginx compte chaque flux comme une connexion, et `limit_conn 10` refusait 43 % des chunks en 503 — voir le commentaire dans `charts/nexusrh/values.yaml`. |
 | Quotas | LimitRange + ResourceQuota sur namespace |
 | Anti-affinité | PodAntiAffinity pour API et Web (HA multi-nœuds) |
 | PDB | PodDisruptionBudget sur API et Web (minAvailable: 1) |
