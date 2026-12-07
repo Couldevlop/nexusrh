@@ -37,21 +37,29 @@ Utilisateurs tenant (mots de passe → .credentials-local.md / SEED_DEMO_PASSWOR
   manager@sotra.ci    → manager (département Exploitation)
   employe@sotra.ci    → employee (lié à "Kouassi Coulibaly")
   dg@sotra.ci         → dg
+  mfa@sotra.ci        → hr_officer (MFA déjà enrôlée — secret TOTP dans .credentials-local.md)
+  raf.abidjan@sotra.ci → raf_site (périmètre Abidjan)
+  raf.bouake@sotra.ci  → raf_site (périmètre Bouaké)
 
-80 employés (noms ivoiriens réalistes) :
-  Exploitation    : 35 (chauffeurs, contrôleurs, chefs de ligne)
-  Maintenance     : 15 (mécaniciens, électriciens, techniciens)
-  Administration  : 15 (RH, comptabilité, juridique, informatique)
-  Direction       : 5 (DG, DAF, DRH, Chef exploitation, Chef maintenance)
-  Agents terrain  : 10 (guichetiers, agents sécurité)
+80 employés (noms ivoiriens réalistes) — source de vérité : SOTRA_DEPTS dans seed.ts :
+  Direction Générale      : 5   (DG, DGA, secrétariat, juridique)
+  Exploitation           : 30  (conducteurs, receveurs, contrôleurs, régulateurs)
+  Maintenance            : 15  (mécaniciens, carrossiers, électriciens auto)
+  Finance & Comptabilité : 8   (comptables, contrôle de gestion, DAF)
+  Ressources Humaines    : 5   (chargés RH, paie, formation, DRH)
+  Commercial & Marketing : 6
+  Informatique           : 6
+  Sécurité               : 5
 
-Salaires selon poste (FCFA brut mensuel) :
-  Chauffeur junior       : 150 000 – 200 000 FCFA
-  Chauffeur confirmé     : 200 000 – 280 000 FCFA
-  Contrôleur             : 120 000 – 180 000 FCFA
-  Technicien             : 200 000 – 350 000 FCFA
-  Cadre administratif    : 400 000 – 800 000 FCFA
-  Cadre supérieur / DRH  : 800 000 – 1 500 000 FCFA
+Salaires (FCFA brut mensuel) — fourchette PAR DÉPARTEMENT, tirée de SOTRA_DEPTS :
+  Direction Générale      : 300 000 – 600 000
+  Exploitation           :  80 000 – 180 000
+  Maintenance            :  90 000 – 200 000
+  Finance & Comptabilité : 120 000 – 280 000
+  Ressources Humaines    : 120 000 – 250 000
+  Commercial & Marketing : 100 000 – 220 000
+  Informatique           : 150 000 – 350 000
+  Sécurité               :  75 000 – 130 000
 
 Mobile Money enregistré par employé :
   50 % Wave · 30 % MTN MoMo · 20 % Orange Money (numéros CI fictifs cohérents)
@@ -97,7 +105,7 @@ mobile_money_payments :
 ### Tenant 2 — Cabinet Expertise CI SARL (validation isolation)
 
 ```
-slug        : cabinet-expertise | schema : tenant_cabinet_expertise
+slug        : cabinet-expertise-ci | schema : tenant_cabinet_expertise_ci
 Secteur     : Services (audit, conseil) | Taux AT CNPS : 2,00 %
 Ville       : Abidjan (Plateau)
 Plan        : starter | status : active
@@ -111,3 +119,85 @@ Utilisateurs (mots de passe → .credentials-local.md / SEED_DEMO_PASSWORD) :
 3 mois de bulletins CI complets
 Données absences, formations, frais : minimales mais fonctionnelles
 ```
+
+### Tenant 3 — OpenLab Consulting
+
+```
+slug        : openlab-consulting | schema : tenant_openlab_consulting
+Secteur     : Services | Taux AT CNPS : 2,00 % | Ville : Abidjan
+Plan        : business | status : active | thème violet #7C3AED
+Utilisateur : coulwao@gmail.com → admin
+```
+
+Tenant créé via le portail (il valide le parcours de création depuis le super_admin).
+
+### Tenant 4 — WOYAA SARL (scénario de paie joué en vrai)
+
+```
+slug : woyaa | schema : tenant_woyaa
+Secteur : conseil stratégique (services) → taux AT 2 % | Abidjan
+Effectif : 7 (CEO, DRH, RH Manager, directeur commercial, 3 agents de maîtrise)
+Utilisateurs : admin@woyaa.ci → admin · sec.self@woyaa.ci → employee (secrétaire, maternité)
+```
+
+Ce tenant n'est pas un jeu de données décoratif : les salaires sont donnés en **net** et le brut
+est trouvé par « gross-up » avec le **moteur réel** `calculatePayrollCI`. Hypothèses posées :
+célibataire sans enfant (crédit ITS = 0), aucune prime sauf mention.
+
+Deux événements y sont joués de bout en bout :
+- **congé maternité** de la secrétaire de direction à partir du 16/03/2026 (14 semaines = 98 j),
+  avec paiement des CP acquis jamais pris (ICP) sur le bulletin de mars ;
+- **accident du travail** de l'informaticien le 05/06/2026, arrêt de deux semaines.
+
+Son seed est **non bloquant** : un échec n'interrompt pas le reste du seed
+(`seedWoyaa({ drop: false })`, `catch` avec avertissement).
+
+Exécution isolée : `pnpm --filter @nexusrhci/api exec tsx src/scripts/scenario-woyaa.ts`
+
+---
+
+### Cabinet de recrutement — hors tenant
+
+Le cabinet **Talents CI** vit dans le schéma `platform` (tables `agency_*`) et accède aux tenants
+qu'il gère par **re-scoping de token**. L'insert `platform.agency_users` ne crée que **deux
+identifiants** : `owner@cabinet-talents.ci` (agency_owner) et `recruteur@cabinet-talents.ci`
+(agency_member), en `ON CONFLICT (email) DO UPDATE SET is_active = true` — **sans** réinitialiser
+le hash, donc un mot de passe cabinet changé survit au re-seed. `contact@` et
+`recrutement@cabinet-talents.ci` sont des adresses de contact / d'expédition, pas des comptes.
+Détail → `docs/GUIDE-CABINET-RECRUTEMENT.md`.
+
+---
+
+### Modules du cycle de vie des talents
+
+`seedTalentLifecycleBulk` (`apps/api/src/db/seed-talent-lifecycle.ts`) est appelé pour **SOTRA,
+Cabinet Expertise et OpenLab**. Il peuple les modules récents : disciplinaire, offboarding,
+climat social, plans de succession, référentiel de compétences, calibrage et mobilités —
+sans quoi ces pages s'ouvriraient vides.
+
+---
+
+### Comportement en production — préservation
+
+Le seed bascule en **mode préservation** quand **deux** conditions sont réunies :
+
+1. `NODE_ENV=production` **ou** `SEED_PRESERVE=true`, et
+2. au moins un des schémas de `TENANT_SCHEMAS` existe déjà.
+
+Dans ce cas : **aucun DROP, aucun re-seed** — comptes et données actifs intacts, migrations de
+schéma appliquées à la volée par `ensureSchemaMigrated`. Toute reprise de données passe par
+`apps/api/src/utils/schema-migrations.ts`, jamais par le seed.
+
+> ⚠ **Échappatoire explicite : `SEED_FORCE_RESET=true`** désactive la préservation, même en
+> production. Ce n'est donc pas une garantie absolue mais un garde-fou qu'on peut lever
+> délibérément. Le filet suivant est l'empreinte des identifiants prise avant/après le seed au
+> déploiement : tout écart déclenche un `rollout undo`
+> (voir `docs/MAINTENANCE.md` → Garde-fous du déploiement).
+
+### Commandes
+
+| Commande | Effet |
+|---|---|
+| `pnpm --filter api run db:seed` | Seed complet (platform + 4 tenants + cabinet) |
+| `pnpm --filter api run db:seed-pme-test` | Jeu de données PME de test |
+| `pnpm --filter api run db:migrate-tenants` | Migration des schémas tenants (`--dry-run` disponible) |

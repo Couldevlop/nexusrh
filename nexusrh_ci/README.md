@@ -12,28 +12,51 @@ Propulsé par **Claude AI** (Anthropic)
 
 | Conformité       | Détail                                                                 |
 | ---------------- | ---------------------------------------------------------------------- |
-| **CNPS 2024**    | Retraite 6,3% sal. / 7,7% pat. · PF 5,75% pat. · AT 2–5% selon secteur |
+| **CNPS 2024**    | Retraite 6,3 % sal. / 7,7 % pat. · PF 5 % pat. · Maternité 0,75 % pat. · AT 2–5 % selon secteur · **double plafond** : 75 000 (AT/PF/maternité) et 3 375 000 (retraite) |
 | **ITS / DGI**    | Réforme 2024 : barème 0–32% sur 100% du brut (sans abattement) · RICF par parts |
 | **SMIG**         | 75 000 FCFA / mois                                                     |
 | **Congés**       | 2,2 jours ouvrables / mois travaillé (Code du Travail CI, art. 25.1)  |
 | **DISA**         | Génération automatique (loi 99-477)                                    |
 | **e-CNPS**       | Export compatible plateforme e-CNPS · avant le 15/mois                 |
-| **Mobile Money** | Wave · MTN MoMo · Orange Money CI · COFINA                             |
+| **Mobile Money** | Wave · MTN MoMo · Orange Money CI · COFINA · agrégateur CinetPay          |
+| **CMU**          | 1 000 F/mois/bénéficiaire, partagé 50/50 · conjoint sans emploi + 6 enfants  |
+| **Multi-pays**   | 16 packs législatifs : CI, Bénin, Togo, Burkina, Sénégal, Mali, Niger, Tchad, Nigeria, Ghana, Cameroun, Gabon, Congo, RCA, Guinée éq., Guinée-Bissau |
 | **OHADA**        | Contrats conformes droit OHADA                                         |
 | **FDFP**         | Module formation · contribution 0,4% masse salariale                   |
-| **Hébergement**  | Option souverain CI (conformité ARTCI)                                 |
+| **Hébergement**  | Fichiers stockés en `bytea` dans la base du tenant (pas de stockage objet) · déploiement sur cluster k3s |
 
 ---
+
+---
+
+## Modules
+
+29 modules activables **par tenant** (`platform.tenants.enabled_modules`). Tous actifs par
+défaut sauf la **vue DG 360°**, opt-in par le super_admin. Un module désactivé renvoie
+`403 { moduleDisabled: true }` côté API et disparaît de la sidebar.
+Source de vérité : `apps/api/src/services/tenant-modules.service.ts`.
+
+| Domaine | Modules |
+| ------- | ------- |
+| **Administration du personnel** | `contracts` · `absences` · `attendance` (badgeuse) · `expenses` · `discipline` · `offboarding` · `signature` |
+| **Paie & conformité** | `payroll` · `cnps` (CNPS/DISA/e-CNPS) · `mobile_money` · `sage` (interface amont-paie) · `classification` (4 niveaux de données) · `security` (SSO/SIEM) |
+| **Recrutement & marque employeur** | `recruitment` · `onboarding` · `interview_sim` (simulations d'entretien) · `employer_brand` |
+| **Talents & carrières** | `careers` · `training` (FDFP) · `competencies` · `calibration` (9-box) · `succession` · `mobility` · `climate` (climat social) · `org_chart` |
+| **Pilotage & intégrations** | `reporting` · `dg_view` (opt-in) · `ai` (assistant) · `integrations` (webhooks, clés API) |
+
+Les droits fins à l'intérieur d'un module sont pilotés par le module **habilitations**
+(grille fonction × action, périmètre siège/filiales, hors périmètre = 404).
 
 ## Démarrage rapide
 
 ```bash
 # 1. Infrastructure
-docker-compose up -d postgres redis meilisearch minio
+docker-compose up -d postgres redis meilisearch
 
 # 2. Variables d'environnement
 cp .env.example .env
-# Éditer .env : JWT_SECRET + ANTHROPIC_API_KEY
+# Éditer .env : DATABASE_URL + JWT_SECRET (≥ 32 car.) + ENCRYPTION_KEY (64 hex)
+# L'IA est optionnelle : MISTRAL_API_KEY / ANTHROPIC_API_KEY / AI_LOCAL_API_URL
 
 # 3. Dépendances + seed
 pnpm install
@@ -47,7 +70,7 @@ pnpm run dev
 | ------------- | -------------------------- |
 | Frontend      | http://localhost:3001      |
 | API + Swagger | http://localhost:4001/docs |
-| MinIO         | http://localhost:9003      |
+| Meilisearch   | http://localhost:7701      |
 
 ---
 
@@ -72,6 +95,10 @@ pnpm run dev
 | `rh@sotra.ci`        | hr_manager | `/dashboard`    |
 | `manager@sotra.ci`   | manager    | `/dashboard`    |
 | `employe@sotra.ci`   | employee   | `/mon-espace`   |
+| `chef.perso@sotra.ci` | hr_officer | `/dashboard`   |
+| `dg@sotra.ci`        | dg (vue 360°) | `/dashboard` |
+| `mfa@sotra.ci`       | hr_officer (MFA enrôlée) | `/dashboard` |
+| `raf.abidjan@sotra.ci` · `raf.bouake@sotra.ci` | raf_site (périmètre site) | `/dashboard` |
 
 ### Cabinet Expertise CI · thème bleu `#1D4ED8`
 
@@ -113,9 +140,9 @@ pnpm run dev
 
 | Domaine | Couverture |
 | ------- | ---------- |
-| **Tests automatisés** | **2022 tests verts** (Vitest) sur 61 fichiers — paie, recrutement, absences, contrats, employés, expenses, reporting, training, careers, mobile-money, IA assistant, CNPS, settings, référentiels, legal-watch, authentification (plugin + routes + MFA TOTP + forgot/reset password), cookie httpOnly + CSRF, **cabinet de recrutement** (login + activation de session + CRUD + isolation), **connectivité** (webhooks/clés API/connecteurs + SSRF), **garde de cloisonnement contexte-plateforme**, packs législatifs, workflows, security headers, golden fixtures paie  |
+| **Tests automatisés** | **427 fichiers de test** (Vitest) — 328 API, 72 web, 20 worker, 7 shared. Couvrent paie, recrutement, absences, contrats, employés, frais, reporting, formation, carrières, mobile money, assistant IA, CNPS, paramétrage, référentiels, veille réglementaire, authentification (plugin + routes + MFA TOTP + mot de passe oublié/réinitialisé + expiration), cookie httpOnly + CSRF, **cabinet de recrutement**, **connectivité** (webhooks / clés API / connecteurs + SSRF), **garde de cloisonnement contexte-plateforme**, habilitations RH, packs législatifs, workflows, en-têtes de sécurité, golden fixtures paie. Le compte exact de cas est donné par `pnpm test` — il n'est pas recopié ici pour ne pas dériver. |
 | **Transparence paie** | 4 axes livrés côté API : (1) bulletin explicable ligne-par-ligne (formule humaine + référence Code Travail/CNPS/DGI) via `GET /payroll/payslips/:id/transparency`, (2) **simulation what-if** via `POST /payroll/simulate` — calcul sans persistance, RBAC IDOR strict (employee = soi, manager = équipe), (3) diff mois-à-mois automatique (3 mois précédents dans la réponse transparency), (4) audit log de consultation. UI : `PaySlipTransparentModal.tsx` branché côté employé (`/mon-espace/bulletins`) et RH (`/payroll/payslips`) |
-| **Golden fixtures paie** | 28 cas type figés au franc CFA près (célibataire, marié + enfants, haut salaire, primes transport/ancienneté/rendement/ICP, congé maternité complet/partiel, maladie maintien 50%/75%/100%, AT avec jour J inclus/hors mois/1j sans IJSS, heures supp, avance, SMIG exact (cas limite), haut salaire 3 enfants, cumul prime+heures supp, tranche ITS intermédiaire pure, **cumul maximal 6 variableElements**, **plafond CNPS retraite exact 1 647 315 FCFA**) |
+| **Golden fixtures paie** | **41 cas type** figés au franc CFA près (célibataire, marié + enfants, haut salaire, primes transport/ancienneté/rendement/ICP, congé maternité complet/partiel, maladie maintien 50%/75%/100%, AT avec jour J inclus/hors mois/1j sans IJSS, heures supp, avance, SMIG exact (cas limite), haut salaire 3 enfants, cumul prime+heures supp, tranche ITS intermédiaire pure, **cumul maximal 6 variableElements**, **plafond CNPS retraite exact 3 375 000 FCFA** — fixture 41 ; la fixture 22 conserve l'ANCIEN plafond 1 647 315, périmé depuis le 01/01/2023, pour prouver la non-régression) |
 | **Non-régression bloquante** | Toute modification du moteur `calculatePayrollCI` qui fait varier un montant déclenche un échec CI explicite |
 | **Audit IA recrutement** | Chaque analyse de CV enregistre dans `audit_log` : utilisateur, modèle, score, signaux utilisés, note de risque démographique (OWASP A09) |
 | **Audit de biais** | Le moteur IA expose les signaux concrets ayant influencé chaque score et alerte explicitement si un signal démographique (école, région, prénom, genre, âge estimé) a pesé — différenciant majeur sur le marché Afrique francophone |

@@ -207,7 +207,13 @@ Opérateurs supportés :
   Wave          : API REST · /transfer · numéro +225 XXXXXXXX
   MTN MoMo      : USSD *133*166# (pour initiation) + API REST API
   Orange Money  : #144*453# + API Orange Money CI
-  COFINA        : API REST partenaire
+  COFINA        : API REST partenaire (mode de paiement côté employé)
+  CinetPay      : agrégateur — un seul contrat pour les trois opérateurs
+
+  Configuration PAR TENANT : table mobile_money_config (secrets chiffrés) + onglet Settings.
+  Les webhooks entrants sont authentifiés par HMAC (WAVE_WEBHOOK_SECRET,
+  MTN_MOMO_WEBHOOK_SECRET, ORANGE_MONEY_WEBHOOK_SECRET) ; sans secret, pas de confiance.
+  Les appels sortants utilisent `redirect: 'error'` (anti-SSRF par redirection).
 
 Table mobile_money_payments :
   id | tenantId | employeeId | amount (FCFA) | currency='XOF'
@@ -231,8 +237,57 @@ et synchronisée dès la reconnexion (PWA + Service Worker).
 
 ## ASSISTANT IA — LOGIQUE CALIBRÉE CI
 
+### Fournisseurs — trois, pas un
+
+`selectChatProvider` (`apps/api/src/services/ai-credentials.service.ts`) choisit dans cet ordre
+**exact** :
+
+1. le fournisseur **préféré** (`preferredProvider`) s'il a une clé — `mistral` puis `claude` ;
+2. sinon **Mistral** si une clé Mistral existe ;
+3. sinon **Claude** si une clé Claude existe ;
+4. sinon le **modèle local** (API compatible OpenAI, `AI_LOCAL_API_URL`) ;
+5. sinon `null` — l'IA est indisponible.
+
+⚠ Hors préférence explicite, **Mistral passe avant Claude**. La clé et le modèle sont
+configurables **par tenant** (chiffrés en base) ; les variables d'environnement ne servent que de
+repli plateforme. Le modèle local ne passe **jamais** devant une clé qui fonctionne.
+
+Le modèle auto-hébergé n'est pas présenté comme un service équivalent : il tourne chez
+l'exploitant, sans quota externe, et l'écran a le droit de le dire.
+
+### Outils (tool use) — l'IA lit les données du tenant
+
+`ai-tools.ts` expose des outils bornés par le rôle (`buildToolsForRole`) :
+`get_payroll_status`, `count_absences_today`, `get_pending_requests`, `get_headcount`,
+`get_employees_at_risk`, `get_recruitment_pipeline`. L'exécution est **côté serveur**
+(`executeAiTool`), dans le périmètre RH du demandeur (`apps/api/src/utils/hr-scope.ts`), avec masquage des données
+sensibles.
+
+Le masquage suit partout la même forme : `isMasked(await requestSensitiveCtx(request))`.
+`requestSensitiveCtx` **construit le contexte**, `isMasked` **décide** — au point de lecture.
+Garder cette séparation : déplacer la décision dans la construction du contexte la rendrait
+invisible sur les chemins qui lisent sans la demander.
+
+### Diffusion (SSE)
+
+Trois précautions, toutes dans `ai.routes.ts`, et toutes nées d'une coupure réelle :
+
+1. **`X-Accel-Buffering: no`** dans les en-têtes — sans quoi nginx accumule le flux et la
+   réponse n'arrive qu'une fois le modèle terminé.
+2. **Un commentaire SSE écrit tout de suite** (`: ouverture du flux`). `writeHead` n'écrit
+   **rien** sur la socket : en Node les en-têtes ne partent qu'au premier `write`. Tant que le
+   modèle n'a pas produit son premier mot, la passerelle ne voit aucun octet et coupe en 504.
+   Ce n'est pas une ligne `data:` : l'écran l'ignore, et une bascule de fournisseur reste
+   possible après lui.
+3. **Un signe de vie toutes les 10 s** (`: en cours`). Le délai de la passerelle s'applique
+   **entre deux lectures**, pas seulement au premier octet. Le minuteur est `unref()` : un
+   minuteur qui survit à la requête écrirait sur un flux clos.
+
+> Une bascule de fournisseur n'est honnête que tant que **rien** n'est parti au navigateur
+> (`texteEmis`). Après le premier mot, rejouer la requête collerait deux réponses bout à bout.
+
 ```
-streamChat(messages, context) : SSE via anthropic.messages.stream()
+streamChat(messages, context) : SSE (Claude, Mistral ou modèle local)
   System prompt CI :
     "Tu es un expert RH et droit social ivoirien. Tu connais parfaitement le Code du Travail
      de Côte d'Ivoire, la réglementation CNPS 2024, les barèmes ITS/DGI, le droit OHADA.
