@@ -40,17 +40,21 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
     nginx.ingress.kubernetes.io/limit-rps: "30"
-    # limit-connections est VOLONTAIREMENT ABSENTE. Avec HTTP/2, nginx compte
-    # chaque FLUX multiplexe comme une connexion : `limit_conn 10` refusait en
-    # 503 la majeure partie des chunks d'une page. Mesure du 07/12/2026 sur la
-    # production : 171 refus pour 224 succes sur /assets/ en 24 h (43 %
-    # d'echecs), journal du controleur « limiting connections by zone ».
-    # L'application etant decoupee en ~200 chunks, ouvrir /dashboard en reclame
-    # des dizaines d'un coup : au 11e, 503 → « Failed to fetch dynamically
-    # imported module » → ecran « Mise a jour de l'application » en boucle.
-    # http2_max_concurrent_streams vaut 128 : toute valeur inferieure peut
-    # couper un client legitime. La protection utile reste limit-rps ci-dessus
-    # (30 r/s, burst 150). Ne pas la remettre sans relire ce commentaire.
+    # Plafond de connexions par client. En HTTP/2, nginx compte chaque FLUX
+    # multiplexe comme une connexion, et http2_max_concurrent_streams vaut 128 :
+    # ce plafond doit donc rester AU-DESSUS de ce que demande un navigateur qui
+    # se comporte normalement. Il valait 10, et refusait en 503 la majeure
+    # partie des chunks de chaque page (mesure du 07/12/2026 en production :
+    # 171 refus pour 224 succes sur /assets/, soit 43 % d'echecs, et 42 refus
+    # dans UNE SECONDE pour un seul client — qui reclamait donc ~52 flux).
+    # 300 laisse passer plusieurs utilisateurs derriere une meme adresse (un
+    # bureau derriere un NAT : l'ingress tourne en externalTrafficPolicy Local,
+    # donc l'adresse reelle du client est la cle de la zone).
+    # Les fichiers statiques sont EXEMPTES via un Ingress separe (/assets, voir
+    # assetsAnnotations plus bas) : c'est la que la rafale est legitime, et ce
+    # chemin ne sert que des fichiers immuables, sans authentification ni
+    # ecriture. Ne pas redescendre ce plafond sans relire ce commentaire.
+    nginx.ingress.kubernetes.io/limit-connections: "300"
     nginx.ingress.kubernetes.io/add-base-url: "true"
     # WAF (OWASP CRS) : la règle 911100 restreint les méthodes HTTP à
     # GET/HEAD/POST/OPTIONS et bloque donc PUT/PATCH/DELETE (toutes les MAJ et
@@ -83,6 +87,24 @@ ingress:
     # reprend celle de l'amont quand il y en a une. Deux politiques présentes
     # s'appliquent par intersection — c'est la plus restrictive qui gagne, donc
     # sans risque d'affaiblissement.
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      more_clear_headers "X-Frame-Options" "X-XSS-Protection" "Strict-Transport-Security";
+      more_set_headers "X-Frame-Options: DENY";
+      more_set_headers "X-XSS-Protection: 0";
+      more_set_headers "Strict-Transport-Security: max-age=31536000; includeSubDomains; preload";
+
+  # Annotations de l'Ingress /assets (fichiers statiques versionnes).
+  # Identiques a celles ci-dessus, SAUF limit-connections, volontairement
+  # absente : c'est la rafale de chunks d'un chargement de page qui faisait
+  # tomber le plafond. limit-rps y reste applique.
+  assetsAnnotations:
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/limit-rps: "30"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "10"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/modsecurity-snippet: "SecRuleRemoveById 911100"
     nginx.ingress.kubernetes.io/configuration-snippet: |
       more_clear_headers "X-Frame-Options" "X-XSS-Protection" "Strict-Transport-Security";
       more_set_headers "X-Frame-Options: DENY";

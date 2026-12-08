@@ -40,4 +40,60 @@ spec:
                 name: api-svc
                 port:
                   number: {{ .Values.api.port }}
+---
+{{/*
+  Ingress SEPARE pour les fichiers statiques versionnes (/assets).
+
+  POURQUOI DEUX INGRESS. Les annotations d'ingress-nginx s'appliquent par
+  INGRESS, et les directives de limitation sont emises par LOCATION. Separer
+  /assets dans son propre Ingress est donc le seul moyen de garder un plafond
+  de connexions par client sur tout le reste (API, authentification, mutations)
+  tout en l'otant la ou la rafale est legitime.
+
+  CE QUE LA MESURE A MONTRE (production, 07/12/2026). Avec
+  `limit-connections: 10` sur l'ingress unique, 171 requetes /assets/ ont ete
+  refusees en 503 pour 224 servies — 43 % d'echecs — et le journal du
+  controleur comptait 42 refus dans UNE SECONDE pour un seul client : celui-ci
+  reclamait donc ~52 flux simultanes a lui seul. En HTTP/2 nginx compte chaque
+  flux multiplexe comme une connexion, et http2_max_concurrent_streams vaut
+  128. Un plafond global de 200, comme suggere par la revue automatique, ne
+  tiendrait que 3 a 4 utilisateurs derriere une meme adresse : insuffisant des
+  qu'un bureau est derriere un NAT, et l'ingress tourne en
+  externalTrafficPolicy: Local, donc l'adresse reelle du client est la cle.
+
+  CE QUE CELA NE DESARME PAS. /assets ne sert que des fichiers immuables au
+  nom hache (cache-control: public, immutable, max-age=31536000) : aucune
+  authentification, aucune ecriture, aucun parametre. `limit-rps` y reste
+  applique, et le plafond de connexions continue de proteger les chemins ou un
+  abus a un cout.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: nexusrh-ingress-assets
+  namespace: {{ $ns }}
+  labels:
+    {{- include "nexusrh.labels" . | nindent 4 }}
+  annotations:
+    cert-manager.io/cluster-issuer: {{ .Values.ingress.certIssuer | quote }}
+    {{- range $k, $v := .Values.ingress.assetsAnnotations }}
+    {{ $k }}: {{ $v | quote }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  tls:
+    - hosts:
+        - {{ .Values.global.domain }}
+      secretName: {{ .Values.ingress.tlsSecretName }}
+  rules:
+    - host: {{ .Values.global.domain }}
+      http:
+        paths:
+          - path: /assets
+            pathType: Prefix
+            backend:
+              service:
+                name: web-svc
+                port:
+                  number: {{ .Values.web.port }}
 {{- end }}
