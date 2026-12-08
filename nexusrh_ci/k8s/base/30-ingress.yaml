@@ -24,7 +24,14 @@ metadata:
       add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
     # ── Rate limiting (OWASP A06, DoS protection) ─────────────────────────────
     nginx.ingress.kubernetes.io/limit-rps: "30"
-    nginx.ingress.kubernetes.io/limit-connections: "10"
+    # Plafond de connexions par client. En HTTP/2 nginx compte chaque FLUX
+    # multiplexe comme une connexion (http2_max_concurrent_streams = 128) : ce
+    # plafond doit rester au-dessus de ce qu'un navigateur normal demande. Il
+    # valait 10 et refusait 43 % des chunks en 503 (mesure production du
+    # 07/12/2026 : 171 refus / 224 succes, et 42 refus en UNE seconde pour un
+    # seul client, qui reclamait donc ~52 flux). Le chart Helm exempte en outre
+    # /assets via un Ingress separe. Ne pas redescendre sans relire ceci.
+    nginx.ingress.kubernetes.io/limit-connections: "300"
     # ── Proxy timeouts ────────────────────────────────────────────────────────
     nginx.ingress.kubernetes.io/proxy-connect-timeout: "10"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "60"

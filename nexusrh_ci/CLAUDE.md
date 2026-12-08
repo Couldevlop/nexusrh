@@ -34,15 +34,30 @@ Tenant = entreprise isolée (schéma PostgreSQL dédié). Un **super_admin** gè
 
 ## STACK TECHNIQUE (NE PAS DÉVIER)
 
+> Versions réelles = les `package.json` (racine + quatre paquets). Ce bloc en est le reflet ;
+> en cas de doute c'est `package.json` qui tranche, jamais cette liste.
+
 ```
-Monorepo pnpm+Turborepo · React 18 + TS 5 + Vite 5 · shadcn/ui + Radix + Tailwind 3
-Framer Motion 11 · Zustand 4 + TanStack Query 5 · React Hook Form + Zod · React Router 6
-Backend Node 20 + Fastify 4 + TS · Drizzle ORM (PostgreSQL multi-schema) · PostgreSQL 16 + Redis 7
-IA @anthropic-ai/sdk (claude-sonnet-4-20250514) · Auth @fastify/jwt + oauth2 + otplib (MFA)
-PDF PDFKit + @react-pdf/renderer · Email Nodemailer + mjml · Files AWS SDK v3 (S3/MinIO, hébergeable CI)
-Search Meilisearch · Charts Recharts · i18n react-i18next (fr-CI) · Tests Vitest + Playwright
+Monorepo pnpm 9 + Turborepo 2 · React 18 + TS 5 + Vite 6 · shadcn/ui + Radix + Tailwind 3
+Framer Motion 11 · Zustand 4 + TanStack Query 5 · React Hook Form + Zod 4 · React Router 7
+Backend Node 20 + Fastify 5 + TS · Drizzle ORM (PostgreSQL multi-schema) · PostgreSQL 16 + Redis 7
+IA multi-fournisseurs : Mistral (`MISTRAL_API_KEY`), Claude (@anthropic-ai/sdk) et modèle LOCAL
+   compatible OpenAI (`AI_LOCAL_API_URL`, p. ex. Lucie-7B) — clé et modèle configurables PAR TENANT
+Auth @fastify/jwt 10 + oauth2 + otplib (MFA TOTP) · PDF PDFKit + pdf-lib · Email Nodemailer 10
+Fichiers : octets en `bytea` dans le schéma du tenant (CV, documents, contrats signés, logos, photos).
+   `@aws-sdk/client-s3` est DÉCLARÉ mais importé par AUCUN code applicatif : S3/MinIO n'est pas branché.
+Recherche juridique Meilisearch 1.10 (repli plein texte PostgreSQL) · Elasticsearch SUPPRIMÉ (014da80)
+Charts Recharts · i18n react-i18next — DEUX langues, `fr` et `en` (`apps/web/src/i18n/locales/`)
+Tests Vitest 4 + Playwright · Lint ESLint 10 (format plat), configuration UNIQUE à la racine
 CI/CD GitHub Actions + Docker · Jobs BullMQ · Mobile Money Wave/MTN/Orange · PWA (offline partiel)
 ```
+
+**Qualité** : `pnpm run lint` (ESLint 10, `eslint.config.mjs` racine, couvre les 4 paquets) ·
+`pnpm run typecheck` · `pnpm test`. La **règle n°2** ci-dessus est devenue mécanique :
+`@typescript-eslint/no-explicit-any` et `@typescript-eslint/ban-ts-comment` sont en `error`.
+`@ts-expect-error` reste permis **avec** justification (lui échoue quand l'erreur disparaît).
+`@typescript-eslint/no-unnecessary-type-assertion` est volontairement `off` : son autocorrection
+casse la compilation — ne jamais lancer `eslint --fix` à l'aveugle.
 
 ---
 
@@ -62,9 +77,29 @@ schema "tenant_<slug>" ← toutes les tables RH d'un client (isolées), ex. tena
 4. Le code applicatif n'écrit **JAMAIS** le nom du schema en dur
 5. `super_admin` = accès au schema `platform` uniquement (zéro donnée RH)
 
-**Tables `platform`** : `tenants` (slug, name, planType `trial|starter|business|enterprise|public_sector`, status, schemaName, maxUsers, maxEmployees, primaryColor, secondaryColor, logoUrl, sector, city, trialEndsAt…), `platform_users` (super_admin), `tenant_invitations`.
+**Tables `platform`** : `tenants` (slug, name, planType `trial|starter|business|enterprise|public_sector`, status, schemaName, maxUsers, maxEmployees, primaryColor, secondaryColor, logoUrl, sector, city, trialEndsAt, `enabled_modules` jsonb, `manager_scope` `direct|hierarchy`, `employee_contract_access`, `manager_contract_upload`…), `platform_users` (super_admin), `tenant_invitations`, tables des cabinets (`agency_*`).
 
-**Tables par tenant** : `users, employees, departments, legal_entities, contracts, payroll_rules, pay_periods, pay_slips, variable_elements, absence_types, absence_balances, absences, recruitment_jobs, applications, trainings, training_sessions, training_enrollments, expense_reports, expense_lines, career_skills, employee_skills, evaluations, hr_events, employee_documents, employee_photos, notifications, audit_log, refresh_tokens, workflow_configs, mobile_money_payments, cnps_declarations, disa_records`.
+**Tables par tenant** : socle `users, employees, departments, legal_entities, contracts, payroll_rules, pay_periods, pay_slips, variable_elements, absence_types, absence_balances, absences, recruitment_jobs, applications, trainings, training_sessions, training_enrollments, expense_reports, expense_lines, career_skills, employee_skills, evaluations, hr_events, employee_documents, employee_photos, notifications, audit_log, refresh_tokens, workflow_configs, mobile_money_payments, cnps_declarations, disa_records` — plus les tables des modules du cycle de vie des talents et de la conformité (`disciplinary_actions`, `offboarding_*`, enquêtes de climat, `succession_plans/_candidates`, `job_profiles`, `competency_framework`, `employee_competencies`, `mobility_requests`, sessions de calibrage, classification, signature, habilitations, badgeuse, simulations d'entretien…).
+
+> **La liste des tables n'est PAS la source de vérité** : chaque module crée les siennes dans
+> `apps/api/src/db/` (provisioning + migration paresseuse). Pour savoir ce qui existe, lire
+> `apps/api/src/db/provisioning.ts` et `apps/api/src/utils/schema-migrations.ts`, jamais cette
+> énumération.
+
+**Modules activables par tenant** — source de vérité : `MODULE_KEYS` dans
+`apps/api/src/services/tenant-modules.service.ts` (29 clés). `platform.tenants.enabled_modules`
+(jsonb) ne stocke que les **surcharges** ; un module absent prend son défaut. **Trois modules
+sont opt-in** (défaut `false`, activables par le super_admin) : `dg_view`, `attendance` et
+`interview_sim` ; tous les autres sont actifs par défaut (`MODULE_DEFAULTS`). L'application est faite par un hook `preHandler` global (`app.ts`)
+qui renvoie `403 { moduleDisabled: true }` ; le front masque en plus la sidebar (defense in depth,
+la vérité reste côté API — OWASP A01).
+
+```
+contracts · payroll · absences · expenses · recruitment · onboarding · training · careers · cnps
+mobile_money · reporting · integrations · ai · org_chart · discipline · offboarding · climate
+succession · competencies · calibration · mobility · classification · signature · security · sage
+dg_view (opt-in) · attendance (opt-in) · interview_sim (opt-in) · employer_brand
+```
 
 > `employee_photos` (PII, `UNIQUE(employee_id)`) est servie par `GET /employees/:id/photo` **authentifié** — **jamais** par `/public/brand/:id`, qui reste réservé aux **logos publics**. Les en-têtes de webhook sont chiffrés au repos (`integration_webhooks.headers_enc`).
 
@@ -80,7 +115,18 @@ hr_officer   → Saisie et consultation RH, pas de clôture paie ni suppression.
 manager      → Voit son équipe. Approuve absences/frais de ses subordonnés.
 employee     → Uniquement son propre espace self-service.
 readonly     → Consultation seule, aucune modification.
+dg           → Vue DG 360° (module `dg_view`, opt-in par tenant). Lecture agrégée.
+raf_site     → RAF de site/filiale (habilitations RH : périmètre limité à son ou ses sites).
 ```
+
+**Hors tenant — cabinets (`agency`)** : `agency_owner` / `agency_member` vivent dans le schéma
+`platform` (tables `agency_*`) et accèdent aux tenants qu'ils gèrent par **re-scoping de token**.
+Ce ne sont PAS des rôles de tenant : ne jamais les ajouter à la matrice ci-dessous.
+
+> La matrice ci-dessous est le **socle historique**. Les droits fins sont désormais pilotés par le
+> module **habilitations** (grille fonction × action par sous-groupe, fiche N+1/N+2, hors périmètre
+> = 404) : source de vérité `ROLE_DEFAULT_PERMISSIONS` (`apps/api/src/db/habilitations-bootstrap`),
+> pas ce tableau.
 
 | Module | admin | hr_mgr | hr_off | manager | employee | readonly |
 |---|---|---|---|---|---|---|
@@ -182,6 +228,14 @@ export const CI_LEGAL_CONSTANTS_2024 = {
 
 **Préavis** (décret n° 96-200 du 7/03/1996, art. 18.4 CT / art. 34 CCI ; source de vérité = `terminationRules` du pack CIV_2024) : catégories 1–5 payées au mois : ≤ 6 ans 1 mois · ≤ 11 ans 2 mois · ≤ 16 ans 3 mois · > 16 ans 4 mois ; catégories 1–5 non mensualisées : ≤ 6 mois 8 j · ≤ 1 an 15 j, puis comme ci-dessus ; 6e catégorie et au-delà (maîtrise, cadres) : ≤ 16 ans 3 mois · > 16 ans 4 mois.
 **Congés spéciaux** : maternité 14 sem. (6+8) · paternité 10j · deuil familial 3j.
+
+**Multi-pays — 16 packs législatifs.** `apps/api/src/services/legislation-packs.ts` est la source de
+vérité : `CIV-2024` (défaut), `BEN-2024`, `TGO-2024`, `BFA-2024`, `SEN-2024`, `MLI-2024`, `NER-2024`,
+`TCD-2024`, `NGA-2024`, `GHA-2024`, `CMR-2024`, `GAB-2024`, `COG-2024`, `CAF-2024`, `GNQ-2024`,
+`GNB-2024`. L'admin choisit un **pays** et le pack s'installe ; `getLegislationPack(code)` retombe
+sur `CIV_2024` pour un code inconnu. Attention : la clé du registre s'écrit avec un **tiret**
+(`'CIV-2024'`), l'export TypeScript avec un **souligné** (`CIV_2024`). SMIG, devise, préavis,
+barèmes, prime d'ancienneté et traitement des éléments variables se lisent du pack — **jamais** en dur.
 **Plafonds CNPS, barème ITS détaillé, taux AT par secteur, jours fériés CI 2024, DISA (Loi 99-477)** → `docs/reference/paie-mobile-money-ia.md`.
 
 `PLAN_DEFAULTS` (utilisé à la création de tenant — pièges #2) :
@@ -203,17 +257,21 @@ const PLAN_DEFAULTS = {
 2. **ITS — barème 2024 sur 100 % du brut imposable.** Plus d'abattement de 15 % (supprimé au 01/01/2024) et les cotisations CNPS salariales ne sont PAS déduites de l'assiette : `its_brut = barème(brut_imposable)` (0/16/21/24/28/32 %), PUIS `ITS = max(0, its_brut − RICF(parts))`. Ne jamais réintroduire l'ancien régime (abattement, tranches 1,5/5/10/15 %, crédits 5 500 + 3 000/6 000/9 000). `PLAN_DEFAULTS` (ci-dessus) toujours dans l'INSERT tenant.
 3. **FCFA entiers.** Colonnes PostgreSQL `integer`/`bigint`, jamais `numeric(10,2)`. Aucun centime sur les bulletins.
 4. **Mobile Money — numéros CI.** Format `+225 07…` (Wave/Orange) ou `+225 05…` (MTN). Valider `/^\+2250[57]\d{8}$/` avant tout virement.
-5. **Hébergement souverain CI.** `hosting_location: 'ci'` (public/banques) force S3/MinIO vers endpoint local CI. Jamais vers AWS US/EU.
+5. **Stockage des fichiers — en base, pas en objet.** Les fichiers (CV, documents salarié, contrats signés, logos, photos) sont stockés en `bytea` **dans le schéma du tenant**. `@aws-sdk/client-s3` reste déclaré dans `apps/api/package.json` mais **aucun code applicatif ne l'importe**, et aucune variable `S3_*` n'apparaît dans le schéma de `config.ts` : ne pas documenter MinIO/S3 comme un stockage actif, et ne pas y brancher de nouveau chemin sans décision explicite. Le service `minio` de `docker-compose.yml` n'est utilisé par aucun code. `HOSTING_LOCATION` n'est lu **nulle part** (vérifié toutes casses) : le basculement d'hébergement annoncé par l'ancienne documentation n'existe pas dans le code. L'application appelle en revanche des services externes (IA, SMTP, Mobile Money) — ne pas écrire que rien ne sort de l'infrastructure.
 6. **DISA — annuelle.** Générée en janvier pour l'année précédente (job BullMQ `disa-annual` le 5 janvier). Agrège les 12 bulletins de l'année.
 7. **findTenantAndUser.** Collecte TOUS les candidats puis compare le hash de chacun ; jamais retourner le premier tenant sans vérifier le mot de passe. Toujours passer le mot de passe en paramètre.
 8. **safeEval moteur paie.** N'injecte que les variables calculées — PAS les taux. Embarquer le taux numériquement : `BASE_RETRAITE * 0.063` (pas `* TAUX_CNPS_SAL`).
 9. **Congés — jours ouvrables.** Lundi→samedi inclus, hors fériés. `absence_types.calculation_mode = 'working_days'` pour le type CP. Pas de jours calendaires.
-10. **Jours fériés CI 2024** (pour le calcul congés) :
-```typescript
-const JOURS_FERIES_CI_2024 = ["2024-01-01","2024-04-01","2024-04-10","2024-05-01","2024-05-09",
-  "2024-05-20","2024-06-17","2024-07-07","2024-08-07","2024-08-15","2024-11-01","2024-11-15","2024-12-25"]
-// An, L.Pâques, Eid Al-Fitr, Travail, Ascension, L.Pentecôte, Tabaski, Mouloud, Fête Nat., Assomption, Toussaint, Paix, Noël
-```
+10. **Jours fériés CI — calculés, jamais une liste figée.** Source de vérité unique :
+    `joursFeriesCI(year)` de `@nexusrhci/shared/ci-holidays` (pure et déterministe), utilisée par
+    `absence-duration.service.ts` et `attendance.routes.ts`. Elle couvre les **dates fixes**
+    (01/01, 01/05, 07/08, 15/08, 01/11, 15/11, 25/12) et les **fêtes chrétiennes mobiles**
+    calculées à partir de Pâques. Les **fêtes musulmanes** (Aïd el-Fitr, Tabaski, Maouloud) suivent
+    le calendrier lunaire : elles ne sont PAS dans l'helper, et **aucune table de paramétrage ne les porte à ce jour**
+    (aucune table de fériés dans le provisioning) : elles ne sont donc pas comptées. L'en-tête de
+    l'helper les renvoie à un paramétrage par tenant/année — c'est une intention, pas un
+    mécanisme existant.
+    Ne jamais recopier une liste d'années en dur : elle serait fausse dès l'année suivante.
 
 > Moteur de paie pas-à-pas, rubriques préconfigurées, intégration Mobile Money, prompt IA → `docs/reference/paie-mobile-money-ia.md`.
 
@@ -223,21 +281,28 @@ const JOURS_FERIES_CI_2024 = ["2024-01-01","2024-04-01","2024-04-10","2024-05-01
 
 ```bash
 cd D:/OPENLAB/nexusrh/nexusrh_ci
-cp .env.example .env            # renseigner JWT_SECRET + ANTHROPIC_API_KEY au minimum
-docker-compose up -d postgres redis meilisearch minio   # postgres:5434 redis:6380 meili:7701 minio:9002/9003
+cp .env.example .env            # minimum : DATABASE_URL + JWT_SECRET (≥32 car.) + ENCRYPTION_KEY (64 hex)
+docker-compose up -d postgres redis meilisearch   # postgres:5434 · redis:6380 · meili:7701
 pnpm install
-pnpm --filter api run db:seed   # platform + super_admin + SOTRA (80 emp) + Cabinet Expertise (25 emp)
+pnpm --filter api run db:seed   # platform + super_admin + 4 tenants + cabinet Talents CI
 pnpm run dev
 ```
+
+> `ENCRYPTION_KEY` est **fatale en production** si absente (une API qui démarre sans pouvoir
+> chiffrer rend 500 à la première création d'employé). L'IA est optionnelle en local : sans
+> `MISTRAL_API_KEY` / `ANTHROPIC_API_KEY` / `AI_LOCAL_API_URL`, seul le module `ai` est inerte.
+> `docker-compose.yml` déclare aussi `minio`, `mailhog` et `elasticsearch` : **aucun n'est requis**
+> (S3 n'est pas branché, Elasticsearch a été supprimé du code).
 
 | Service | URL (ports décalés pour cohabiter avec /nexusrh) |
 |---|---|
 | Frontend | http://localhost:3001 |
 | API | http://localhost:4001 |
-| Swagger | http://localhost:4001/docs |
-| MinIO | http://localhost:9003 — `minioadmin` |
+| Swagger | http://localhost:4001/docs (hors production ; `ENABLE_DOCS=true` pour forcer) |
+| Meilisearch | http://localhost:7701 |
 
-`.env.example` complet → `docs/reference/env-example.md`.
+Variables d'environnement (obligatoires, échecs au démarrage, variables inertes) →
+`docs/reference/env-example.md`. Liste exhaustive → `apps/api/src/config.ts`.
 
 ---
 
@@ -261,12 +326,24 @@ pnpm run dev
 | `employe@sotra.ci` | employee | `/mon-espace` |
 | `dg@sotra.ci` | dg | `/dashboard` |
 | `mfa@sotra.ci` | hr_officer (MFA activé) | `/dashboard` |
+| `raf.abidjan@sotra.ci` · `raf.bouake@sotra.ci` | raf_site (périmètre site) | `/dashboard` |
 
 **Cabinet Expertise CI** (thème bleu `#1D4ED8`) :
 | Email | Rôle |
 |---|---|
 | `admin@cabinet-expertise.ci` | admin |
 | `employe2@cabinet-expertise.ci` | employee |
+
+**Autres tenants seedés** : `tenant_openlab_consulting` (OpenLab Consulting, plan business) et
+`tenant_woyaa`. Les 4 schémas seedés sont `tenant_sotra`, `tenant_cabinet_expertise_ci`,
+`tenant_openlab_consulting`, `tenant_woyaa` (`TENANT_SCHEMAS` dans `seed.ts`).
+
+**Cabinet de recrutement — hors tenant** (schéma `platform`, tables `agency_*`, accès par
+re-scoping de token) — **deux identifiants** seedés dans `platform.agency_users` :
+`owner@cabinet-talents.ci` (agency_owner) et `recruteur@cabinet-talents.ci` (agency_member).
+`contact@` et `recrutement@cabinet-talents.ci` figurent dans le seed comme adresses de contact /
+d'expédition, **pas** comme comptes de connexion. Détail →
+`docs/GUIDE-CABINET-RECRUTEMENT.md`.
 
 ---
 
@@ -278,14 +355,15 @@ pnpm run dev
 - [ ] Mobile Money : Wave + MTN + Orange (format +225, regex validée)
 - [ ] Modules CI : CNPS/DISA, OHADA contrats, FDFP formation
 - [ ] DISA agrégation annuelle (12 mois), génération janvier N+1
-- [ ] Jours fériés CI 2024 dans le calcul congés (jours ouvrables) · 2,2 j ouvrables / mois de service (CT art. 25.1)
+- [ ] Jours fériés via `joursFeriesCI(year)` (jamais une liste figée) · 2,2 j ouvrables / mois de service (CT art. 25.1)
 - [ ] `findTenantAndUser` passe le mot de passe ET itère tous les candidats
 - [ ] `max_users` / `max_employees` selon plan CI dans l'INSERT tenant
 - [ ] `ensureSchemaMigrated` dans chaque handler absences/expenses/careers
 - [ ] RBAC appliqué côté API (middleware) ET front (guards + sidebar)
-- [ ] Seed : 2 tenants (SOTRA 80 + Cabinet 25), zéro écran vide
-- [ ] PWA offline partiel · Ports décalés (4001/3001/5434/6380) · IA calibrée CI
-- [ ] Compilation vérifiée après chaque module majeur
+- [ ] Seed : 4 tenants (SOTRA 80 emp. + Cabinet Expertise 25 + OpenLab + Woyaa) + cabinet Talents CI, zéro écran vide
+- [ ] Module déclaré dans `MODULE_KEYS` si c'est un module activable, et masqué côté sidebar
+- [ ] PWA offline partiel · Ports décalés (4001/3001/5434/6380/7701) · IA calibrée CI
+- [ ] `pnpm run typecheck` ET `pnpm run lint` verts après chaque module majeur
 
 ---
 
@@ -306,7 +384,22 @@ Support NexusRH : WhatsApp +225 07 49 43 92 03 (wa.me/2250749439203) · waopron@
 | `docs/reference/specs-fonctionnelles.md` | Dashboards par rôle (détail), modules CI (CNPS/OHADA/Mobile Money/FDFP routes), portail super_admin + wizard, thématisation, ordre de génération, plans & tarification |
 | `docs/reference/paie-mobile-money-ia.md` | Conformité CI détaillée (CNPS/ITS/préavis prose), moteur de paie pas-à-pas, 16 rubriques préconfigurées, intégration Mobile Money, prompt assistant IA |
 | `docs/reference/seed.md` | Seed complet : SOTRA (80 emp, 480 bulletins, CNPS/DISA, Mobile Money) + Cabinet Expertise (25 emp) |
-| `docs/reference/env-example.md` | `.env.example` complet (DB, IA, SMTP, Mobile Money, feature flags) |
+| `docs/reference/env-example.md` | Variables d'environnement (DB, chiffrement, IA, SMTP, Mobile Money, recherche) |
+| `docs/MAINTENANCE.md` | Opérations : reset des mots de passe démo, re-seed, migration des schémas tenants, **rotation de `ENCRYPTION_KEY` à deux clés**, expiration des mots de passe, garde-fous de déploiement, veille réglementaire |
+| `docs/GUIDE-CABINET-RECRUTEMENT.md` | Cabinet de recrutement (acteur multi-tenant, re-scoping de token) |
+| `docs/referentiel-paie-afrique.md` | Référentiel paie Afrique (packs multi-pays) |
+
+**Sources de vérité dans le code** (à préférer à toute documentation) :
+
+| Sujet | Fichier |
+|---|---|
+| Modules activables | `apps/api/src/services/tenant-modules.service.ts` (`MODULE_KEYS`) |
+| Packs législatifs (16 pays) | `apps/api/src/services/legislation-packs.ts` |
+| Variables d'environnement | `apps/api/src/config.ts` (schéma Zod) |
+| Droits fins RH | `apps/api/src/db/habilitations-bootstrap.ts` |
+| Jours fériés CI | `packages/shared/src/ci-holidays.ts` |
+| Chiffrement + rotation | `packages/shared/src/crypto.ts` |
+| Schémas tenants | `apps/api/src/db/provisioning.ts`, `apps/api/src/utils/schema-migrations.ts` |
 
 ---
 

@@ -49,6 +49,26 @@ Un utilisateur qui a perdu son second facteur **et** ses codes de secours est bl
 
 > Identifiants de démo (mots de passe, secret TOTP, codes de secours) → **`nexusrh_ci/.credentials-local.md`**, fichier local non versionné. Aucune de ces valeurs ne doit apparaître dans `docs/`.
 
+### Expiration du mot de passe
+
+Politique **plateforme** (et non par tenant) : `password_max_age_days` dans
+`platform.platform_settings`, table **singleton**. **30 jours par défaut**
+(`apps/api/src/services/security-policy.service.ts`). Un mot de passe échu donne au login un
+token **restreint à `/auth/change-password`** et une redirection vers **`/change-password`** —
+page accessible aussi aux super_admin et aux cabinets.
+
+Prévention : un bandeau (`PasswordExpiryBanner`) apparaît à **J-7**, **J-2**, **J-1**, puis à
+l'**échéance** ; rien n'est affiché au-delà de 7 jours. Le palier « échu » n'est pas théorique :
+un token d'accès vit 7 jours et peut donc survivre à l'expiration. Des rappels par email sont
+envoyés par le worker (`apps/worker/src/jobs/password-expiry-notice.ts`).
+
+> **Piège.** `POST /auth/change-password` **périme la session courante** (révocation globale) :
+> la suite des appels rend 401. Tout formulaire intégré doit forcer la reconnexion.
+>
+> Un blocage général des connexions après une mise en production peut venir de cette politique
+> plutôt que du déploiement. Avant d'incriminer un rollout, vérifier les dates d'expiration —
+> et après chaque rollout, tester une connexion réelle. Voir `docs/MAINTENANCE.md`.
+
 ---
 
 ## DASHBOARDS PAR RÔLE (AFFICHAGE DIFFÉRENCIÉ — CRITIQUE)
@@ -176,6 +196,75 @@ GET /employees/:id/photo   → photo de l'employé — AUTHENTIFIÉ, RBAC align�
 - Stockage : table **tenant** `employee_photos` (et non plus `platform.brand_assets`, qui est un bucket **public et cross-tenant**).
 - `UNIQUE(employee_id)` + UPSERT → **une seule photo par employé** (le re-upload remplace, il n'empile plus).
 - `GET /public/brand/:id` reste en accès public mais **uniquement pour les logos** de tenant/cabinet. Toute doc ou tout code qui y sert encore une photo d'employé est **périmé**.
+
+---
+
+## MODULES — PRÉFIXES D'API ET PÉRIMÈTRE
+
+> Source de vérité : **`URL_PREFIX_TO_MODULE`** et `MODULE_KEYS` dans
+> `apps/api/src/services/tenant-modules.service.ts`. C'est cette carte — et non la liste des
+> `fastify.register(…, { prefix })` — qui décide quel préfixe d'URL relève de quel module.
+>
+> Un module désactivé renvoie `403 { moduleDisabled: true, module }` (hook `preHandler` global
+> de `app.ts`) et disparaît de la sidebar. **Trois exemptions** : requête non authentifiée (la
+> route gère son 401), contexte plateforme / `super_admin`, et webhooks signés
+> `/mobile-money/webhooks/*` (pas de JWT).
+>
+> Des préfixes exposés par `app.ts` ne sont **pas** dans la carte et échappent donc au hook :
+> `/approvals`, `/bank-transfer`, `/employees`, `/settings`, `/habilitations`, `/referentiels`,
+> `/agency`, `/platform/*`, `/public/*`.
+
+### Socle RH
+
+| Clé | Préfixe API | Objet |
+|---|---|---|
+| `contracts` | `/contracts` | Contrats OHADA ; proposition éditable RH vs PDF signé déposé |
+| `absences` | `/absences` | Congés et absences |
+| `attendance` | `/attendance` | Badgeuse / pointage, lien vers la paie (`payroll_link`) — **opt-in** |
+| `expenses` | `/expenses` | Notes de frais |
+| `payroll` | `/payroll`, `/payroll-workflow`, `/raf` | Moteur de paie CI, clôture, bulletins, impact 2023, préparation RAF |
+| `cnps` | `/cnps` | Déclarations CNPS, e-CNPS, DISA |
+| `mobile_money` | `/mobile-money` | Paiements Mobile Money (webhooks `/mobile-money/webhooks/*` **exemptés** du hook : pas de JWT) |
+| `recruitment` | `/recruitment` | Offres, candidatures, pré-tri de CV |
+| `onboarding` | `/onboarding` | Parcours d'intégration (kanban) |
+| `training` | `/training` | Formation et FDFP |
+| `careers` | `/careers` | Carrières, compétences, entretiens |
+| `reporting` | `/reporting` | Tableaux de bord et exports |
+| `integrations` | `/integrations` | Webhooks sortants (HMAC), clés API entrantes |
+| `ai` | `/ai` | Assistante IA (Mistral / Claude / modèle local) |
+
+### Cycle de vie des talents
+
+| Clé | Préfixe API | Objet |
+|---|---|---|
+| `org_chart` | `/org-chart` | Organigramme, **lecture seule dérivée** de `departments`/`employees` (zéro table) |
+| `discipline` | `/discipline` | Gestion disciplinaire / sanctions — donnée de **niveau 4**, accès RH restreint |
+| `offboarding` | `/offboarding` | Processus de sortie + solde de tout compte |
+| `climate` | `/climate` | Enquêtes de climat social — réponses confidentielles, résultats **agrégés** |
+| `succession` | `/succession` | Plans de succession et viviers de talents |
+| `competencies` | `/competencies` | Référentiel postes & compétences (taxonomie de Bloom 1–6) |
+| `calibration` | `/calibration` | Sessions de calibrage 9-box (performance × potentiel) |
+| `mobility` | `/mobility` | Mobilités : passerelles selon compétences + workflow de validation |
+| `interview_sim` | `/interview-sim` | Simulations d'entretien (interne self-service ; `/public/interview-sim` est public, hors hook) — **opt-in** |
+| `employer_brand` | `/employer-brand` | Marque employeur : attractivité, recrutement, rétention |
+
+### Conformité, sécurité, pilotage
+
+| Clé | Préfixe API | Objet |
+|---|---|---|
+| `classification` | `/classification` | Classification des données à **4 niveaux** (politique d'accès / export) |
+| `signature` | `/signature` | Signature électronique de documents RH (signataires + audit) |
+| `security` | `/security` | SSO/AD (OIDC, SAML, LDAP) + export SIEM — **admin du tenant uniquement** |
+| `sage` | `/sage` | Interface SAGE : export amont-paie CSV paramétrable, **complément** du moteur natif |
+| `dg_view` | `/dg` | Vue DG 360° — **opt-in**, activable seulement par le super_admin |
+
+### Habilitations RH — transverse (pas une clé de module)
+
+`/habilitations` expose quatre jeux de routes : **structure** (grille fonction × action par
+sous-groupe), **fiche** (habilitation d'un agent, chaîne N+1/N+2), **délégations**, et **piste
+d'audit** (export CSV, y compris les **causes de refus**). Hors périmètre = **404**, jamais 403 :
+l'existence d'une ressource hors périmètre ne doit pas fuiter. Le masquage des données sensibles
+est appliqué à la lecture.
 
 ---
 
