@@ -38,7 +38,6 @@
     "@fastify/rate-limit": "^10.3.0",
     "@fastify/swagger": "^9.9.5",
     "@fastify/swagger-ui": "^6.1.4",
-    "@fastify/websocket": "^11.3.0",
     "@nexusrhci/shared": "workspace:*",
     "bcryptjs": "^2.4.3",
     "bullmq": "^5.8.4",
