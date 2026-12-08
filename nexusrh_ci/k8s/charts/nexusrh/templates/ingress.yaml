@@ -75,7 +75,15 @@ metadata:
   labels:
     {{- include "nexusrh.labels" . | nindent 4 }}
   annotations:
-    cert-manager.io/cluster-issuer: {{ .Values.ingress.certIssuer | quote }}
+    {{/*
+      PAS d'annotation cert-manager ici, volontairement. Le Certificate
+      `nexusrh-tls` est POSSEDE par l'Ingress principal (ownerReference) et
+      porte les deux hotes, domaine applicatif et domaine d'API. Reclamer le
+      meme secret depuis un second Ingress annote, qui ne declare qu'un seul
+      hote, ferait reconcilier cert-manager sur un Certificate a un nom : le
+      certificat de api.* disparaitrait et TOUS les logins tomberaient. Cet
+      Ingress se contente de REFERENCER le secret existant dans son bloc tls.
+    */}}
     {{- range $k, $v := .Values.ingress.assetsAnnotations }}
     {{ $k }}: {{ $v | quote }}
     {{- end }}

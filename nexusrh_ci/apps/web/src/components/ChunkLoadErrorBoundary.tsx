@@ -26,8 +26,15 @@ interface Props { children: ReactNode }
  * Le drapeau porte déjà un horodatage — il n'était simplement jamais relu. Il
  * n'est désormais pris en compte que pendant FENETRE_ANTI_BOUCLE_MS : assez
  * pour empêcher une boucle de rechargements (deux échecs coup sur coup), trop
- * court pour qu'un incident passager condamne la session. Il est en outre
- * effacé dès que l'application a tenu quelques secondes sans erreur.
+ * court pour qu'un incident passager condamne la session.
+ *
+ * Cette expiration suffit, et il ne faut SURTOUT PAS y ajouter un minuteur qui
+ * effacerait le drapeau après quelques secondes de bon fonctionnement : un tel
+ * minuteur rouvrirait le droit au rechargement avant la fin de la fenêtre, et
+ * tout échec mettant plus longtemps que lui à se manifester — réseau lent,
+ * délai d'attente expiré — bouclerait indéfiniment : échec, rechargement,
+ * échec, sans que le repli s'affiche jamais. C'est le piege exact : la durée
+ * d'oubli doit Être la fenêtre anti-boucle, pas une valeur plus courte.
  *
  * ── CE QUE LE MESSAGE NE DOIT PAS AFFIRMER ────────────────────────────────
  * L'écran annonçait « Mise à jour de l'application — une nouvelle version est
@@ -42,9 +49,6 @@ const STALE_RELOAD_FLAG = 'nexusrh:stale-chunk-reloaded'
 
 /** Durée pendant laquelle un rechargement déjà tenté bloque le suivant. */
 const FENETRE_ANTI_BOUCLE_MS = 30_000
-
-/** Délai sans erreur au bout duquel la session est considérée saine. */
-const DELAI_OUBLI_MS = 10_000
 
 function isChunkLoadError(error: unknown): boolean {
   if (!(error instanceof Error)) return false
@@ -86,7 +90,6 @@ function rechargementRecent(): boolean {
 
 export class ChunkLoadErrorBoundary extends Component<Props, State> {
   state: State = { hasReloaded: false }
-  private oubli: ReturnType<typeof setTimeout> | undefined
 
   static getDerivedStateFromError(error: unknown): Partial<State> | null {
     if (isChunkLoadError(error)) {
@@ -100,22 +103,6 @@ export class ChunkLoadErrorBoundary extends Component<Props, State> {
       return { hasReloaded: true }
     }
     return null
-  }
-
-  /**
-   * L'application a démarré. Si elle tient DELAI_OUBLI_MS sans erreur de
-   * chunk, l'incident précédent est clos : on retire le drapeau pour qu'un
-   * échec futur ait droit, lui aussi, à son rechargement automatique.
-   */
-  componentDidMount(): void {
-    if (typeof window === 'undefined') return
-    this.oubli = setTimeout(() => {
-      if (!this.state.hasReloaded) oublierDrapeau()
-    }, DELAI_OUBLI_MS)
-  }
-
-  componentWillUnmount(): void {
-    if (this.oubli) clearTimeout(this.oubli)
   }
 
   componentDidCatch(error: unknown, info: ErrorInfo): void {
