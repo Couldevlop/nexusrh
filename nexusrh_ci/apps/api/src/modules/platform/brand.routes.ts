@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify'
 import { config } from '../../config.js'
 import { pool } from '../../db/pool.js'
 import { scanBuffer, scanRejectionMessage } from '../../services/antivirus.service.js'
+import { imageBytesMatchMime } from '../../utils/image-sniff.js'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -35,6 +36,12 @@ export const brandRoutes: FastifyPluginAsync = async (fastify) => {
         const buf = await file.toBuffer()
         if (buf.byteLength > LOGO_MAX_BYTES) {
           return reply.status(400).send({ error: `Image trop volumineuse (max ${LOGO_MAX_BYTES / (1024 * 1024)} MB).` })
+        }
+        // OWASP A05 — le MIME multipart est déclaré par le client : on vérifie
+        // les octets magiques pour qu'un contenu HTML/SVG déguisé en image/png
+        // ne soit pas stocké puis resservi depuis l'origine de l'API.
+        if (!imageBytesMatchMime(buf, mimetype)) {
+          return reply.status(400).send({ error: 'Le contenu du fichier ne correspond pas au format déclaré.' })
         }
         // OWASP A08 — analyse antivirale (désactivée si CLAMAV_HOST absent).
         const av = await scanBuffer(buf)

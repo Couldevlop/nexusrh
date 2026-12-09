@@ -10,6 +10,7 @@ import { archiveEmployeeCascade } from '../../services/employee-archive.service.
 import { encodeField } from '../sage/sage.service.js'
 import { parseInterviewFocus } from '../../services/interview-focus.service.js'
 import { scanBuffer, scanRejectionMessage } from '../../services/antivirus.service.js'
+import { imageBytesMatchMime } from '../../utils/image-sniff.js'
 import { auditTenant } from '../../utils/audit-log.js'
 import { canonicalEmployeeMmProvider } from '../../services/mobile-money-providers.js'
 import { isValidSocialId } from './social-id.js'
@@ -1014,6 +1015,10 @@ const employeesRoutes: FastifyPluginAsync = async (fastify) => {
       const buf = await file.toBuffer()
       if (buf.byteLength > 2 * 1024 * 1024) {
         return reply.status(400).send({ error: 'Image trop volumineuse (max 2 MB).' })
+      }
+      // OWASP A05 — octets magiques vs MIME déclaré (anti content-type spoofing).
+      if (!imageBytesMatchMime(buf, mime)) {
+        return reply.status(400).send({ error: 'Le contenu du fichier ne correspond pas au format déclaré.' })
       }
       // OWASP A08 — analyse antivirale (désactivée si CLAMAV_HOST absent).
       const av = await scanBuffer(buf)

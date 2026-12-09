@@ -20,8 +20,9 @@
  */
 import type { FastifyInstance, FastifyPluginAsync,  FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import { pool } from '../../db/pool.js'
+import { redis } from '../../services/redis.js'
 import { ensureTenantSchema } from '../../utils/schema-migrations.js'
 import { ensureRecruitmentSchemaMigrated } from '../../db/provisioning.js'
 import { resolveAiCreds } from '../../services/ai-credentials.service.js'
@@ -447,6 +448,16 @@ export const interviewSimPublicRoutes: FastifyPluginAsync = async (fastify) => {
       const { claims } = v
       await ensureTenantSchema(claims.schema)
 
+      // Coût IA — chaque ouverture du lien regénérait les questions via l'IA du
+      // tenant (appel payant). On mémorise le résultat par jeton (le même lien
+      // renvoie le même jeton) : un rechargement ne regénère plus. Clé = hachage
+      // du jeton (pas le jeton en clair dans Redis). Fail-open si Redis tombe.
+      const cacheKey = `isim:q:${createHash('sha256').update(token).digest('hex')}`
+      try {
+        const cached = await redis.get(cacheKey)
+        if (cached) return reply.send({ data: JSON.parse(cached) })
+      } catch { /* Redis indisponible → on génère normalement */ }
+
       const cfg = await loadTenantConfig(claims.schema)
       const langue = claims.langue || cfg.default_langue
       const roleKey = normalizeRoleKey(claims.title, claims.secteur)
@@ -466,13 +477,15 @@ export const interviewSimPublicRoutes: FastifyPluginAsync = async (fastify) => {
       if (!gen.fromBank && gen.questions.length > 0) {
         await feedBank(roleKey, claims.secteur, langue, gen.questions, gen.sourceModel)
       }
-      return reply.send({
-        data: {
-          jobTitle: claims.title, langue, questions: gen.questions,
-          categories: gen.categories,   // Phase 2 — catégorie alignée par index
-          consentText: cfg.consent_text ?? DEFAULT_CONSENT_TEXT,
-        },
-      })
+      const data = {
+        jobTitle: claims.title, langue, questions: gen.questions,
+        categories: gen.categories,   // Phase 2 — catégorie alignée par index
+        consentText: cfg.consent_text ?? DEFAULT_CONSENT_TEXT,
+      }
+      // Mémorise pour la durée de vie du lien (plafonné à 1 h) : les rechargements
+      // suivants servent ce résultat sans rappeler l'IA. Fail-open.
+      try { await redis.set(cacheKey, JSON.stringify(data), 'EX', 3600) } catch { /* ignore */ }
+      return reply.send({ data })
     },
   })
 
