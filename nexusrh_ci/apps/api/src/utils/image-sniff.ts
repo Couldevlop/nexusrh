@@ -47,3 +47,19 @@ export function imageBytesMatchMime(buf: Buffer, declaredMime: string): boolean 
   if (!expected) return false
   return sniffImageKind(buf) === expected
 }
+
+/** `true` si les octets commencent par la signature PDF « %PDF- ». */
+export function isPdfBytes(buf: Buffer): boolean {
+  return buf.length >= 5 && buf.subarray(0, 5).toString('latin1') === '%PDF-'
+}
+
+/**
+ * Pour les uploads qui acceptent images ET PDF (reçus de notes de frais) :
+ * `application/pdf` → signature `%PDF-`, sinon → octets image vs MIME. `false`
+ * pour tout MIME hors de ces deux familles, ou des octets incohérents.
+ */
+export function uploadBytesMatchMime(buf: Buffer, declaredMime: string): boolean {
+  const mime = (declaredMime || '').toLowerCase()
+  if (mime === 'application/pdf') return isPdfBytes(buf)
+  return imageBytesMatchMime(buf, mime)
+}

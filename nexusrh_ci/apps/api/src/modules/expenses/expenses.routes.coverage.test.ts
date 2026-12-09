@@ -645,7 +645,10 @@ function multipartBody(boundary: string, file?: { name: string; filename: string
 describe('POST /expenses/receipts/upload — justificatif (multipart)', () => {
   it('accepte un PNG et renvoie un data URL (200)', async () => {
     const boundary = '----rec1'
-    const payload = multipartBody(boundary, { name: 'file', filename: 'recu.png', type: 'image/png', content: Buffer.from([0x89, 0x50, 0x4e, 0x47]) })
+    // Signature PNG complète (8 octets magiques) + remplissage : le contrôle
+    // d'octets exige au moins 12 octets dont la vraie signature.
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00])
+    const payload = multipartBody(boundary, { name: 'file', filename: 'recu.png', type: 'image/png', content: pngBytes })
     const token = tokenFor(app, 'employee', { employeeId: UUID_A })
     const res = await app.inject({
       method: 'POST', url: '/expenses/receipts/upload',
@@ -654,6 +657,18 @@ describe('POST /expenses/receipts/upload — justificatif (multipart)', () => {
     })
     expect(res.statusCode).toBe(200)
     expect(JSON.parse(res.body).data.receiptUrl).toMatch(/^data:image\/png;base64,/)
+  })
+
+  it('refuse du HTML déclaré image/png — octets magiques (400)', async () => {
+    const boundary = '----rec1b'
+    const payload = multipartBody(boundary, { name: 'file', filename: 'recu.png', type: 'image/png', content: Buffer.from('<html><script>alert(1)</script></html>') })
+    const token = tokenFor(app, 'employee', { employeeId: UUID_A })
+    const res = await app.inject({
+      method: 'POST', url: '/expenses/receipts/upload',
+      headers: { authorization: `Bearer ${token}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload,
+    })
+    expect(res.statusCode).toBe(400)
   })
 
   it('refuse un format non autorisé (400)', async () => {

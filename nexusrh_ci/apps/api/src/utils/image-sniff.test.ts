@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { sniffImageKind, imageBytesMatchMime } from './image-sniff.js'
+import { sniffImageKind, imageBytesMatchMime, isPdfBytes, uploadBytesMatchMime } from './image-sniff.js'
 
 // Fabrique un tampon d'au moins 12 octets commençant par une signature donnée.
 function withSig(bytes: number[]): Buffer {
@@ -46,5 +46,27 @@ describe('imageBytesMatchMime', () => {
 
   it('refuse un MIME hors allowlist, même avec de vrais octets', () => {
     expect(imageBytesMatchMime(PNG, 'image/svg+xml')).toBe(false)
+  })
+})
+
+const PDF = Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(8)])
+
+describe('isPdfBytes', () => {
+  it('reconnaît un vrai PDF et rejette le reste', () => {
+    expect(isPdfBytes(PDF)).toBe(true)
+    expect(isPdfBytes(PNG)).toBe(false)
+    expect(isPdfBytes(Buffer.from('<html>'))).toBe(false)
+  })
+})
+
+describe('uploadBytesMatchMime (images + PDF)', () => {
+  it('accepte un PDF déclaré application/pdf et une image cohérente', () => {
+    expect(uploadBytesMatchMime(PDF, 'application/pdf')).toBe(true)
+    expect(uploadBytesMatchMime(PNG, 'image/png')).toBe(true)
+  })
+
+  it('refuse du HTML déclaré application/pdf et une image déclarée PDF', () => {
+    expect(uploadBytesMatchMime(Buffer.from('<html>…</html>'), 'application/pdf')).toBe(false)
+    expect(uploadBytesMatchMime(PNG, 'application/pdf')).toBe(false)
   })
 })

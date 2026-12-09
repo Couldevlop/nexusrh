@@ -7,6 +7,7 @@ import { emitIntegrationEvent } from '../../services/integrations.service.js'
 import { decryptIfPresent } from '@nexusrhci/shared/crypto'
 import { initiateTransfer, normalizeMmProvider } from '../../services/mobile-money-providers.js'
 import { scanBuffer, scanRejectionMessage } from '../../services/antivirus.service.js'
+import { uploadBytesMatchMime } from '../../utils/image-sniff.js'
 import { auditTenant } from '../../utils/audit-log.js'
 import { ensureTenantSchemaHook } from '../../utils/tenant-schema-hook.js'
 import { loadInterimContext } from '../../services/interim.service.js'
@@ -799,6 +800,12 @@ const expensesRoutes: FastifyPluginAsync = async (fastify) => {
           return reply.status(400).send({
             error: `Fichier trop volumineux (max ${RECEIPT_MAX_BYTES / (1024 * 1024)} Mo).`,
           })
+        }
+        // OWASP A05 — le reçu est resservi en data URL : vérifier les octets
+        // magiques (image OU %PDF-) contre le MIME déclaré, pour qu'un HTML
+        // déguisé en image/png ou en application/pdf ne soit pas stocké.
+        if (!uploadBytesMatchMime(buf, mimetype)) {
+          return reply.status(400).send({ error: 'Le contenu du fichier ne correspond pas au format déclaré.' })
         }
         // OWASP A08 — analyse antivirale (désactivée si CLAMAV_HOST absent).
         const av = await scanBuffer(buf)
