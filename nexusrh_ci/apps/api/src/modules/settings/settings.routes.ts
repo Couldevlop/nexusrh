@@ -17,6 +17,7 @@ import { renderPayslipPdf } from '../payroll/payslip-pdf.js'
 import { isSupportedCountry, getLegislationPack, getPackByCountry, DEFAULT_LEGISLATION_PACK } from '../../services/legislation-packs.js'
 import { isSafeOutboundUrl, assertSafeOutboundHost, SsrfBlockedError } from '@nexusrhci/shared/ssrf-guard'
 import { describeDbError } from '../../utils/db-error.js'
+import { imageBytesMatchMime } from '../../utils/image-sniff.js'
 import { scanBuffer, scanRejectionMessage } from '../../services/antivirus.service.js'
 import { lireClasseurImport, WorkbookRejectedError } from './import-workbook.service.js'
 import { auditTenant } from '../../utils/audit-log.js'
@@ -1099,6 +1100,10 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       }
       const buf = await file.toBuffer()
       if (buf.length > 1_000_000) return reply.status(400).send({ error: 'Logo trop volumineux (max 1 Mo).' })
+      // OWASP A05 — octets magiques vs MIME déclaré (anti content-type spoofing).
+      if (!imageBytesMatchMime(buf, file.mimetype)) {
+        return reply.status(400).send({ error: 'Le contenu du fichier ne correspond pas au format déclaré.' })
+      }
       // OWASP A08 — analyse antivirale (désactivée si CLAMAV_HOST absent).
       const av = await scanBuffer(buf)
       if (!av.clean) return reply.status(400).send({ error: scanRejectionMessage(av) })

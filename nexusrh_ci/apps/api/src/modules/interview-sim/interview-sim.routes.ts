@@ -20,8 +20,9 @@
  */
 import type { FastifyInstance, FastifyPluginAsync,  FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 import { pool } from '../../db/pool.js'
+import { redis } from '../../services/redis.js'
 import { ensureTenantSchema } from '../../utils/schema-migrations.js'
 import { ensureRecruitmentSchemaMigrated } from '../../db/provisioning.js'
 import { resolveAiCreds } from '../../services/ai-credentials.service.js'
@@ -447,30 +448,57 @@ export const interviewSimPublicRoutes: FastifyPluginAsync = async (fastify) => {
       const { claims } = v
       await ensureTenantSchema(claims.schema)
 
+      // Le texte de consentement et la langue sont TOUJOURS relus de la config :
+      // une modif RGPD du consentement (PUT …/config) doit s'appliquer tout de
+      // suite, jamais être servie périmée depuis un cache.
       const cfg = await loadTenantConfig(claims.schema)
       const langue = claims.langue || cfg.default_langue
-      const roleKey = normalizeRoleKey(claims.title, claims.secteur)
-      const bank = await readBank(roleKey, langue)
-      // Profil technique + séniorité de l'OFFRE (jobId porté par le jeton) → génération par catégorie.
-      const job = await pool.query<{ interview_focus: unknown; experience_level: string | null }>(
-        `SELECT interview_focus, experience_level FROM "${claims.schema}".recruitment_jobs WHERE id = $1 LIMIT 1`,
-        [claims.jobId],
-      ).catch(() => ({ rows: [] as { interview_focus: unknown; experience_level: string | null }[] }))
-      const ctx: PosteContext = {
-        title: claims.title, secteur: claims.secteur, langue,
-        interviewFocus: parseInterviewFocus(job.rows[0]?.interview_focus),
-        experienceLevel: job.rows[0]?.experience_level ?? null,
+      const consentText = cfg.consent_text ?? DEFAULT_CONSENT_TEXT
+
+      // Coût IA — seules les QUESTIONS (sortie IA coûteuse) sont mémorisées par
+      // jeton (le même lien renvoie le même jeton) : un rechargement ne rappelle
+      // plus l'IA. Clé = hachage du jeton, pas le jeton en clair. Fail-open.
+      const cacheKey = `isim:q:${createHash('sha256').update(token).digest('hex')}`
+      let questions: string[] | null = null
+      let categories: string[] = []
+      try {
+        const cached = await redis.get(cacheKey)
+        if (cached) {
+          const c = JSON.parse(cached) as { questions: string[]; categories: string[] }
+          questions = c.questions
+          categories = c.categories
+        }
+      } catch { /* Redis indisponible → on génère */ }
+
+      if (!questions) {
+        const roleKey = normalizeRoleKey(claims.title, claims.secteur)
+        const bank = await readBank(roleKey, langue)
+        // Profil technique + séniorité de l'OFFRE (jobId porté par le jeton) → génération par catégorie.
+        const job = await pool.query<{ interview_focus: unknown; experience_level: string | null }>(
+          `SELECT interview_focus, experience_level FROM "${claims.schema}".recruitment_jobs WHERE id = $1 LIMIT 1`,
+          [claims.jobId],
+        ).catch(() => ({ rows: [] as { interview_focus: unknown; experience_level: string | null }[] }))
+        const ctx: PosteContext = {
+          title: claims.title, secteur: claims.secteur, langue,
+          interviewFocus: parseInterviewFocus(job.rows[0]?.interview_focus),
+          experienceLevel: job.rows[0]?.experience_level ?? null,
+        }
+        const creds = await resolveAiCreds(claims.schema)
+        const gen = await genererQuestions(ctx, bank?.questions ?? [], cfg.questions_count, creds)
+        if (!gen.fromBank && gen.questions.length > 0) {
+          await feedBank(roleKey, claims.secteur, langue, gen.questions, gen.sourceModel)
+        }
+        questions = gen.questions
+        categories = gen.categories
+        // Mémorise la seule sortie IA, plafonné à 1 h. Fail-open.
+        try { await redis.set(cacheKey, JSON.stringify({ questions, categories }), 'EX', 3600) } catch { /* ignore */ }
       }
-      const creds = await resolveAiCreds(claims.schema)
-      const gen = await genererQuestions(ctx, bank?.questions ?? [], cfg.questions_count, creds)
-      if (!gen.fromBank && gen.questions.length > 0) {
-        await feedBank(roleKey, claims.secteur, langue, gen.questions, gen.sourceModel)
-      }
+
       return reply.send({
         data: {
-          jobTitle: claims.title, langue, questions: gen.questions,
-          categories: gen.categories,   // Phase 2 — catégorie alignée par index
-          consentText: cfg.consent_text ?? DEFAULT_CONSENT_TEXT,
+          jobTitle: claims.title, langue, questions,
+          categories,   // Phase 2 — catégorie alignée par index
+          consentText,
         },
       })
     },
