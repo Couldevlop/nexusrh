@@ -170,7 +170,16 @@ function collectRoutes(): Route[] {
     const rel = relative(MODULES, fp).split(sep).join('/')
     const src = readFileSync(fp, 'utf8')
     const filePrefix = PREFIX[rel]
-    if (!filePrefix) continue
+    // Un fichier de routes absent de PREFIX était autrefois ignoré en silence
+    // (`continue`) : ses routes n'étaient alors JAMAIS vérifiées par ce balayage,
+    // et un module ajouté sans entrée naissait sans test d'authentification sans
+    // que personne ne le sache. On échoue désormais explicitement.
+    if (!filePrefix) {
+      throw new Error(
+        `Fichier de routes hors de la table PREFIX : ${rel}. Ajoutez-y son préfixe ` +
+        `de montage — sinon aucune de ses routes n'est couverte par ce balayage d'autorisation.`,
+      )
+    }
     // Frontières de plugins dans le fichier : une route appartient au dernier
     // plugin déclaré avant elle.
     const bounds: Array<{ at: number; name: string }> = []

@@ -86,6 +86,10 @@ export const publicBrandRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.get('/:id', {
     schema: { hide: true },
+    // Route NON authentifiée servant les octets d'un logo : sans plafond, une
+    // boucle sur des UUID valides amplifie la bande passante. Même limite que
+    // la route voisine /by-slug/:slug.
+    config: { rateLimit: { max: 60, timeWindow: '1 minute' } },
     handler: async (request, reply) => {
       const { id } = request.params as { id: string }
       if (!UUID_RE.test(id)) return reply.status(400).send({ error: 'id invalide' })
