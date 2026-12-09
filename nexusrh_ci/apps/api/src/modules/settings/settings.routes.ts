@@ -2747,7 +2747,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       const toDate = (v: string) => {
         if (!v) return null
         // DD/MM/YYYY → YYYY-MM-DD
-        const m = v.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/)
+        const m = v.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/)
         if (m) { const [, d, mo, y] = m; if (d && mo && y) return `${y}-${mo.padStart(2,'0')}-${d.padStart(2,'0')}` }
         return v // déjà au bon format
       }
@@ -2760,12 +2760,15 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         if (type === 'employees') {
           // SMIG du pays du tenant, lu une seule fois et seulement si une ligne
           // n'a pas de salaire exploitable.
-          let defaultSalary: number | null = null
+          // Mémoïse la PROMESSE (pas la valeur) : le SMIG n'est lu qu'une fois,
+          // sans fenêtre entre le test et l'affectation — même si plusieurs
+          // lignes le demandaient en parallèle (require-atomic-updates).
+          let defaultSalaryPromise: Promise<number> | null = null
           const salaryOrSmig = async (raw: string): Promise<number> => {
             const v = parseInt(raw)
             if (v) return v
-            if (defaultSalary === null) defaultSalary = await tenantDefaultSmig(schema)
-            return defaultSalary
+            if (!defaultSalaryPromise) defaultSalaryPromise = tenantDefaultSmig(schema)
+            return defaultSalaryPromise
           }
           for (let i = 0; i < rows.length; i++) {
             const row = rows[i]!

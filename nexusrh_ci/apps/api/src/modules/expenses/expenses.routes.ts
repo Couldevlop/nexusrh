@@ -229,7 +229,7 @@ const expensesRoutes: FastifyPluginAsync = async (fastify) => {
       }
       if (status)      { sql += ` AND er.status = $${idx++}`; params.push(status) }
       if (employee_id) { sql += ` AND er.employee_id = $${idx++}`; params.push(employee_id) }
-      sql += ` ORDER BY er.created_at DESC LIMIT $${idx++} OFFSET $${idx++}`
+      sql += ` ORDER BY er.created_at DESC LIMIT $${idx++} OFFSET $${idx}`
       params.push(parseInt(limit), parseInt(offset))
       try {
         const res = await pool.query(sql, params)
