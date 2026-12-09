@@ -47,14 +47,20 @@ function adminToken() {
     email: 'a@x.ci', firstName: 'A', lastName: 'D', employeeId: null })
 }
 
-function multipartBody(boundary: string, file?: { filename: string; type: string; content: string }) {
-  let body = ''
-  if (file) {
-    body += `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${file.filename}"\r\n`
-      + `Content-Type: ${file.type}\r\n\r\n${file.content}\r\n`
-  }
-  body += `--${boundary}--\r\n`
-  return Buffer.from(body, 'utf-8')
+// Octets magiques réels : le contrôle anti-usurpation (image-sniff) exige la
+// vraie signature, pas seulement le Content-Type déclaré. Un Buffer est donc
+// nécessaire (une string UTF-8 corromprait les octets ≥ 0x80).
+const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00])
+const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01])
+
+function multipartBody(boundary: string, file?: { filename: string; type: string; content: string | Buffer }) {
+  if (!file) return Buffer.from(`--${boundary}--\r\n`, 'utf-8')
+  const head = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${file.filename}"\r\n`
+    + `Content-Type: ${file.type}\r\n\r\n`, 'utf-8')
+  const content = typeof file.content === 'string' ? Buffer.from(file.content, 'utf-8') : file.content
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf-8')
+  return Buffer.concat([head, content, tail])
 }
 
 beforeAll(async () => {
@@ -104,7 +110,7 @@ describe('POST /platform/brand/logo', () => {
     const boundary = '----brand-png'
     const res = await app.inject({ method: 'POST', url: '/platform/brand/logo',
       headers: { authorization: `Bearer ${superToken()}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
-      payload: multipartBody(boundary, { filename: 'logo.png', type: 'image/png', content: 'fakepngbytes' }) })
+      payload: multipartBody(boundary, { filename: 'logo.png', type: 'image/png', content: PNG_BYTES }) })
     expect(res.statusCode).toBe(201)
     const body = JSON.parse(res.body)
     expect(body.data.id).toBe(ASSET)
@@ -118,7 +124,7 @@ describe('POST /platform/brand/logo', () => {
     const boundary = '----brand-jpg'
     const res = await app.inject({ method: 'POST', url: '/platform/brand/logo',
       headers: { authorization: `Bearer ${agencyOwnerToken()}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
-      payload: multipartBody(boundary, { filename: 'logo.jpg', type: 'image/jpeg', content: 'jpegbytes' }) })
+      payload: multipartBody(boundary, { filename: 'logo.jpg', type: 'image/jpeg', content: JPEG_BYTES }) })
     expect(res.statusCode).toBe(201)
   })
 
@@ -138,7 +144,7 @@ describe('POST /platform/brand/logo', () => {
     const boundary = '----brand-noid'
     const res = await app.inject({ method: 'POST', url: '/platform/brand/logo',
       headers: { authorization: `Bearer ${superToken()}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
-      payload: multipartBody(boundary, { filename: 'logo.png', type: 'image/png', content: 'bytes' }) })
+      payload: multipartBody(boundary, { filename: 'logo.png', type: 'image/png', content: PNG_BYTES }) })
     expect(res.statusCode).toBe(500)
     expect(JSON.parse(res.body).error).toContain('Erreur upload')
   })
@@ -148,8 +154,17 @@ describe('POST /platform/brand/logo', () => {
     const boundary = '----brand-dberr'
     const res = await app.inject({ method: 'POST', url: '/platform/brand/logo',
       headers: { authorization: `Bearer ${superToken()}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
-      payload: multipartBody(boundary, { filename: 'logo.png', type: 'image/png', content: 'bytes' }) })
+      payload: multipartBody(boundary, { filename: 'logo.png', type: 'image/png', content: PNG_BYTES }) })
     expect(res.statusCode).toBe(500)
+  })
+
+  it('HTML déguisé en image/png → 400 (octets magiques)', async () => {
+    const boundary = '----brand-spoof'
+    const res = await app.inject({ method: 'POST', url: '/platform/brand/logo',
+      headers: { authorization: `Bearer ${superToken()}`, 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload: multipartBody(boundary, { filename: 'logo.png', type: 'image/png', content: Buffer.from('<html><script>alert(1)</script></html>') }) })
+    expect(res.statusCode).toBe(400)
+    expect(JSON.parse(res.body).error).toContain('ne correspond pas')
   })
 })
 
