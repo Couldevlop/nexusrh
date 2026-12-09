@@ -336,7 +336,7 @@ const employeesRoutes: FastifyPluginAsync = async (fastify) => {
                        ) lu ON true
                        ${where}
                        ORDER BY e.last_name, e.first_name
-                       LIMIT $${idx++} OFFSET $${idx++}`
+                       LIMIT $${idx++} OFFSET $${idx}`
       const res = await pool.query(listSql, [...params, limit, offset])
 
       // RIB : jamais le chiffré dans la liste ; RH → RIB MASQUÉ (4 derniers
