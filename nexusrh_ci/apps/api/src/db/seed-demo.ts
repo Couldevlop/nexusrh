@@ -1,11 +1,13 @@
 /**
  * Seed démonstration pour un tenant nouvellement créé
- * Crée 8 employés, 3 mois de bulletins, des absences et des formations
+ * Crée 8 employés, 3 mois de bulletins, des absences, des formations et un
+ * parcours de recrutement complet (offre → contrat → onboarding)
  */
 import { Pool } from 'pg'
 import { calculatePayrollCI } from '../services/payroll-engine-ci.js'
 import { seedTalentLifecycleBulk } from './seed-talent-lifecycle.js'
 import { jobLevelForSalary } from './job-level.js'
+import { seedRecruitmentJourney } from './seed-recruitment-journey.js'
 
 const EMPLOYEES = [
   { firstName: 'Kouassi',  lastName: 'Coulibaly', gender: 'M', job: 'Directeur',       dept: 'Direction',    salary: 450_000 },
@@ -70,6 +72,22 @@ export async function seedDemoTenant(pool: Pool, schemaName: string, atRate: num
     )
     employeeIds.push(r.rows[0].id)
   }
+
+  // ── Fiche de l'administrateur ──
+  // ensureAdminEmployeeRecord crée une fiche minimale (sans poste ni salaire) :
+  // sans ce complément, un bandeau « Complétez votre fiche » s'affiche sur
+  // chaque écran du tenant de démonstration.
+  await pool.query(
+    `UPDATE "${s}".employees e
+        SET job_title = COALESCE(e.job_title, 'Directrice des ressources humaines'),
+            base_salary = COALESCE(NULLIF(e.base_salary, 0), 1500000),
+            job_level = COALESCE(e.job_level, 'cadre'),
+            department_id = COALESCE(e.department_id, $1),
+            hire_date = COALESCE(e.hire_date, (now() - interval '4 years')::date)
+       FROM "${s}".users u
+      WHERE u.role = 'admin' AND lower(u.email) = lower(e.email)`,
+    [deptIds['RH'] ?? null],
+  )
 
   // ── 3 mois de bulletins ──
   // Colonnes alignées sur le schéma provisionné (cf. seed.ts) : pay_periods a
@@ -166,6 +184,13 @@ export async function seedDemoTenant(pool: Pool, schemaName: string, atRate: num
   // ── Données d'exemple des modules talents & cycle de vie ──
   // (disciplinaire, sortie, climat, succession, compétences/Bloom, calibrage)
   await seedTalentLifecycleBulk(pool, schemaName, employeeIds).catch(() => {})
+
+  // ── Parcours de recrutement complet ──
+  // Offres, ~280 candidatures pré-triées, propositions de contrat (PDF réels),
+  // embauches, signatures et parcours d'intégration. En dernier et SANS catch
+  // muet : un échec remonte au journal du provisioning (« Seed démo non terminé »)
+  // au lieu de laisser un module vide sans explication.
+  await seedRecruitmentJourney(pool, schemaName)
 }
 
 function randInt(min: number, max: number): number {
