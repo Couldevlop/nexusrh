@@ -36,6 +36,7 @@ import {
   asciiEmailPart,
 } from './seed-demo-data.js'
 import { seedTalentLifecycleBulk } from './seed-talent-lifecycle.js'
+import { seedRecruitmentJourney } from './seed-recruitment-journey.js'
 
 // ── Identifiants de démo (paramétrables — jamais imprimés/versionnés en clair) ─
 // Les valeurs par défaut restent fonctionnelles pour le dev local (et les tests
@@ -2004,6 +2005,8 @@ async function runSeed(): Promise<void> {
   await seedSkillsEvaluationsBulk(pool, openlabSchema, olIds, olSkillIds, 'coulwao@gmail.com')
   await seedHrEventsBulk(pool, openlabSchema)
   await seedTalentLifecycleBulk(pool, openlabSchema, olIds)
+  // Parcours complet offre → pré-tri → contrat → embauche → onboarding (~280 candidatures)
+  await seedRecruitmentJourney(pool, openlabSchema, { log: (m) => console.log(`  [OpenLab] ${m}`) })
   await seedNotificationsBulk(pool, openlabSchema)
   const olLastClosed = openlabPeriods[openlabPeriods.length - 1]!
   await seedMobileMoneyCampaign(pool, openlabSchema, olLastClosed)
