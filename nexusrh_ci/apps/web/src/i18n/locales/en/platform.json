@@ -872,9 +872,7 @@
     "users": "users",
     "employees": "employees",
     "units": {
-      "per_year": "per year",
-      "per_month": "per month",
-      "per_employee_month": "per employee per month"
+      "per_year": "FCFA / year"
     },
     "save": "Save",
     "saved": "Offers saved.",
@@ -884,6 +882,25 @@
       "saveFailed": "The offers could not be saved. Your input is kept, please try again shortly.",
       "notInteger": "Invalid price for the {{plan}} offer: enter a whole number of FCFA, no decimals.",
       "tooBig": "Price too high for the {{plan}} offer: the maximum accepted is {{max}} FCFA."
+    },
+    "tiers": {
+      "title": "Enterprise plan tiers",
+      "hint": "Annual price by number of active employees. The lower bound follows the previous tier's upper bound; the last tier is open-ended. An empty price shows as \"On quote\".",
+      "cols": {
+        "from": "From (employees)",
+        "to": "To (employees)",
+        "price": "Annual price"
+      },
+      "open": "and above",
+      "unit": "FCFA / year",
+      "add": "Add a tier",
+      "remove": "Remove tier",
+      "seeTiers": "See tiers",
+      "errors": {
+        "bounds": "Tier {{n}}: invalid bounds (integers, the upper bound must exceed the lower bound).",
+        "price": "Tier {{n}}: invalid price (whole FCFA, no decimals).",
+        "empty": "At least one tier is required."
+      }
     }
   }
 }

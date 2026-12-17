@@ -710,7 +710,7 @@ describe('GET /platform/dashboard', () => {
     expect(data.activeCount).toBe(3)
     expect(data.totalCount).toBe(4)
   })
-  it('estimatedMrr vaut null quand aucune offre n’a de prix', async () => {
+  it('estimatedMrr vaut null quand aucun abonnement n’est facturé', async () => {
     queryMock.mockImplementation(async (sql: string) => {
       if (/FROM platform\.plan_offers/i.test(sql)) return { rows: [{ plan_type: 'starter', price_fcfa: null, price_unit: 'per_year', is_published: true, is_featured: false, updated_at: null }] }
       if (/count\(\*\) FILTER/i.test(sql)) return { rows: [{ active_count: '1', trial_count: '0', suspended_count: '0', total_count: '1' }] }
@@ -720,15 +720,20 @@ describe('GET /platform/dashboard', () => {
     expect(res.statusCode).toBe(200)
     expect(JSON.parse(res.body).data.estimatedMrr).toBeNull()
   })
-  it('estimatedMrr lit le prix saisi', async () => {
+  it('estimatedMrr = prix annuels des abonnements facturés ÷ 12', async () => {
     queryMock.mockImplementation(async (sql: string) => {
-      if (/FROM platform\.plan_offers/i.test(sql)) return { rows: [{ plan_type: 'starter', price_fcfa: 65000, price_unit: 'per_year', is_published: true, is_featured: false, updated_at: null }] }
+      if (/FROM platform\.plan_offers/i.test(sql)) return { rows: [{ plan_type: 'starter', price_fcfa: 300000, price_unit: 'per_year', is_published: true, is_featured: false, updated_at: null }] }
       if (/count\(\*\) FILTER/i.test(sql)) return { rows: [{ active_count: '2', trial_count: '0', suspended_count: '0', total_count: '2' }] }
-      if (/plan_type, status, max_employees/i.test(sql)) return { rows: [{ plan_type: 'starter', status: 'active', max_employees: 30 }, { plan_type: 'starter', status: 'active', max_employees: 30 }] }
+      if (/FROM platform\.enterprise_tiers/i.test(sql)) return { rows: [{ min_employees: 151, max_employees: null, price_fcfa: 2400000 }] }
+      if (/FROM platform\.subscriptions/i.test(sql)) {
+        expect(sql).toMatch(/billing_enabled/)
+        expect(sql).toMatch(/state <> 'pending'/)
+        return { rows: [{ plan_type: 'starter', tier_index: null, negotiated_price_fcfa: null }, { plan_type: 'enterprise', tier_index: 0, negotiated_price_fcfa: null }] }
+      }
       return { rows: [] }
     })
     const res = await app.inject({ method: 'GET', url: '/platform/dashboard', headers: hSuper() })
-    expect(JSON.parse(res.body).data.estimatedMrr).toBe(130000)
+    expect(JSON.parse(res.body).data.estimatedMrr).toBe(225000)
   })
 })
 

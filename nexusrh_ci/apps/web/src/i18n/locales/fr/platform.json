@@ -872,9 +872,7 @@
     "users": "utilisateurs",
     "employees": "salariés",
     "units": {
-      "per_year": "par an",
-      "per_month": "par mois",
-      "per_employee_month": "par salarié et par mois"
+      "per_year": "FCFA / an"
     },
     "save": "Enregistrer",
     "saved": "Offres enregistrées.",
@@ -884,6 +882,25 @@
       "saveFailed": "Les offres n'ont pas pu être enregistrées. Vos saisies sont conservées, réessayez dans un instant.",
       "notInteger": "Prix invalide pour l'offre {{plan}} : saisissez un nombre entier de FCFA, sans décimales.",
       "tooBig": "Prix trop élevé pour l'offre {{plan}} : le maximum accepté est {{max}} FCFA."
+    },
+    "tiers": {
+      "title": "Paliers de l'offre Entreprise",
+      "hint": "Prix annuel selon le nombre de salariés actifs. La borne basse suit la borne haute du palier précédent ; le dernier palier est ouvert. Un prix vide s'affiche « Sur devis ».",
+      "cols": {
+        "from": "De (salariés)",
+        "to": "À (salariés)",
+        "price": "Prix annuel"
+      },
+      "open": "et plus",
+      "unit": "FCFA / an",
+      "add": "Ajouter un palier",
+      "remove": "Supprimer le palier",
+      "seeTiers": "Voir les paliers",
+      "errors": {
+        "bounds": "Palier {{n}} : bornes invalides (entiers, la borne haute doit dépasser la borne basse).",
+        "price": "Palier {{n}} : prix invalide (entier de FCFA, sans décimales).",
+        "empty": "Au moins un palier est nécessaire."
+      }
     }
   }
 }

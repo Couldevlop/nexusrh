@@ -16,6 +16,7 @@ function isPublicPlan(v: unknown): v is PublicPlan {
     && (PLAN_OFFER_TYPES as readonly string[]).includes(p['planType'])
     && (p['priceFcfa'] === null || typeof p['priceFcfa'] === 'number')
     && p['priceUnit'] === 'per_year'
+    && (p['fromPrice'] === undefined || typeof p['fromPrice'] === 'boolean')
     && typeof p['maxUsers'] === 'number'
     && typeof p['maxEmployees'] === 'number'
 }

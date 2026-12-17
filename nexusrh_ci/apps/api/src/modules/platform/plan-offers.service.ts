@@ -6,6 +6,7 @@
  * qu'une offre affichée et un tenant créé ne puissent jamais diverger.
  */
 import { PLAN_OFFER_LIMITS, PLAN_OFFER_TYPES, type PlanOfferRow, type PlanOfferType, type PlanOfferUpdate, type PlanPriceUnit, type PublicPlan } from '@nexusrhci/shared/plan-offers'
+import type { EnterpriseTier } from '@nexusrhci/shared/billing'
 import { pool } from '../../db/pool.js'
 import { ensurePlatformSchema } from '../../utils/schema-migrations.js'
 
@@ -50,11 +51,27 @@ export async function listPlanOffers(): Promise<PlanOfferRow[]> {
     .sort((a, b) => PLAN_OFFER_TYPES.indexOf(a.planType) - PLAN_OFFER_TYPES.indexOf(b.planType))
 }
 
+interface TierDbRow { min_employees: number; max_employees: number | null; price_fcfa: number | null }
+
+/** Paliers Entreprise, triés par position. */
+export async function listEnterpriseTiers(): Promise<EnterpriseTier[]> {
+  await ensurePlatformSchema()
+  const { rows } = await pool.query<TierDbRow>(
+    `SELECT min_employees, max_employees, price_fcfa FROM platform.enterprise_tiers ORDER BY position ASC`,
+  )
+  return rows.map(r => ({ minEmployees: r.min_employees, maxEmployees: r.max_employees, priceFcfa: r.price_fcfa }))
+}
+
 /**
- * Remplace les 4 offres en une transaction (un UPDATE par offre).
- * Les plafonds ne sont pas modifiables ici. Renvoie l'état relu après COMMIT.
+ * Remplace les 4 offres et les paliers Entreprise en une transaction
+ * (un UPDATE par offre, paliers réécrits). Les plafonds ne sont pas modifiables ici.
+ * Renvoie l'état relu après COMMIT.
  */
-export async function updatePlanOffers(rows: PlanOfferUpdate[], userId: string): Promise<PlanOfferRow[]> {
+export async function updatePlanOffers(
+  rows: PlanOfferUpdate[],
+  tiers: EnterpriseTier[],
+  userId: string,
+): Promise<{ offers: PlanOfferRow[]; enterpriseTiers: EnterpriseTier[] }> {
   await ensurePlatformSchema()
   const client = await pool.connect()
   try {
@@ -68,6 +85,14 @@ export async function updatePlanOffers(rows: PlanOfferUpdate[], userId: string):
         [r.planType, r.priceFcfa, r.priceUnit, r.isPublished, r.isFeatured, userId],
       )
     }
+    await client.query('DELETE FROM platform.enterprise_tiers')
+    for (const [position, t] of tiers.entries()) {
+      await client.query(
+        `INSERT INTO platform.enterprise_tiers (position, min_employees, max_employees, price_fcfa, updated_at)
+         VALUES ($1, $2, $3, $4, now())`,
+        [position, t.minEmployees, t.maxEmployees, t.priceFcfa],
+      )
+    }
     await client.query('COMMIT')
   } catch (err) {
     try { await client.query('ROLLBACK') } catch { /* connexion déjà perdue */ }
@@ -75,42 +100,62 @@ export async function updatePlanOffers(rows: PlanOfferUpdate[], userId: string):
   } finally {
     client.release()
   }
-  return listPlanOffers()
+  return { offers: await listPlanOffers(), enterpriseTiers: await listEnterpriseTiers() }
+}
+
+export interface MrrSubscription {
+  planType: string | null
+  tierIndex: number | null
+  negotiatedPriceFcfa: number | null
 }
 
 /**
- * Revenu mensuel estimé (FCFA) : somme, sur les tenants ACTIFS, du prix de leur
- * offre (forfait mensuel, ou prix par salarié × max_employees). `trial`,
- * suspendus et offres sans prix (« sur devis ») comptent pour 0.
- * Renvoie null si aucune offre n'a de prix : le dashboard n'invente pas de chiffre.
+ * Revenu mensuel estimé (FCFA) : somme des prix ANNUELS résolus des abonnements
+ * facturés (billing_enabled, état hors `pending`), divisée par 12 et arrondie.
+ * Prix négocié prioritaire ; Entreprise = prix du palier ; sinon prix de l'offre.
+ * Prix inconnu (« sur devis ») = 0. Renvoie null s'il n'y a aucun abonnement.
  */
 export function estimateMrr(
+  subscriptions: MrrSubscription[],
   offers: PlanOfferRow[],
-  tenants: { planType: string; status: string; maxEmployees: number | null }[],
+  tiers: EnterpriseTier[],
 ): number | null {
-  const priced = offers.filter(o => o.priceFcfa !== null)
-  if (priced.length === 0) return null
-  let total = 0
-  for (const t of tenants) {
-    if (t.status !== 'active') continue
-    const offer = priced.find(o => o.planType === t.planType)
-    if (!offer || offer.priceFcfa === null) continue
-    total += offer.priceFcfa
+  if (subscriptions.length === 0) return null
+  let annual = 0
+  for (const s of subscriptions) {
+    let price: number | null
+    if (s.negotiatedPriceFcfa !== null) price = s.negotiatedPriceFcfa
+    else if (s.planType === 'enterprise') price = s.tierIndex === null ? null : (tiers[s.tierIndex]?.priceFcfa ?? null)
+    else price = offers.find(o => o.planType === s.planType)?.priceFcfa ?? null
+    if (price !== null) annual += price
   }
-  return total
+  return Math.round(annual / 12)
+}
+
+/** Abonnements comptés dans le revenu estimé. */
+export async function listBilledSubscriptions(): Promise<MrrSubscription[]> {
+  const { rows } = await pool.query<{ plan_type: string | null; tier_index: number | null; negotiated_price_fcfa: number | null }>(
+    `SELECT plan_type, tier_index, negotiated_price_fcfa
+       FROM platform.subscriptions
+      WHERE billing_enabled AND state <> 'pending'`,
+  )
+  return rows.map(r => ({ planType: r.plan_type, tierIndex: r.tier_index, negotiatedPriceFcfa: r.negotiated_price_fcfa }))
 }
 
 /** Offres publiées uniquement, avec les plafonds de PLAN_OFFER_LIMITS. */
 export async function listPublicPlans(): Promise<PublicPlan[]> {
   const offers = await listPlanOffers()
+  const tiers = await listEnterpriseTiers()
   return offers
     .filter(o => o.isPublished)
     .map(o => {
       const limits = PLAN_OFFER_LIMITS[o.planType]
+      const isEnterprise = o.planType === 'enterprise'
       return {
         planType: o.planType,
-        priceFcfa: o.priceFcfa,
+        priceFcfa: isEnterprise ? (tiers[0]?.priceFcfa ?? null) : o.priceFcfa,
         priceUnit: o.priceUnit,
+        ...(isEnterprise ? { fromPrice: true } : {}),
         featured: o.isFeatured,
         maxUsers: limits.maxUsers,
         maxEmployees: limits.maxEmployees,

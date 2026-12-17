@@ -23,7 +23,7 @@ import {
 } from '../../services/tenant-modules.service.js'
 import { z } from 'zod'
 import { pool } from '../../db/pool.js'
-import { estimateMrr, listPlanOffers } from './plan-offers.service.js'
+import { estimateMrr, listBilledSubscriptions, listEnterpriseTiers, listPlanOffers } from './plan-offers.service.js'
 import { auditPlatform } from '../../utils/audit-log.js'
 import { verifierAdresseModele } from '../../services/ai-credentials.service.js'
 
@@ -1378,13 +1378,10 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
       const row = stats.rows[0]
       let estimatedMrr: number | null = null
       try {
-        const offers = await listPlanOffers()
-        const tenantRows = await pool.query<{ plan_type: string; status: string; max_employees: number | null }>(
-          `SELECT plan_type, status, max_employees FROM platform.tenants`,
-        )
-        estimatedMrr = estimateMrr(offers, tenantRows.rows.map(t => ({
-          planType: t.plan_type, status: t.status, maxEmployees: t.max_employees,
-        })))
+        const offers = await listPlanOffers() // garantit aussi le schéma plateforme
+        const tiers = await listEnterpriseTiers()
+        const subs = await listBilledSubscriptions()
+        estimatedMrr = estimateMrr(subs, offers, tiers)
       } catch (err) {
         request.log.warn({ err }, 'dashboard: revenu estimé indisponible')
       }

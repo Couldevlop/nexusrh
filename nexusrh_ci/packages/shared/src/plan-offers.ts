@@ -27,6 +27,8 @@ export interface PublicPlan {
   planType: PlanOfferType
   priceFcfa: number | null
   priceUnit: PlanPriceUnit
+  /** Vrai quand le prix est un « à partir de » (offre Entreprise : premier palier). */
+  fromPrice?: boolean
   featured: boolean
   maxUsers: number
   maxEmployees: number

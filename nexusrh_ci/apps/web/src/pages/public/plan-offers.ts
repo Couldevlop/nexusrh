@@ -21,6 +21,7 @@ export interface PublicPlan {
   planType: PlanOfferType
   priceFcfa: number | null
   priceUnit: PlanPriceUnit
+  fromPrice?: boolean
   featured: boolean
   maxUsers: number
   maxEmployees: number
@@ -43,4 +44,11 @@ export interface PlanOfferUpdate {
   priceUnit: PlanPriceUnit
   isPublished: boolean
   isFeatured: boolean
+}
+
+/** Palier de l'offre Entreprise — miroir de EnterpriseTier (packages/shared/src/billing.ts). */
+export interface EnterpriseTier {
+  minEmployees: number
+  maxEmployees: number | null
+  priceFcfa: number | null
 }
