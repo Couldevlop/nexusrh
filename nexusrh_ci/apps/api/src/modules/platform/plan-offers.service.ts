@@ -7,6 +7,7 @@
  */
 import { PLAN_OFFER_LIMITS, PLAN_OFFER_TYPES, type PlanOfferRow, type PlanOfferType, type PlanOfferUpdate, type PlanPriceUnit, type PublicPlan } from '@nexusrhci/shared/plan-offers'
 import type { EnterpriseTier } from '@nexusrhci/shared/billing'
+import type { Queryable } from '@nexusrhci/shared/billing-store'
 import { pool } from '../../db/pool.js'
 import { ensurePlatformSchema } from '../../utils/schema-migrations.js'
 
@@ -38,10 +39,13 @@ function toRow(r: PlanOfferDbRow & { plan_type: PlanOfferType }): PlanOfferRow {
   }
 }
 
-/** Toutes les offres, dans l'ordre de PLAN_OFFER_TYPES (lignes inconnues ignorées). */
-export async function listPlanOffers(): Promise<PlanOfferRow[]> {
+/**
+ * Toutes les offres, dans l'ordre de PLAN_OFFER_TYPES (lignes inconnues ignorées).
+ * `client` : connexion d'une transaction en cours (facturation), sinon le pool.
+ */
+export async function listPlanOffers(client: Queryable = pool): Promise<PlanOfferRow[]> {
   await ensurePlatformSchema()
-  const { rows } = await pool.query<PlanOfferDbRow>(
+  const { rows } = await client.query<PlanOfferDbRow>(
     `SELECT plan_type, price_fcfa, price_unit, is_published, is_featured, updated_at
        FROM platform.plan_offers`,
   )
@@ -53,10 +57,10 @@ export async function listPlanOffers(): Promise<PlanOfferRow[]> {
 
 interface TierDbRow { min_employees: number; max_employees: number | null; price_fcfa: number | null }
 
-/** Paliers Entreprise, triés par position. */
-export async function listEnterpriseTiers(): Promise<EnterpriseTier[]> {
+/** Paliers Entreprise, triés par position (`client` : comme listPlanOffers). */
+export async function listEnterpriseTiers(client: Queryable = pool): Promise<EnterpriseTier[]> {
   await ensurePlatformSchema()
-  const { rows } = await pool.query<TierDbRow>(
+  const { rows } = await client.query<TierDbRow>(
     `SELECT min_employees, max_employees, price_fcfa FROM platform.enterprise_tiers ORDER BY position ASC`,
   )
   return rows.map(r => ({ minEmployees: r.min_employees, maxEmployees: r.max_employees, priceFcfa: r.price_fcfa }))

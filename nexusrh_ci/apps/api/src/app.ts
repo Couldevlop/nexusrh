@@ -63,6 +63,7 @@ import agencyRoutes       from './modules/agency/agency.routes.js'
 import { brandRoutes, publicBrandRoutes } from './modules/platform/brand.routes.js'
 import demoRoutes from './modules/public/demo.routes.js'
 import { publicPlansRoutes, planOffersAdminRoutes } from './modules/platform/plan-offers.routes.js'
+import { billingAdminRoutes } from './modules/billing/billing-admin.routes.js'
 import integrationsRoutes from './modules/integrations/integrations.routes.js'
 import onboardingRoutes from './modules/onboarding/onboarding.routes.js'
 import orgChartRoutes from './modules/org-chart/org-chart.routes.js'
@@ -447,6 +448,8 @@ export async function buildApp() {
   await fastify.register(agencyRoutes,       { prefix: '/agency' })
   await fastify.register(brandRoutes,        { prefix: '/platform/brand' })
   await fastify.register(planOffersAdminRoutes, { prefix: '/platform/plan-offers' })
+  // Facturation des abonnements — administration super_admin.
+  await fastify.register(billingAdminRoutes, { prefix: '/platform/billing' })
   await fastify.register(publicBrandRoutes,  { prefix: '/public/brand' })
   await fastify.register(demoRoutes,          { prefix: '/public/demo' })
   await fastify.register(publicPlansRoutes,   { prefix: '/public/plans' })

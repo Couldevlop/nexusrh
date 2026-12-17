@@ -56,6 +56,7 @@ const PREFIX: Record<string, string> = {
   'platform/platform.routes.ts': '/platform',
   // Deux plugins (admin + public) : préfixes résolus par PLUGIN_PREFIX.
   'platform/plan-offers.routes.ts': '/platform/plan-offers',
+  'billing/billing-admin.routes.ts': '/platform/billing',
   'platform/legal-watch.routes.ts': '/platform/legal-watch',
   'platform/brand.routes.ts': '/platform/brand',
   'employees/employees.routes.ts': '/employees',
