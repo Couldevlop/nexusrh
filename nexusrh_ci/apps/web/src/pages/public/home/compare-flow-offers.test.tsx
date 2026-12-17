@@ -8,7 +8,7 @@ import { renderToString } from 'react-dom/server'
 
 vi.mock('react-i18next', async () => {
   const fr = (await import('@/i18n/locales/fr/home.json')).default as Record<string, unknown>
-  const t = (key: string, opts?: Record<string, unknown>): string => {
+  const t = (key: string, opts?: Record<string, string | number>): string => {
     const v = key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], fr)
     if (typeof v !== 'string') return key
     return v.replace(/\{\{(\w+)\}\}/g, (_m, name: string) => String(opts?.[name] ?? ''))
@@ -19,6 +19,9 @@ vi.mock('react-i18next', async () => {
   }
 })
 
+import pcCss from './PayslipCompare.css?raw'
+import lfCss from './LiveFlow.css?raw'
+import poCss from './PlanOffers.css?raw'
 const getMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/api', async (importOriginal) => {
   const orig = await importOriginal<typeof import('@/lib/api')>()
@@ -59,7 +62,7 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals() })
 
-const norm = (s: string): string => s.replace(/[  ]/g, ' ')
+const norm = (s: string): string => s.replace(/[\u202F\u00A0]/g, ' ')
 
 describe('PayslipCompare', () => {
   const slider = (): HTMLElement => screen.getByRole('slider')
@@ -135,7 +138,7 @@ describe('PayslipCompare', () => {
     expect(root?.className).not.toContain('pc-anim')
     intersectAll(true)
     expect(root?.className).toContain('pc-anim')
-    const css = container.querySelector('style')?.textContent ?? ''
+    const css = pcCss
     expect(css).toMatch(/@media \(prefers-reduced-motion:\s*reduce\)/)
     expect(css).toMatch(/\.pc-anim[^{]*\{[^}]*animation/)
     expect(css).not.toMatch(/(^|\})\s*\.pc-handle[^{]*\{[^}]*animation:/)
@@ -149,6 +152,29 @@ describe('LiveFlow', () => {
     const html = renderToString(<LiveFlow />)
     expect((html.match(/data-node=/g) ?? []).length).toBe(4)
     expect(html).toContain('Une saisie, et tout suit.')
+  })
+
+  it('suspendu au survol / focus, et bouton Pause / Reprendre (WCAG 2.2.2)', () => {
+    vi.useFakeTimers()
+    const { container } = render(<LiveFlow />)
+    intersectAll(true)
+    const start = entries(container).length
+    const section = container.querySelector('section') as HTMLElement
+    fireEvent.mouseEnter(section)
+    act(() => { vi.advanceTimersByTime(20000) })
+    expect(entries(container).length).toBe(start)
+    fireEvent.mouseLeave(section)
+    act(() => { vi.advanceTimersByTime(2200) })
+    expect(entries(container).length).toBe(start + 1)
+    const btn = screen.getByRole('button', { name: /pause/i })
+    expect(btn.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(btn)
+    expect(btn.getAttribute('aria-pressed')).toBe('true')
+    act(() => { vi.advanceTimersByTime(20000) })
+    expect(entries(container).length).toBe(start + 1)
+    fireEvent.click(btn)
+    act(() => { vi.advanceTimersByTime(2200) })
+    expect(entries(container).length).toBe(start + 2)
   })
 
   it('actif : une entrée de journal ajoutée par étape, 7 au plus', () => {
@@ -172,7 +198,7 @@ describe('LiveFlow', () => {
     expect(root?.className).not.toContain('lf-anim')
     intersectAll(true)
     expect(root?.className).toContain('lf-anim')
-    const css = container.querySelector('style')?.textContent ?? ''
+    const css = lfCss
     expect(css).toMatch(/@media \(prefers-reduced-motion:\s*reduce\)/)
     expect(css).toMatch(/\.lf-anim[^{]*\{[^}]*animation/)
   })
@@ -256,6 +282,6 @@ describe('PlanOffers', () => {
     getMock.mockResolvedValue({ data: [plan({ planType: 'business', featured: true }), plan({ planType: 'starter' })] })
     const { container } = render(<PlanOffers onPick={vi.fn()} />)
     await waitFor(() => expect(container.textContent).toContain('Le plus choisi'))
-    expect(container.querySelector('style')?.textContent).toMatch(/@media \(prefers-reduced-motion:\s*reduce\)/)
+    expect(poCss).toMatch(/@media \(prefers-reduced-motion:\s*reduce\)/)
   })
 })

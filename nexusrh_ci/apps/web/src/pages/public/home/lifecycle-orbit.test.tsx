@@ -7,7 +7,7 @@ import { renderToString } from 'react-dom/server'
 
 vi.mock('react-i18next', async () => {
   const fr = (await import('@/i18n/locales/fr/home.json')).default as Record<string, unknown>
-  const t = (key: string, opts?: Record<string, unknown>): string => {
+  const t = (key: string, opts?: Record<string, string | number>): string => {
     const v = key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], fr)
     if (typeof v !== 'string') return key
     return v.replace(/\{\{(\w+)\}\}/g, (_m, name: string) => String(opts?.[name] ?? ''))
@@ -23,6 +23,7 @@ import { CATALOG_MODULE_COUNT, HOME_ANCHORS, LIFECYCLE_STAGES, RING_MODULES } fr
 import fr from '@/i18n/locales/fr/home.json'
 
 type IoCallback = (entries: Array<Pick<IntersectionObserverEntry, 'isIntersecting'>>) => void
+import lcoCss from './LifecycleOrbit.css?raw'
 let ioCallbacks: IoCallback[] = []
 class FakeIntersectionObserver {
   private readonly cb: IoCallback
@@ -73,9 +74,31 @@ describe('LifecycleOrbit — contenu', () => {
     expect(html).not.toContain('{{')
   })
 
-  it('carte en aria-live polite et trois tuiles de chiffres', () => {
+  it('région live stable : polie hors lecture, muette pendant la lecture, polie dès que le visiteur pilote', () => {
     const { container } = render(<LifecycleOrbit />)
-    expect(container.querySelector('[aria-live="polite"]')).not.toBeNull()
+    const region = (): Element | null => container.querySelector('.lco-live')
+    const first = region()
+    expect(first?.getAttribute('aria-live')).toBe('polite')
+    setIntersecting(true)
+    expect(region()?.getAttribute('aria-live')).toBe('off')
+    fireEvent.click(screen.getByRole('button', { name: /Suivant/ }))
+    expect(region()?.getAttribute('aria-live')).toBe('polite')
+    // Même nœud DOM après changement d'étape : la région n'est pas remontée.
+    expect(region()).toBe(first)
+    expect(container.querySelector('.lco-swap')?.getAttribute('aria-live')).toBeNull()
+    expect(container.querySelector('.lco-progress')?.hasAttribute('aria-label')).toBe(false)
+  })
+
+  it('pause : la région live redevient polie', () => {
+    const { container } = render(<LifecycleOrbit />)
+    setIntersecting(true)
+    expect(container.querySelector('.lco-live')?.getAttribute('aria-live')).toBe('off')
+    fireEvent.click(screen.getByRole('button', { name: /Pause/ }))
+    expect(container.querySelector('.lco-live')?.getAttribute('aria-live')).toBe('polite')
+  })
+
+  it('trois tuiles de chiffres', () => {
+    const { container } = render(<LifecycleOrbit />)
     const tiles = container.querySelector('[data-testid="lco-counters"]') as HTMLElement
     expect(within(tiles).getByText('9')).toBeTruthy()
     expect(within(tiles).getByText(String(CATALOG_MODULE_COUNT))).toBeTruthy()
@@ -111,13 +134,13 @@ describe('LifecycleOrbit — animation', () => {
     expect(container.textContent).toContain(stageTitle(8))
   })
 
-  it('clic ou Entrée sur une étape l\'active', () => {
+  it('clic sur une étape l\'active (bouton natif : Entrée et Espace sont gérés par le navigateur)', () => {
     const { container } = render(<LifecycleOrbit />)
     const stageBtn = (i: number) => screen.getByRole('button', { name: stageLabel(i) })
     fireEvent.click(stageBtn(3))
     expect(container.textContent).toContain(stageTitle(3))
-    stageBtn(5).focus()
-    fireEvent.keyDown(stageBtn(5), { key: 'Enter' })
+    expect(stageBtn(5).tagName).toBe('BUTTON')
+    fireEvent.click(stageBtn(5))
     expect(container.textContent).toContain(stageTitle(5))
   })
 })
@@ -146,7 +169,6 @@ describe('LifecycleOrbit — pause hors écran et mouvement réduit', () => {
   })
 
   it('le HTML serveur embarque le repli prefers-reduced-motion (points de carte visibles)', () => {
-    const html = renderToString(<LifecycleOrbit />)
-    expect(html).toMatch(/prefers-reduced-motion:reduce\)\{[^@]*\.lco-card li\{opacity:1/)
+    expect(lcoCss).toMatch(/prefers-reduced-motion:reduce\)\{[^@]*\.lco-card li\{opacity:1/)
   })
 })

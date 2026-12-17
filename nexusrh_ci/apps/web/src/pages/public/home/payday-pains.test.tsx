@@ -7,7 +7,7 @@ import { renderToString } from 'react-dom/server'
 
 vi.mock('react-i18next', async () => {
   const fr = (await import('@/i18n/locales/fr/home.json')).default as Record<string, unknown>
-  const t = (key: string, opts?: Record<string, unknown>): string => {
+  const t = (key: string, opts?: Record<string, string | number>): string => {
     const v = key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], fr)
     if (typeof v !== 'string') return key
     return v.replace(/\{\{(\w+)\}\}/g, (_m, name: string) => String(opts?.[name] ?? ''))
@@ -20,11 +20,13 @@ vi.mock('react-i18next', async () => {
 
 import PayDayScene from './PayDayScene'
 import PainCards from './PainCards'
-import LifecycleOrbit from './LifecycleOrbit'
 import { HOME_ANCHORS, PAYSLIP_PITFALLS } from '../home-content'
 import fr from '@/i18n/locales/fr/home.json'
 
 type IoCallback = (entries: Array<Pick<IntersectionObserverEntry, 'isIntersecting'>>) => void
+import pdsCss from './PayDayScene.css?raw'
+import pncCss from './PainCards.css?raw'
+import lcoCss from './LifecycleOrbit.css?raw'
 let ioCallbacks: IoCallback[] = []
 class FakeIntersectionObserver {
   private readonly cb: IoCallback
@@ -119,9 +121,13 @@ describe('PayDayScene — bascule', () => {
     expect(container.querySelector('.pds-anim')).toBeNull()
   })
 
+  it('l\'horloge n\'est pas une région live (WCAG 2.2.2)', () => {
+    const { container } = render(<PayDayScene />)
+    expect(container.querySelector('[aria-live]')).toBeNull()
+  })
+
   it('les notifications sont masquées sous 900 px par CSS seulement', () => {
-    const html = renderToString(<PayDayScene />)
-    expect(html).toMatch(/@media \(max-width:899px\)\{[^@]*\.pds-notifs\{display:none\}/)
+    expect(pdsCss).toMatch(/@media \(max-width:899px\)\{[^@]*\.pds-notifs\{display:none\}/)
   })
 })
 
@@ -214,15 +220,15 @@ describe('animations suspendues hors écran et mouvement réduit', () => {
   })
 
   it('chaque bloc embarque un repli prefers-reduced-motion dans son HTML serveur', () => {
-    for (const el of [<PayDayScene key="a" />, <PainCards key="b" />]) {
-      expect(renderToString(el)).toContain('@media (prefers-reduced-motion:reduce)')
+    for (const css of [pdsCss, pncCss]) {
+      expect(css).toContain('@media (prefers-reduced-motion:reduce)')
     }
-    expect(renderToString(<PayDayScene />)).toMatch(/prefers-reduced-motion:reduce\)\{[^@]*\.pds-msg\{opacity:1/)
+    expect(pdsCss).toMatch(/prefers-reduced-motion:reduce\)\{[^@]*\.pds-msg\{opacity:1/)
   })
 })
 
 describe('la règle de pause l\'emporte sur toute animation déclarée', () => {
-  const cssOf = (html: string): string => /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? ''
+  const CSS = { pds: pdsCss, pnc: pncCss, lco: lcoCss } as const
   /** Sélecteurs de chaque règle dont le corps déclare `animation:` (hors @keyframes). */
   const animatedSelectors = (css: string): string[] => {
     const out: string[] = []
@@ -234,11 +240,11 @@ describe('la règle de pause l\'emporte sur toute animation déclarée', () => {
     return out
   }
   it.each([
-    ['pds', <PayDayScene key="a" />],
-    ['pnc', <PainCards key="b" />],
-    ['lco', <LifecycleOrbit key="c" />],
-  ] as const)('%s : pause !important sur la racine, ses descendants et pseudo-éléments', (p, el) => {
-    const css = cssOf(renderToString(el))
+    ['pds'],
+    ['pnc'],
+    ['lco'],
+  ] as const)('%s : pause !important sur la racine, ses descendants et pseudo-éléments', (p) => {
+    const css = CSS[p]
     expect(css).toContain(`.${p}.${p}-paused *::after`)
     expect(css).toMatch(new RegExp(`\\.${p}\\.${p}-paused,[^{]*\\{animation-play-state:paused !important\\}`))
     const sels = animatedSelectors(css)

@@ -24,6 +24,8 @@ import { formatFCFA } from '@/lib/api'
 import fr from '@/i18n/locales/fr/home.json'
 
 type IoCallback = (entries: Array<Pick<IntersectionObserverEntry, 'isIntersecting'>>) => void
+import rtCss from './ReasonsTabs.css?raw'
+import mtCss from './ModuleTour.css?raw'
 interface Obs { cb: IoCallback; target: Element | null }
 let observers: Obs[] = []
 class FakeIntersectionObserver {
@@ -56,7 +58,7 @@ const at = <T,>(a: readonly T[], i: number): T => {
   if (v === undefined) throw new Error(`élément ${i} absent`)
   return v
 }
-const norm = (s: string): string => s.replace(/[  ]/g, ' ')
+const norm = (s: string): string => s.replace(/[\u202F\u00A0]/g, ' ')
 
 describe('ReasonsTabs', () => {
   it('rend au serveur trois onglets, trois panneaux et la mention UEMOA', () => {
@@ -88,6 +90,43 @@ describe('ReasonsTabs', () => {
     expect(at(screen.getAllByRole('tab'), 0).getAttribute('aria-selected')).toBe('true')
     act(() => { vi.advanceTimersByTime(1) })
     expect(at(screen.getAllByRole('tab'), 1).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('le bulletin n\'affiche « FCFA » qu\'une seule fois par montant', () => {
+    const { container } = render(<ReasonsTabs />)
+    const text = norm(container.textContent ?? '')
+    expect(text).not.toMatch(/FCFA\s+FCFA/)
+    expect(norm(renderToString(<ReasonsTabs />))).not.toMatch(/FCFA\s+FCFA/)
+  })
+
+  it('après une action manuelle, l\'avance automatique cesse définitivement', () => {
+    vi.useFakeTimers()
+    const { container } = render(<ReasonsTabs />)
+    intersectAll(true)
+    expect(container.querySelector('section')?.className).toContain('rt-auto')
+    fireEvent.click(at(screen.getAllByRole('tab'), 2))
+    expect(container.querySelector('section')?.className).not.toContain('rt-auto')
+    act(() => { vi.advanceTimersByTime(60000) })
+    expect(at(screen.getAllByRole('tab'), 2).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('l\'avance automatique est suspendue au survol et au focus du bloc', () => {
+    vi.useFakeTimers()
+    const { container } = render(<ReasonsTabs />)
+    intersectAll(true)
+    const section = container.querySelector('section') as HTMLElement
+    fireEvent.mouseEnter(section)
+    act(() => { vi.advanceTimersByTime(30000) })
+    expect(at(screen.getAllByRole('tab'), 0).getAttribute('aria-selected')).toBe('true')
+    fireEvent.mouseLeave(section)
+    act(() => { vi.advanceTimersByTime(7000) })
+    expect(at(screen.getAllByRole('tab'), 1).getAttribute('aria-selected')).toBe('true')
+    fireEvent.focus(at(screen.getAllByRole('tab'), 1))
+    act(() => { vi.advanceTimersByTime(30000) })
+    expect(at(screen.getAllByRole('tab'), 1).getAttribute('aria-selected')).toBe('true')
+    fireEvent.blur(at(screen.getAllByRole('tab'), 1))
+    act(() => { vi.advanceTimersByTime(7000) })
+    expect(at(screen.getAllByRole('tab'), 2).getAttribute('aria-selected')).toBe('true')
   })
 
   it('ne tourne pas tant que le bloc est hors écran', () => {
@@ -123,7 +162,7 @@ describe('ReasonsTabs', () => {
     expect(root?.className).not.toContain('rt-anim')
     intersectAll(true)
     expect(root?.className).toContain('rt-anim')
-    expect(container.querySelector('style')?.textContent).toContain('prefers-reduced-motion')
+    expect(rtCss).toContain('prefers-reduced-motion')
   })
 })
 
@@ -163,8 +202,8 @@ describe('ModuleTour', () => {
   })
 
   it('< 900 px : écran non collant et scènes empilées (CSS)', () => {
-    const { container } = render(<ModuleTour />)
-    const css = container.querySelector('style')?.textContent ?? ''
+    render(<ModuleTour />)
+    const css = mtCss
     const mobile = css.slice(css.indexOf('@media (max-width:899px)'))
     expect(mobile).toMatch(/\.mt-sticky\{position:static/)
     expect(mobile).toMatch(/\.mt-scene\{position:static/)
@@ -184,10 +223,7 @@ describe('CSS — animations conditionnées à l\'état actif', () => {
   const gated = (css: string, cls: string): string[] =>
     css.split('\n').filter((l) => /\banimation:/.test(l) && !/animation:none/.test(l) && !l.startsWith(`.${cls}.${cls}-anim`))
   it('chaque déclaration `animation:` est sous .rt.rt-anim / .mt.mt-anim', () => {
-    const rt = render(<ReasonsTabs />).container.querySelector('style')?.textContent ?? ''
-    expect(gated(rt, 'rt')).toEqual([])
-    cleanup()
-    const mt = render(<ModuleTour />).container.querySelector('style')?.textContent ?? ''
-    expect(gated(mt, 'mt')).toEqual([])
+    expect(gated(rtCss, 'rt')).toEqual([])
+    expect(gated(mtCss, 'mt')).toEqual([])
   })
 })

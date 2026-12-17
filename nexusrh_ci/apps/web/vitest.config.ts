@@ -15,5 +15,8 @@ export default defineConfig({
     setupFiles: ['./src/test-setup.ts'],
     // Doit rester AU-DESSUS du asyncUtilTimeout de test-setup.ts.
     testTimeout: 20_000,
+    // Les tests lisent le CSS des blocs de la vitrine en texte brut (import `?raw`) :
+    // par défaut Vitest remplace tout fichier CSS par une chaîne vide.
+    css: { include: [/\.css\?raw$/] },
   },
 })

@@ -1139,7 +1139,9 @@
     },
     "journal": {
       "title": "Log",
-      "live": "Live"
+      "live": "Live",
+      "pause": "Pause the feed",
+      "resume": "Resume the feed"
     },
     "events": {
       "absence": {

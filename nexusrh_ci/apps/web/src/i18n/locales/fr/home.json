@@ -1139,7 +1139,9 @@
     },
     "journal": {
       "title": "Journal",
-      "live": "En direct"
+      "live": "En direct",
+      "pause": "Mettre le flux en pause",
+      "resume": "Reprendre le flux"
     },
     "events": {
       "absence": {
