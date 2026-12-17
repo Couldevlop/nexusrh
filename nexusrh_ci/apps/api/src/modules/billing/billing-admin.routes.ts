@@ -17,7 +17,7 @@ import { pool } from '../../db/pool.js'
 import { auditPlatform } from '../../utils/audit-log.js'
 import { ensurePlatformSchema } from '../../utils/schema-migrations.js'
 import { invalidateBillingLockCache } from '../../services/billing-lock.service.js'
-import { countActiveEmployees, loadBillingSettings, loadPriceGrid } from './billing.service.js'
+import { countActiveEmployees, loadBillingSettings, loadInvoicePdf, loadPriceGrid } from './billing.service.js'
 
 const INT4_MAX = 2_147_483_647
 
@@ -769,9 +769,22 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/invoices/:id/pdf', {
     preHandler: [fastify.authorize('super_admin')],
     schema: { tags: ['platform'], summary: 'PDF de la facture' },
-    handler: async (_request, reply) => {
-      // Rendu PDF livré avec l'espace client (renderInvoicePdf).
-      return reply.status(501).send({ error: 'Génération du PDF de facture pas encore disponible.' })
+    handler: async (request, reply) => {
+      const params = idParams.safeParse(request.params)
+      if (!params.success) return reply.status(400).send({ error: 'Identifiant de facture invalide.' })
+      try {
+        await ensurePlatformSchema()
+        const out = await loadInvoicePdf(pool, params.data.id, null,
+          err => request.log.error({ err }, 'billing: stockage du PDF de facture impossible'))
+        if (!out) return reply.status(404).send({ error: 'Facture introuvable.' })
+        return reply
+          .header('Content-Type', 'application/pdf')
+          .header('Content-Disposition', `attachment; filename="${out.number}.pdf"`)
+          .send(out.pdf)
+      } catch (err) {
+        request.log.error({ err }, 'billing: PDF de facture impossible')
+        return reply.status(500).send({ error: 'Génération du PDF de la facture impossible.' })
+      }
     },
   })
 

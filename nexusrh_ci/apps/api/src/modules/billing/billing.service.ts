@@ -7,8 +7,9 @@
  */
 import type { Pool } from 'pg'
 import type { PriceGrid } from '@nexusrhci/shared/billing'
-import type { Queryable } from '@nexusrhci/shared/billing-store'
+import type { InvoiceSnapshot, Queryable } from '@nexusrhci/shared/billing-store'
 import { listEnterpriseTiers, listPlanOffers } from '../platform/plan-offers.service.js'
+import { renderInvoicePdf } from './invoice-pdf.js'
 
 const SCHEMA_RE = /^[a-z][a-z0-9_]{0,62}$/
 
@@ -95,4 +96,52 @@ export async function loadBillingSettings(client: Queryable): Promise<BillingSet
     reminderAfterDays: r?.billing_reminder_after_days ?? 7,
     lockGraceDays: r?.billing_lock_grace_days ?? 15,
   }
+}
+
+interface InvoicePdfRow {
+  number: string
+  kind: 'invoice' | 'credit_note'
+  snapshot: unknown
+  pdf: Buffer | null
+  credit_of_number: string | null
+}
+
+function isSnapshot(v: unknown): v is InvoiceSnapshot {
+  if (typeof v !== 'object' || v === null) return false
+  const o = v as Record<string, unknown>
+  return typeof o.seller === 'object' && o.seller !== null
+    && typeof o.buyer === 'object' && o.buyer !== null
+    && typeof o.amountFcfa === 'number' && typeof o.label === 'string'
+}
+
+/**
+ * PDF d'une facture ou d'un avoir : servi depuis `invoices.pdf` s'il a déjà été
+ * rendu, sinon rendu depuis l'instantané figé puis stocké (premier rendu
+ * uniquement : `AND pdf IS NULL`). Un échec du stockage n'empêche pas de servir
+ * le document (`onStoreError`). `tenantId` non nul restreint au tenant du jeton :
+ * une facture d'un autre tenant est introuvable (`null` → 404, pas 403).
+ */
+export async function loadInvoicePdf(
+  client: Queryable,
+  invoiceId: string,
+  tenantId: string | null,
+  onStoreError?: (err: unknown) => void,
+): Promise<{ number: string; pdf: Buffer } | null> {
+  const base = `SELECT i.number, i.kind, i.snapshot, i.pdf, o.number AS credit_of_number
+       FROM platform.invoices i LEFT JOIN platform.invoices o ON o.id = i.credit_of
+      WHERE i.id = $1`
+  const { rows } = tenantId === null
+    ? await client.query<InvoicePdfRow>(base, [invoiceId])
+    : await client.query<InvoicePdfRow>(`${base} AND i.tenant_id = $2`, [invoiceId, tenantId])
+  const row = rows[0]
+  if (!row) return null
+  if (row.pdf && row.pdf.length > 0) return { number: row.number, pdf: Buffer.from(row.pdf) }
+  if (!isSnapshot(row.snapshot)) throw new Error('invalid_snapshot')
+  const pdf = await renderInvoicePdf(row.snapshot, row.number, row.kind, { creditOfNumber: row.credit_of_number })
+  try {
+    await client.query(`UPDATE platform.invoices SET pdf = $2 WHERE id = $1 AND pdf IS NULL`, [invoiceId, pdf])
+  } catch (err) {
+    onStoreError?.(err)
+  }
+  return { number: row.number, pdf }
 }

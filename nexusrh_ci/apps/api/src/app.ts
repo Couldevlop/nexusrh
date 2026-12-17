@@ -8,6 +8,7 @@ import {
   DEFAULT_OFFLINE_MESSAGE,
 } from './services/offline-status.service.js'
 import { moduleKeyForUrl, getModulesForSchema } from './services/tenant-modules.service.js'
+import { billingReadonlyHook } from './services/billing-lock.service.js'
 
 // Cache TTL 30s pour le flag maintenance (évite une requête DB par request)
 
@@ -64,6 +65,7 @@ import { brandRoutes, publicBrandRoutes } from './modules/platform/brand.routes.
 import demoRoutes from './modules/public/demo.routes.js'
 import { publicPlansRoutes, planOffersAdminRoutes } from './modules/platform/plan-offers.routes.js'
 import { billingAdminRoutes } from './modules/billing/billing-admin.routes.js'
+import { billingTenantRoutes } from './modules/billing/billing-tenant.routes.js'
 import integrationsRoutes from './modules/integrations/integrations.routes.js'
 import onboardingRoutes from './modules/onboarding/onboarding.routes.js'
 import orgChartRoutes from './modules/org-chart/org-chart.routes.js'
@@ -386,6 +388,14 @@ export async function buildApp() {
     }
   })
 
+  // ── Lecture seule pour impayé : abonnement verrouillé → 402 sur les écritures ─
+  // Enregistré APRÈS le hors-ligne : un tenant suspendu ET verrouillé reçoit le
+  // 503 (le hors-ligne prime). GET/HEAD/OPTIONS et la liste blanche des POST de
+  // lecture (exports, simulations, IA) passent toujours : le client garde
+  // l'accès à ses données. super_admin, /platform/*, /auth/* et /billing/* ne
+  // sont jamais bloqués. Fail-open sur erreur de lecture (cf. hors-ligne).
+  fastify.addHook('onRequest', billingReadonlyHook(maintenancePool))
+
   // ── Paramètres de route UUID (OWASP A03/A05 — robustesse) ───────────────────
   // `GET /employees/pas-un-uuid` transmettait la chaîne à PostgreSQL, qui levait
   // `22P02` (string_to_uuid) ; l'erreur remontait non interceptée en **500**.
@@ -450,6 +460,7 @@ export async function buildApp() {
   await fastify.register(planOffersAdminRoutes, { prefix: '/platform/plan-offers' })
   // Facturation des abonnements — administration super_admin.
   await fastify.register(billingAdminRoutes, { prefix: '/platform/billing' })
+  await fastify.register(billingTenantRoutes, { prefix: '/billing' })
   await fastify.register(publicBrandRoutes,  { prefix: '/public/brand' })
   await fastify.register(demoRoutes,          { prefix: '/public/demo' })
   await fastify.register(publicPlansRoutes,   { prefix: '/public/plans' })

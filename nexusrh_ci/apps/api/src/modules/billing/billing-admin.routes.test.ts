@@ -100,6 +100,18 @@ const SETTINGS_ROW = {
 
 const res = (rows: unknown[], rowCount: number | null = rows.length) => ({ rows, rowCount })
 
+const PDF_SNAPSHOT = {
+  seller: {
+    legalName: 'OpenLab Consulting', legalAddress: 'Abidjan', rccm: 'CI-ABJ-1', ncc: '123',
+    taxMention: 'TVA non applicable', certificationNote: null,
+    bank: { bankName: 'Banque', accountHolder: 'OpenLab', rib: 'RIB', iban: null, swift: null },
+  },
+  buyer: { name: 'SOTRA', address: 'Abidjan' },
+  planType: 'starter', tierIndex: null, employeesCounted: 12, label: 'Abonnement Starter',
+  periodStart: '2027-01-15', periodEnd: '2028-01-15', dueDate: '2027-01-15', amountFcfa: 900_000,
+  reference: 'NX-2027-0004',
+}
+
 async function route(sql: string, params: unknown[] = []): Promise<{ rows: unknown[]; rowCount: number | null }> {
   const s = sql.replace(/\s+/g, ' ').trim()
   st.sql.push(s)
@@ -188,6 +200,11 @@ async function route(sql: string, params: unknown[] = []): Promise<{ rows: unkno
     if (inv) inv.status = 'paid'
     return res([], 1)
   }
+  if (/FROM platform\.invoices i LEFT JOIN platform\.invoices o ON o\.id = i\.credit_of/.test(s)) {
+    const inv = st.invoices.find(i => i.id === params[0])
+    return res(inv ? [{ number: inv.number ?? 'NX-2027-0001', kind: inv.kind, snapshot: PDF_SNAPSHOT, pdf: null, credit_of_number: null }] : [])
+  }
+  if (/UPDATE platform\.invoices SET pdf = \$2/.test(s)) return res([], 1)
   if (/FROM platform\.invoices WHERE tenant_id = \$1 AND kind = 'invoice' AND status = 'due'/.test(s)) {
     return res(st.invoices.filter(i => i.tenant_id === params[0] && i.kind === 'invoice' && i.status === 'due')
       .map(i => ({ reason: i.reason, period_start: i.period_start, due_date: i.due_date })))
@@ -507,10 +524,21 @@ describe('Paramètres et divers', () => {
     expect(st.sql.some(q => /ORDER BY created_at ASC LIMIT 1/.test(q) && /UPDATE platform\.platform_settings/.test(q))).toBe(true)
   })
 
-  it('GET /invoices/:id/pdf → 501 tant que le rendu n’est pas branché', async () => {
+  it('GET /invoices/:id/pdf → PDF de n’importe quel tenant, rendu depuis l’instantané et stocké', async () => {
+    st.invoices.push(overdueInvoice({ number: 'NX-2027-0004' }))
     const r = await app.inject({ method: 'GET', url: `/platform/billing/invoices/${INV}/pdf`, headers: h('super_admin') })
-    expect(r.statusCode).toBe(501)
-    expect(JSON.parse(r.body)).toHaveProperty('error')
+    expect(r.statusCode).toBe(200)
+    expect(r.headers['content-type']).toBe('application/pdf')
+    expect(r.headers['content-disposition']).toBe('attachment; filename="NX-2027-0004.pdf"')
+    expect(r.rawPayload.subarray(0, 4).toString('latin1')).toBe('%PDF')
+    const at = st.sql.findIndex(q => /LEFT JOIN platform\.invoices o ON o\.id = i\.credit_of/.test(q))
+    expect(st.params[at]).toEqual([INV])
+    expect(st.sql.some(q => /UPDATE platform\.invoices SET pdf = \$2 WHERE id = \$1 AND pdf IS NULL/.test(q))).toBe(true)
+  })
+
+  it('GET /invoices/:id/pdf → 404 si la facture n’existe pas', async () => {
+    const r = await app.inject({ method: 'GET', url: `/platform/billing/invoices/${INV}/pdf`, headers: h('super_admin') })
+    expect(r.statusCode).toBe(404)
   })
 
   it('GET /invoices refuse un statut inconnu', async () => {

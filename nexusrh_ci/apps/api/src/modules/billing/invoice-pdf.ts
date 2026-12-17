@@ -1,0 +1,191 @@
+/**
+ * PDF d'une facture ou d'un avoir d'abonnement NexusRH (PDFKit, A4 portrait).
+ *
+ * Rendu EXCLUSIVEMENT depuis l'instantané figé à l'émission (`invoices.snapshot`) :
+ * raison sociale, adresse, RCCM/NCC, coordonnées bancaires et mention fiscale du
+ * vendeur sont ceux du jour d'émission, jamais les paramètres courants — une
+ * facture émise est un document comptable immuable.
+ *
+ * Montants : FCFA entiers, séparateur de milliers = espace simple (U+0020).
+ * `toLocaleString('fr-FR')` produit une espace fine insécable (U+202F) que la
+ * police standard Helvetica (WinAnsi) ne sait pas encoder : on ne l'emploie pas.
+ * Paiement par virement uniquement — aucun Mobile Money sur la facture.
+ */
+import PDFDocument from 'pdfkit'
+import type { InvoiceSnapshot } from '@nexusrhci/shared/billing-store'
+
+const NAVY = '#0F2A44'
+const ACCENT = '#E85D04'
+const SLATE = '#475569'
+const LINE = '#CBD5E1'
+const LIGHT = '#F2F4F7'
+
+const DEFAULT_TAX_MENTION = 'TVA non applicable'
+
+/** Montant FCFA entier, milliers séparés par une espace simple : `1 234 567 FCFA`. */
+export function formatFcfa(amount: number): string {
+  const n = Math.round(amount)
+  const sign = n < 0 ? '-' : ''
+  const digits = String(Math.abs(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
+  return `${sign}${digits} FCFA`
+}
+
+/**
+ * Neutralise les caractères que Helvetica (WinAnsi) n'encode pas : espaces
+ * insécables/fines → espace simple, tirets et guillemets typographiques →
+ * équivalents, tout autre caractère hors Latin-1 → `?`.
+ */
+function pdfSafe(s: string): string {
+  const mapped = s
+    .replace(/[\u00A0\u202F\u2007\u2009]/g, ' ')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/[\u2018\u2019\u201A]/g, "'")
+    .replace(/[\u201C\u201D\u201E]/g, '"')
+    .replace(/\u2026/g, '...')
+  let out = ''
+  for (const ch of mapped) out += (ch.codePointAt(0) ?? 0) <= 0xff ? ch : '?'
+  return out
+}
+
+/** `AAAA-MM-JJ` → `JJ/MM/AAAA` (texte inchangé s'il n'a pas ce format). */
+function frDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso)
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : iso
+}
+
+const present = (v: string | null | undefined): v is string => typeof v === 'string' && v.trim() !== ''
+
+export interface InvoicePdfOptions {
+  /** Numéro de la facture annulée par cet avoir (affiché sur l'avoir). */
+  creditOfNumber?: string | null
+}
+
+/** Rend le PDF d'une facture (`invoice`) ou d'un avoir (`credit_note`) depuis son instantané. */
+export function renderInvoicePdf(
+  snapshot: InvoiceSnapshot,
+  number: string,
+  kind: 'invoice' | 'credit_note',
+  options: InvoicePdfOptions = {},
+): Promise<Buffer> {
+  return new Promise<Buffer>((resolve, reject) => {
+    try {
+      const doc = new PDFDocument({
+        size: 'A4',
+        margin: 50,
+        info: {
+          Title: pdfSafe(`${kind === 'credit_note' ? 'Avoir' : 'Facture'} ${number}`),
+          Author: pdfSafe(snapshot.seller.legalName ?? 'NexusRH'),
+          Creator: 'NexusRH',
+        },
+      })
+      const chunks: Buffer[] = []
+      doc.on('data', (c: Buffer) => chunks.push(c))
+      doc.on('end', () => resolve(Buffer.concat(chunks)))
+      doc.on('error', reject)
+
+      const left = 50
+      const width = doc.page.width - 100
+      const right = left + width
+      const half = width / 2
+      const text = (s: string) => pdfSafe(s)
+      const isCredit = kind === 'credit_note'
+      const { seller, buyer } = snapshot
+
+      // ── En-tête : vendeur à gauche, titre du document à droite ────────────
+      doc.rect(0, 0, doc.page.width, 6).fill(ACCENT)
+      const top = 40
+      doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(16)
+        .text(text(seller.legalName ?? 'NexusRH'), left, top, { width: half })
+      doc.font('Helvetica').fontSize(9).fillColor(SLATE)
+      const sellerLines = [
+        seller.legalAddress,
+        present(seller.rccm) ? `RCCM : ${seller.rccm}` : null,
+        present(seller.ncc) ? `NCC : ${seller.ncc}` : null,
+      ].filter(present)
+      for (const l of sellerLines) doc.text(text(l), { width: half })
+      const sellerBottom = doc.y
+
+      doc.fillColor(ACCENT).font('Helvetica-Bold').fontSize(20)
+        .text(isCredit ? 'AVOIR' : 'FACTURE', left + half, top, { width: half, align: 'right' })
+      doc.fillColor(NAVY).font('Helvetica').fontSize(10)
+        .text(text(`N° ${number}`), left + half, doc.y + 2, { width: half, align: 'right' })
+      if (isCredit && present(options.creditOfNumber)) {
+        doc.text(text(`Annule la facture ${options.creditOfNumber}`), left + half, doc.y, { width: half, align: 'right' })
+      }
+      if (!isCredit) {
+        doc.text(text(`Échéance : ${frDate(snapshot.dueDate)}`), left + half, doc.y, { width: half, align: 'right' })
+      }
+
+      // ── Client ───────────────────────────────────────────────────────────
+      let y = Math.max(doc.y, sellerBottom, 120) + 20
+      doc.rect(left, y, width, 58).fill(LIGHT)
+      doc.fillColor(SLATE).font('Helvetica').fontSize(8).text('FACTURÉ À', left + 12, y + 10)
+      doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(12).text(text(buyer.name), left + 12, y + 22, { width: width - 24 })
+      if (present(buyer.address)) {
+        doc.font('Helvetica').fontSize(9).fillColor(SLATE).text(text(buyer.address), left + 12, doc.y + 1, { width: width - 24 })
+      }
+
+      // ── Ligne d'abonnement ───────────────────────────────────────────────
+      y += 80
+      const colAmount = 130
+      const descWidth = width - colAmount - 20
+      doc.rect(left, y, width, 22).fill(NAVY)
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(9)
+      doc.text('Désignation', left + 10, y + 7, { width: descWidth })
+      doc.text('Montant', right - colAmount - 10, y + 7, { width: colAmount, align: 'right' })
+      y += 30
+      doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(10).text(text(snapshot.label), left + 10, y, { width: descWidth })
+      doc.font('Helvetica').fontSize(9).fillColor(SLATE)
+      doc.text(text(`Période du ${frDate(snapshot.periodStart)} au ${frDate(snapshot.periodEnd)}`), left + 10, doc.y + 2, { width: descWidth })
+      doc.text(text(`Salariés actifs décomptés : ${snapshot.employeesCounted}`), left + 10, doc.y + 1, { width: descWidth })
+      const lineBottom = doc.y
+      doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(10)
+        .text(formatFcfa(snapshot.amountFcfa), right - colAmount - 10, y, { width: colAmount, align: 'right' })
+      y = Math.max(doc.y, lineBottom) + 14
+      doc.moveTo(left, y).lineTo(right, y).lineWidth(0.5).strokeColor(LINE).stroke()
+
+      // ── Total (montant unique, aucune TVA) ───────────────────────────────
+      y += 12
+      doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(12)
+      doc.text(isCredit ? 'Montant de l\'avoir' : 'Net à payer', left + half, y, { width: half - colAmount - 10 })
+      doc.text(formatFcfa(snapshot.amountFcfa), right - colAmount - 10, y, { width: colAmount, align: 'right' })
+      doc.font('Helvetica').fontSize(9).fillColor(SLATE)
+        .text(text(present(seller.taxMention) ? seller.taxMention : DEFAULT_TAX_MENTION), left + half, doc.y + 6, { width: half, align: 'right' })
+
+      // ── Règlement par virement (facture uniquement) ──────────────────────
+      if (!isCredit) {
+        doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(10).text('Règlement par virement bancaire', left, doc.y + 30, { width })
+        doc.font('Helvetica').fontSize(9).fillColor(SLATE)
+        const bank = seller.bank
+        const bankLines = [
+          present(bank.bankName) ? `Banque : ${bank.bankName}` : null,
+          present(bank.accountHolder) ? `Titulaire : ${bank.accountHolder}` : null,
+          present(bank.rib) ? `RIB : ${bank.rib}` : null,
+          present(bank.iban) ? `IBAN : ${bank.iban}` : null,
+          present(bank.swift) ? `SWIFT/BIC : ${bank.swift}` : null,
+        ].filter(present)
+        if (bankLines.length === 0) bankLines.push('Coordonnées bancaires communiquées sur demande.')
+        for (const l of bankLines) doc.text(text(l), left, doc.y + 2, { width })
+        doc.text(text(`Merci d'indiquer la référence ${number} dans le libellé du virement.`), left, doc.y + 6, { width })
+      }
+
+      // ── Pied de page ─────────────────────────────────────────────────────
+      const footer = [
+        present(seller.certificationNote) ? seller.certificationNote : null,
+        `${seller.legalName ?? 'NexusRH'} - document généré par NexusRH`,
+      ].filter(present)
+      doc.font('Helvetica').fontSize(7.5).fillColor(SLATE)
+      // Écrire dans la marge basse sans que PDFKit ajoute une page.
+      doc.page.margins.bottom = 0
+      let fy =doc.page.height - 50 - footer.length * 11
+      for (const l of footer) {
+        doc.text(text(l), left, fy, { width, align: 'center', lineBreak: false })
+        fy += 11
+      }
+
+      doc.end()
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error(String(err)))
+    }
+  })
+}

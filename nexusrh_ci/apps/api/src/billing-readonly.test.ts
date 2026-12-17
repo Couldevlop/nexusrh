@@ -1,0 +1,131 @@
+/**
+ * Lecture seule pour impayé — hook `onRequest` réel de `buildApp()`.
+ *
+ * Monté sur l'application complète pour que l'ordre des hooks soit celui de la
+ * production : le hors-ligne (503) passe AVANT la lecture seule (402).
+ */
+import { describe, it, expect, beforeAll, afterAll, beforeEach, vi } from 'vitest'
+import type { FastifyInstance } from 'fastify'
+
+vi.hoisted(() => {
+  process.env.NODE_ENV     = 'test'
+  process.env.DATABASE_URL = 'postgresql://test:test@localhost:5434/test'
+  process.env.JWT_SECRET   = 'billing-readonly-secret-minimum-32-characters!'
+  process.env.LOG_LEVEL    = 'silent'
+})
+
+const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }))
+vi.mock('pg', () => ({
+  Pool: vi.fn(function () {
+    return { query: queryMock, end: vi.fn(), connect: vi.fn(async () => ({ query: queryMock, release: vi.fn() })) }
+  }),
+}))
+vi.mock('./services/redis.js', () => ({
+  redis:              { quit: vi.fn(), disconnect: vi.fn() },
+  blacklistToken:     vi.fn().mockResolvedValue(undefined),
+  blacklistTokenSafe: vi.fn().mockResolvedValue(undefined),
+  isTokenBlacklisted: vi.fn().mockResolvedValue(false),
+  getTokenEpoch:      vi.fn().mockResolvedValue(0),
+  setTokenEpoch:      vi.fn().mockResolvedValue(undefined),
+  consumeTotpStep:    vi.fn().mockResolvedValue(true),
+  redisLockoutStore:  {},
+}))
+
+import { buildApp } from './app.js'
+import { invalidateBillingLockCache } from './services/billing-lock.service.js'
+import { offlineStatusCache } from './cache.js'
+
+let app: FastifyInstance
+let tenantStatus = 'active'
+let subState = 'locked'
+
+beforeAll(async () => { app = await buildApp(); await app.ready() })
+afterAll(async () => { await app.close() })
+beforeEach(() => {
+  invalidateBillingLockCache()
+  offlineStatusCache.invalidate()
+  tenantStatus = 'active'
+  subState = 'locked'
+  queryMock.mockReset().mockImplementation(async (sql: string) => {
+    const s = sql.replace(/\s+/g, ' ')
+    if (/JOIN platform\.subscriptions/.test(s) && /schema_name = \$1/.test(s)) {
+      return { rows: [{ state: subState, invoice_number: 'NX-2027-0004' }], rowCount: 1 }
+    }
+    if (/SELECT status, offline_message FROM platform\.tenants WHERE schema_name/.test(s)) {
+      return { rows: [{ status: tenantStatus, offline_message: null }], rowCount: 1 }
+    }
+    return { rows: [], rowCount: 0 }
+  })
+})
+
+const UUID = '11111111-1111-4111-8111-111111111111'
+const tok = (role: string, schemaName = 'tenant_sotra') => app.jwt.sign({
+  sub: UUID, jti: UUID, tenantId: role === 'super_admin' ? null : UUID, schemaName, role,
+  email: 'x@sotra.ci', firstName: 'A', lastName: 'B', employeeId: null,
+})
+const h = (role: string, schemaName?: string) => ({ authorization: `Bearer ${tok(role, schemaName)}` })
+
+describe('Lecture seule (402) pour un tenant verrouillé', () => {
+  it('GET /employees → passe (ni 402 ni 503)', async () => {
+    const r = await app.inject({ method: 'GET', url: '/employees', headers: h('admin') })
+    expect(r.statusCode).not.toBe(402)
+    expect(r.statusCode).not.toBe(503)
+  })
+
+  it('POST /employees → 402 billingLocked avec le message nommant la facture', async () => {
+    const r = await app.inject({ method: 'POST', url: '/employees', headers: h('admin'), payload: {} })
+    expect(r.statusCode).toBe(402)
+    expect(r.json()).toEqual({
+      error: 'Compte en lecture seule : la facture NX-2027-0004 est impayée. Contactez votre administrateur.',
+      statusCode: 402,
+      billingLocked: true,
+    })
+  })
+
+  it('PUT et DELETE sont aussi refusés', async () => {
+    expect((await app.inject({ method: 'PUT', url: `/employees/${UUID}`, headers: h('admin'), payload: {} })).statusCode).toBe(402)
+    expect((await app.inject({ method: 'DELETE', url: `/employees/${UUID}`, headers: h('admin') })).statusCode).toBe(402)
+  })
+
+  it('POST de la liste blanche (simulation de paie) → passe', async () => {
+    const r = await app.inject({ method: 'POST', url: '/payroll/simulate', headers: h('admin'), payload: {} })
+    expect(r.statusCode).not.toBe(402)
+  })
+
+  it('POST /cnps/disa/generate (écrit en base) → 402', async () => {
+    const r = await app.inject({ method: 'POST', url: '/cnps/disa/generate', headers: h('admin'), payload: {} })
+    expect(r.statusCode).toBe(402)
+  })
+
+  it('les routes /billing/* et /auth/* ne sont jamais bloquées', async () => {
+    expect((await app.inject({ method: 'POST', url: '/auth/logout', headers: h('admin') })).statusCode).not.toBe(402)
+    expect((await app.inject({ method: 'GET', url: '/billing/status', headers: h('admin') })).statusCode).not.toBe(402)
+  })
+
+  it('super_admin et routes plateforme → jamais 402', async () => {
+    const r = await app.inject({ method: 'PUT', url: '/platform/billing/settings', headers: h('super_admin', 'platform'), payload: {} })
+    expect(r.statusCode).not.toBe(402)
+  })
+
+  it('tenant hors ligne ET verrouillé → 503 (le hors-ligne prime)', async () => {
+    tenantStatus = 'suspended'
+    const r = await app.inject({ method: 'POST', url: '/employees', headers: h('admin'), payload: {} })
+    expect(r.statusCode).toBe(503)
+    expect(r.json()).toMatchObject({ offline: true })
+  })
+
+  it('tenant actif → POST /employees n’est pas bloqué par la facturation', async () => {
+    subState = 'active'
+    const r = await app.inject({ method: 'POST', url: '/employees', headers: h('admin'), payload: {} })
+    expect(r.statusCode).not.toBe(402)
+  })
+
+  it('erreur de lecture du verrou → passe (fail-open)', async () => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (/JOIN platform\.subscriptions/.test(sql)) throw new Error('db down')
+      return { rows: [], rowCount: 0 }
+    })
+    const r = await app.inject({ method: 'POST', url: '/employees', headers: h('admin'), payload: {} })
+    expect(r.statusCode).not.toBe(402)
+  })
+})
