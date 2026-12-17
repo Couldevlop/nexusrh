@@ -284,6 +284,12 @@ describe('POST /invoices/:id/payments', () => {
     expect(st.sub.state).toBe('active')
     expect(invalidateMock).toHaveBeenCalledTimes(1)
     expect(auditMock).toHaveBeenCalledWith(expect.objectContaining({ action: 'billing.unlock' }))
+    // Abonnement verrouillé AVANT la lecture des factures dues (pointages concurrents sérialisés).
+    const lastIndex = (re: RegExp): number => st.sql.map(q => re.test(q)).lastIndexOf(true)
+    const subLockAt = lastIndex(/FROM platform\.subscriptions WHERE tenant_id = \$1 FOR UPDATE/)
+    const dueReadAt = lastIndex(/FROM platform\.invoices WHERE tenant_id = \$1 AND kind = 'invoice' AND status = 'due'/)
+    expect(subLockAt).toBeGreaterThanOrEqual(0)
+    expect(subLockAt).toBeLessThan(dueReadAt)
     expect(st.alerts).toHaveLength(0)
   })
 

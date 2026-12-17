@@ -71,6 +71,11 @@ function sendRefusal(reply: FastifyReply, err: unknown): FastifyReply | null {
  * Renvoie true si le tenant vient d'être déverrouillé.
  */
 async function releaseLockIfCleared(client: PoolClient, tenantId: string, today: string): Promise<boolean> {
+  // Verrou de l'abonnement AVANT de lire les factures dues : deux pointages
+  // concurrents sur deux factures du même tenant se sérialisent ici ; sans lui,
+  // chacun verrait l'autre facture encore due et aucun ne déverrouillerait.
+  // Ordre des verrous : facture puis abonnement (jamais l'inverse).
+  await client.query(`SELECT tenant_id FROM platform.subscriptions WHERE tenant_id = $1 FOR UPDATE`, [tenantId])
   const settings = await loadBillingSettings(client)
   const due = await client.query<{ reason: string; period_start: string; due_date: string }>(
     `SELECT reason, period_start::text AS period_start, due_date::text AS due_date
@@ -87,8 +92,11 @@ async function releaseLockIfCleared(client: PoolClient, tenantId: string, today:
 }
 
 // ── Schémas Zod ─────────────────────────────────────────────────────────────
-const idParams = z.object({ id: z.uuid() }).strict()
-const tenantParams = z.object({ tenantId: z.uuid() }).strict()
+// Même forme que le filtre global (utils/uuid-params.ts) : z.uuid() refuserait
+// des identifiants valides pour PostgreSQL mais hors version/variante RFC.
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const idParams = z.object({ id: z.string().regex(UUID_RE) }).strict()
+const tenantParams = z.object({ tenantId: z.string().regex(UUID_RE) }).strict()
 
 const optText = (max: number) =>
   z.string().trim().max(max).nullable().transform(v => (v === null || v === '' ? null : v))
@@ -316,8 +324,8 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
       const { tenantId } = params.data
       try {
         await ensurePlatformSchema()
-        const tenant = (await pool.query<{ id: string; name: string; schema_name: string; plan_type: string | null; trial_end: string | null }>(
-          `SELECT id, name, schema_name, plan_type,
+        const tenant = (await pool.query<{ id: string; name: string; schema_name: string; trial_end: string | null }>(
+          `SELECT id, name, schema_name,
                   to_char(trial_ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS trial_end
              FROM platform.tenants WHERE id = $1`,
           [tenantId],
@@ -344,8 +352,8 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
 
           const grid = await loadPriceGrid(client)
           const settings = await loadBillingSettings(client)
-          const currentPlan = isPlanOfferType(sub.plan_type) ? sub.plan_type
-            : isPlanOfferType(tenant.plan_type) ? tenant.plan_type : null
+          // Seul le plan de l'abonnement compte : la case « Secteur public » (PUT) fait foi.
+          const currentPlan = isPlanOfferType(sub.plan_type) ? sub.plan_type : null
           const tier = resolveTier(employees, grid, currentPlan, sub.negotiated_price_fcfa)
 
           const trialAhead = tenant.trial_end !== null && tenant.trial_end > today
