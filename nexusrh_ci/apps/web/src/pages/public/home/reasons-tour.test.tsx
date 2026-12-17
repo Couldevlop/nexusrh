@@ -179,3 +179,15 @@ describe('ModuleTour', () => {
     expect(root?.className).toContain('mt-anim')
   })
 })
+
+describe('CSS — animations conditionnées à l\'état actif', () => {
+  const gated = (css: string, cls: string): string[] =>
+    css.split('\n').filter((l) => /\banimation:/.test(l) && !/animation:none/.test(l) && !l.startsWith(`.${cls}.${cls}-anim`))
+  it('chaque déclaration `animation:` est sous .rt.rt-anim / .mt.mt-anim', () => {
+    const rt = render(<ReasonsTabs />).container.querySelector('style')?.textContent ?? ''
+    expect(gated(rt, 'rt')).toEqual([])
+    cleanup()
+    const mt = render(<ModuleTour />).container.querySelector('style')?.textContent ?? ''
+    expect(gated(mt, 'mt')).toEqual([])
+  })
+})
