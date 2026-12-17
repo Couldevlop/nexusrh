@@ -138,6 +138,8 @@ export default function HomePage() {
   const { t } = useTranslation('home')
   const [pickedPlan, setPickedPlan] = useState<PlanOfferType | null>(null)
   const [modulesOpen, setModulesOpen] = useState(false)
+  // Ouvert par le survol de la souris : le clic qui suit confirme l'ouverture au lieu de la refermer.
+  const openedByHover = useRef(false)
 
   /** Retient l'offre choisie (null = demande de devis sans offre) puis mène au formulaire. */
   const pickPlan = (plan: PlanOfferType | null) => {
@@ -216,13 +218,17 @@ export default function HomePage() {
             <div
               data-nav-menu
               className="relative"
-              onMouseEnter={() => setModulesOpen(true)}
-              onMouseLeave={e => { if (!e.currentTarget.contains(document.activeElement)) setModulesOpen(false) }}
+              // Survol : réservé à la vraie souris ; au toucher, la souris émulée rouvrirait le menu que le clic vient de fermer.
+              onPointerEnter={e => { if (e.pointerType === 'mouse') { if (!modulesOpen) openedByHover.current = true; setModulesOpen(true) } }}
+              onPointerLeave={e => { if (e.pointerType === 'mouse' && !e.currentTarget.contains(document.activeElement)) { openedByHover.current = false; setModulesOpen(false) } }}
               onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setModulesOpen(false) }}
               onKeyDown={e => { if (e.key === 'Escape') setModulesOpen(false) }}
             >
               <button type="button" aria-expanded={modulesOpen} aria-controls="nav-modules-menu"
-                onClick={() => setModulesOpen(o => !o)}
+                onClick={() => {
+                  if (openedByHover.current) { openedByHover.current = false; setModulesOpen(true); return }
+                  setModulesOpen(o => !o)
+                }}
                 className="transition-colors hover:text-[#0F1214]">
                 {t('nav.modules.label')} <span aria-hidden>▾</span>
               </button>
