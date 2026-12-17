@@ -18,7 +18,7 @@ import SeoContentPage from '../SeoContentPage'
 import frHome from '@/i18n/locales/fr/home.json'
 import enHome from '@/i18n/locales/en/home.json'
 import { contentJsonLd } from '@/prerender/entry'
-import { PROOF_CNPS } from '../home-content'
+import { PROOF_CNPS, PAYSLIP_EXAMPLE, PAYSLIP_PITFALLS } from '../home-content'
 
 const fmt = (v: number) => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
 const render = (path: string) =>
@@ -228,6 +228,28 @@ describe('chiffres conformes aux packs législatifs', () => {
     expect(enHome.proof.rows.accidentNote).toContain(p.plafondCnpsAtPf.toLocaleString('en-US'))
     expect(frHome.proof.case).toContain(fmt(g))
     expect(enHome.proof.case).toContain(g.toLocaleString('en-US'))
+  })
+
+  it('vitrine : bulletin d’exemple (450 000 FCFA, célibataire) recalculé depuis le pack CIV-2024', () => {
+    const p = CIV_2024
+    const e = PAYSLIP_EXAMPLE
+    const retirement = Math.floor(Math.min(e.gross, p.plafondCnpsRetraite) * p.tauxCotisationRetraiteSalarie)
+    const its = Math.max(0, itsBrut(e.gross) - ricf(e.parts))
+    expect(e.retirement).toBe(retirement)
+    expect(e.its).toBe(its)
+    expect(e.cmu).toBe(500)
+    expect(e.net).toBe(e.gross - retirement - its - e.cmu)
+    expect(e.net).toBe(350_650)
+    // Le côté « faux » du comparateur : plafond AT/PF appliqué à la retraite, abattement ITS supprimé.
+    expect(PAYSLIP_PITFALLS.atPfOldCeiling).toBe(70_000)
+    expect(PAYSLIP_PITFALLS.wrongRetirement).toBe(Math.floor(PAYSLIP_PITFALLS.atPfOldCeiling * p.tauxCotisationRetraiteSalarie))
+    expect(PAYSLIP_PITFALLS.removedItsAllowance).toBe(0.15)
+    // Les chiffres affichés par le comparateur (FR et EN) sont ceux du bulletin.
+    const shown = (d: object) => JSON.stringify(d)
+    for (const [v] of [[e.net], [e.retirement], [e.its], [PAYSLIP_PITFALLS.wrongRetirement]] as const) {
+      expect(shown(frHome.compare), `FR ${v}`).toContain(fmt(v))
+      expect(shown(enHome.compare), `EN ${v}`).toContain(v.toLocaleString('en-US'))
+    }
   })
 
   it('plafonds CNPS publiés partout (vitrine, FAQ, pages CI) : 3 375 000 et 75 000, plus aucun ancien plafond', () => {

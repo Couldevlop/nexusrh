@@ -15,6 +15,11 @@
  * salariés, espace salarié, journal d'audit…).
  */
 
+import {
+  Search, Handshake, FileSignature, Wallet, Palmtree, GraduationCap, TrendingUp, Repeat, DoorOpen,
+} from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
+
 /** Clé du catalogue des modules activables (miroir de MODULE_KEYS côté API). */
 export type CatalogModuleKey =
   | 'contracts' | 'payroll' | 'absences' | 'expenses' | 'recruitment' | 'onboarding' | 'training'
@@ -124,6 +129,10 @@ export const HOME_ANCHORS = {
   trust: 'confiance',
   faq: 'faq',
   demo: 'demo',
+  cycle: 'cycle',
+  problems: 'problemes',
+  reasons: 'avantages',
+  offers: 'offres',
 } as const
 
 /** Un numéro : affichage lisible + format E.164 (liens tel:, JSON-LD). */
@@ -171,3 +180,60 @@ export const PROOF_CNPS = {
     { code: '2100', key: 'its',        note: null,             base: '2 000 000', rate: '0→24 %', amount: '432 000' },
   ],
 } as const
+
+/**
+ * Bulletin d'exemple des blocs animés (bulletin à l'écran « Trois raisons »,
+ * comparateur avant / après) : brut 450 000 FCFA, célibataire sans enfant (1 part).
+ * Chiffres comparés au pack CIV-2024 de l'API par seo/seo-content.test.ts :
+ * retraite = 6,3 % sous le plafond retraite, ITS = barème 2024 sur 100 % du brut
+ * moins la RICF, CMU part salarié = 500. Net = brut − retraite − ITS − CMU.
+ */
+export const PAYSLIP_EXAMPLE = {
+  gross: 450_000,
+  parts: 1,
+  retirement: 28_350,
+  its: 70_500,
+  cmu: 500,
+  net: 350_650,
+} as const
+
+/**
+ * Côté « faux » du comparateur : l'ancien plafond AT/PF appliqué à la cotisation
+ * RETRAITE (4 410 au lieu de 28 350) et l'abattement ITS de 15 % supprimé au
+ * 01/01/2024. Aucun net chiffré n'est affiché de ce côté.
+ */
+export const PAYSLIP_PITFALLS = {
+  atPfOldCeiling: 70_000,
+  wrongRetirement: 4_410,
+  removedItsAllowance: 0.15,
+} as const
+
+/** Modules transverses de l'anneau extérieur (home.lifecycle.ringModules.<key>). */
+export const RING_MODULES = [
+  'cnps', 'mobileMoney', 'ai', 'signature', 'attendance', 'expenses', 'climate', 'orgChart',
+  'reporting', 'competencies', 'succession', 'discipline', 'classification', 'employerBrand',
+  'habilitations',
+] as const
+
+export type RingModuleKey = typeof RING_MODULES[number]
+
+export interface LifecycleStage {
+  /** Clé i18n : home.lifecycle.stages.<key>.{label,title,text,points.p1..p3} */
+  key: string
+  icon: LucideIcon
+  /** Modules de l'anneau extérieur qui s'allument pendant l'étape. */
+  uses: readonly RingModuleKey[]
+}
+
+/** Les 9 étapes de l'anneau intérieur, dans l'ordre du cycle de vie. */
+export const LIFECYCLE_STAGES = [
+  { key: 'recruitment', icon: Search,        uses: ['ai', 'employerBrand'] },
+  { key: 'onboarding',  icon: Handshake,     uses: ['orgChart', 'signature'] },
+  { key: 'contract',    icon: FileSignature, uses: ['signature', 'classification'] },
+  { key: 'payroll',     icon: Wallet,        uses: ['cnps', 'mobileMoney', 'attendance'] },
+  { key: 'leave',       icon: Palmtree,      uses: ['attendance', 'expenses'] },
+  { key: 'training',    icon: GraduationCap, uses: ['competencies', 'reporting'] },
+  { key: 'review',      icon: TrendingUp,    uses: ['competencies', 'succession', 'climate'] },
+  { key: 'mobility',    icon: Repeat,        uses: ['competencies', 'ai'] },
+  { key: 'exit',        icon: DoorOpen,      uses: ['discipline', 'signature', 'reporting'] },
+] as const satisfies readonly LifecycleStage[]

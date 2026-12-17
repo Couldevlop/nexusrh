@@ -229,18 +229,50 @@
     "privacy": "Your details are used only to answer this request. They are never sold or used for anything else.",
     "planChosen": "Selected plan: {{plan}}",
     "planClear": "Remove plan",
-    "planNames": { "starter": "Starter", "business": "Business", "enterprise": "Enterprise", "public_sector": "Public sector" },
+    "planNames": {
+      "starter": "Starter",
+      "business": "Business",
+      "enterprise": "Enterprise",
+      "public_sector": "Public sector"
+    },
     "required": "Required fields"
   },
   "nav": {
     "product": "Product",
     "compliance": "Compliance",
-    "modules": "Modules",
+    "modules": {
+      "label": "Modules",
+      "items": {
+        "payroll": {
+          "title": "Payroll & CNPS",
+          "text": "Payslips, filings, annual DISA"
+        },
+        "leave": {
+          "title": "Absences & leave",
+          "text": "2.2 working days per month"
+        },
+        "recruitment": {
+          "title": "Recruitment",
+          "text": "CV pre-screening, careers page"
+        },
+        "mobileMoney": {
+          "title": "Mobile Money",
+          "text": "Wave, MTN, Orange, bank transfer"
+        },
+        "cycle": {
+          "title": "The whole life cycle",
+          "text": "From hiring to departure"
+        }
+      }
+    },
     "security": "Security",
     "demo": "Demo",
     "deploy": "Deployment",
     "faq": "FAQ",
-    "menu": "Menu"
+    "menu": "Menu",
+    "problems": "Your challenges",
+    "reasons": "Benefits",
+    "offers": "Plans"
   },
   "footerNav": {
     "product": "Product",
@@ -583,6 +615,575 @@
         "q": "How do we reach support?",
         "a": "By phone on +225 07 09 33 42 38 or +225 07 49 43 92 03, by WhatsApp on +225 07 49 43 92 03, or by email at waopron@openlabconsulting.com, Monday to Friday, 7:30 to 18:00 Abidjan time."
       }
+    }
+  },
+  "lifecycle": {
+    "eyebrow": "From hiring to departure",
+    "title": "Your company's whole HR life, in a single piece of software.",
+    "lead": "From hiring to departure, every stage relies on the modules around it.",
+    "orbitLabel": "Employee life cycle: 9 stages surrounded by 15 cross-cutting modules",
+    "hub": {
+      "small": "One single record"
+    },
+    "stepOf": "Stage {{n}} / {{total}} · {{label}}",
+    "controls": {
+      "prev": "← Previous",
+      "next": "Next →",
+      "pause": "❚❚ Pause",
+      "play": "▶ Play"
+    },
+    "progressLabel": "Progress through the life cycle",
+    "usesLabel": "Modules used",
+    "counters": {
+      "stages": "life-cycle stages covered",
+      "modules": "modules you can switch on",
+      "scope": {
+        "value": "CI + UEMOA",
+        "label": "Côte d'Ivoire built in, extendable to the UEMOA"
+      }
+    },
+    "stages": {
+      "recruitment": {
+        "label": "Recruitment",
+        "title": "Attract and choose",
+        "text": "Job offers go out on your careers page; CV pre-screening reads applications against your criteria.",
+        "points": {
+          "p1": "Public careers page",
+          "p2": "CV pre-screening",
+          "p3": "Candidate tracking board"
+        }
+      },
+      "onboarding": {
+        "label": "Onboarding",
+        "title": "Welcome them well",
+        "text": "An arrival checklist shared between HR, the manager and the new hire.",
+        "points": {
+          "p1": "Onboarding journey",
+          "p2": "Assigned tasks",
+          "p3": "Documents handed over"
+        }
+      },
+      "contract": {
+        "label": "Contract",
+        "title": "Put it in writing",
+        "text": "OHADA-compliant contract, proposed then signed electronically.",
+        "points": {
+          "p1": "OHADA templates",
+          "p2": "Electronic signature",
+          "p3": "Complete employee file"
+        }
+      },
+      "payroll": {
+        "label": "Payroll",
+        "title": "Pay correctly",
+        "text": "CNPS with two ceilings, 2024 ITS, CMU: the payslip calculates itself.",
+        "points": {
+          "p1": "PDF payslips",
+          "p2": "CNPS filings",
+          "p3": "Mobile Money payment"
+        }
+      },
+      "leave": {
+        "label": "Leave",
+        "title": "Manage time",
+        "text": "2.2 working days per month, Ivorian public holidays excluded, manager approval.",
+        "points": {
+          "p1": "Request from a phone",
+          "p2": "Balances up to date",
+          "p3": "Automatic payroll impact"
+        }
+      },
+      "training": {
+        "label": "Training",
+        "title": "Help people grow",
+        "text": "Training plan, enrolments and tracking of the FDFP contribution.",
+        "points": {
+          "p1": "Catalogue and sessions",
+          "p2": "Online enrolment",
+          "p3": "FDFP tracking"
+        }
+      },
+      "review": {
+        "label": "Review",
+        "title": "Assess and retain",
+        "text": "Appraisals, skills, 9-box calibration and succession plans.",
+        "points": {
+          "p1": "Annual reviews",
+          "p2": "Calibration",
+          "p3": "Key positions covered"
+        }
+      },
+      "mobility": {
+        "label": "Mobility",
+        "title": "Help careers move",
+        "text": "Internal job offers, skill gaps and the HR director's decision.",
+        "points": {
+          "p1": "Targeted internal offers",
+          "p2": "Gap analysis",
+          "p3": "Decision workflow"
+        }
+      },
+      "exit": {
+        "label": "Exit",
+        "title": "Support the departure",
+        "text": "Final settlement under the Labour Code, return-of-equipment checklist.",
+        "points": {
+          "p1": "Notice period and indemnities",
+          "p2": "Final settlement",
+          "p3": "Exit documents"
+        }
+      }
+    },
+    "ringModules": {
+      "cnps": "CNPS & DISA",
+      "mobileMoney": "Mobile Money",
+      "ai": "AI",
+      "signature": "Signature",
+      "attendance": "Time clock",
+      "expenses": "Expense reports",
+      "climate": "Workplace climate",
+      "orgChart": "Org chart",
+      "reporting": "Reporting",
+      "competencies": "Skills",
+      "succession": "Succession",
+      "discipline": "Discipline",
+      "classification": "Classification",
+      "employerBrand": "Employer brand",
+      "habilitations": "Access rights"
+    }
+  },
+  "payday": {
+    "eyebrow": "The 25th of the month, in an HR department",
+    "title": "Payroll by hand, then with NexusRH.",
+    "lead": "Wrong spreadsheet, a flood of messages, a late filing: switch to see the difference.",
+    "switchLabel": "Choose the view",
+    "without": "Without NexusRH",
+    "with": "With NexusRH",
+    "clock": {
+      "label": "CNPS filing",
+      "value": "D-2"
+    },
+    "sheet": {
+      "file": "PAYROLL_MAY_v7_FINAL_really.xlsx",
+      "formula": "=IF(C4>70000,70000,C4)*0.063  ← AT/PF ceiling applied to retirement",
+      "cols": {
+        "employee": "Employee",
+        "gross": "Gross",
+        "cnps": "CNPS",
+        "its": "ITS"
+      },
+      "rows": {
+        "r1": {
+          "name": "K. Aya",
+          "gross": "450,000",
+          "cnps": "4,410",
+          "its": "15% allowance"
+        },
+        "r2": {
+          "name": "B. Koffi",
+          "gross": "1,200,000",
+          "cnps": "75,600",
+          "its": "#REF!"
+        },
+        "r3": {
+          "name": "D. Mariam",
+          "gross": "220,000",
+          "cnps": "4,410",
+          "its": "—"
+        },
+        "r4": {
+          "name": "Y. Ehui",
+          "gross": "#N/A",
+          "cnps": "—",
+          "its": "—"
+        }
+      }
+    },
+    "messages": {
+      "m1": {
+        "author": "Mariam",
+        "text": "How many days of leave do I have left?",
+        "meta": "WhatsApp · 08:12"
+      },
+      "m2": {
+        "author": "Koffi",
+        "text": "My payslip is wrong, the bonus is missing!",
+        "meta": "WhatsApp · 08:40"
+      },
+      "m3": {
+        "author": "CEO",
+        "text": "Where are we with payroll?",
+        "meta": "WhatsApp · 09:05"
+      },
+      "m4": {
+        "author": "Bank",
+        "text": "Transfer file rejected (format)",
+        "meta": "E-mail · 09:31"
+      }
+    },
+    "stamp": "LATE-FILING PENALTY",
+    "calm": {
+      "checksTitle": "May payroll — checks",
+      "checks": {
+        "c1": "Current CNPS ceilings applied",
+        "c2": "2024 ITS scale + RICF",
+        "c3": "Leave deducted automatically",
+        "c4": "Bank file in your bank's format",
+        "c5": "CNPS filing ready"
+      },
+      "progressTitle": "Progress",
+      "done": "84 / 84",
+      "doneLabel": "payslips validated",
+      "self": "Employees check their own balance and payslip in their own space.",
+      "ready": "ready ✓"
+    }
+  },
+  "pains": {
+    "eyebrow": "What keeps HR awake at night",
+    "title": "Six known problems, six NexusRH answers.",
+    "lead": "Hover over a card to see how NexusRH solves the problem.",
+    "backLabel": "With NexusRH",
+    "flip": "See the NexusRH answer",
+    "items": {
+      "errors": {
+        "label": "Payroll errors",
+        "title": "The spreadsheet keeps the old scale",
+        "text": "CNPS ceilings mixed up, the abolished ITS allowance still applied: the error repeats every month.",
+        "viz": "#REF!",
+        "back": {
+          "title": "Up-to-date, checked scales",
+          "text": "Two-ceiling CNPS, 2024 ITS and CMU are applied by the payroll engine and kept up to date for you.",
+          "proof": "→ every payslip line is justified"
+        }
+      },
+      "deadlines": {
+        "label": "Deadlines",
+        "title": "The filing goes out late",
+        "text": "CNPS, ITS, FDFP, DISA: one forgotten date, and penalties to pay.",
+        "viz": "CNPS 15 · ITS 15 · DISA 31",
+        "back": {
+          "title": "Reminders before every date",
+          "text": "Filings are prepared from payroll and the HR director is warned in advance.",
+          "proof": "→ DISA generated in January, over 12 months"
+        }
+      },
+      "leave": {
+        "label": "Leave",
+        "title": "\"How many days do I have left?\"",
+        "text": "Balances are worked out by hand; every question lands on WhatsApp, and so does every dispute.",
+        "viz": "My balance? · What about 7 August? · Does my seniority count?",
+        "back": {
+          "title": "Right balance, self-service",
+          "text": "2.2 working days per month, seniority and public holidays taken into account; employees see their own balance.",
+          "proof": "→ request and approval from a phone"
+        }
+      },
+      "payout": {
+        "label": "Payment",
+        "title": "Paying salaries takes all day",
+        "text": "Cash, queues, rejected bank files: pay day becomes an ordeal.",
+        "viz": "Queue",
+        "back": {
+          "title": "Wave, MTN, Orange or bank transfer",
+          "text": "+225 numbers checked, file in your bank's format, every payment tracked.",
+          "proof": "→ everyone is paid the same day"
+        }
+      },
+      "recruitment": {
+        "label": "Recruitment",
+        "title": "Hundreds of CVs for one position",
+        "text": "They arrive by e-mail, WhatsApp and on paper; nobody has time to read them all.",
+        "viz": "Pile of CVs",
+        "back": {
+          "title": "Pre-screening reads for you",
+          "text": "Your criteria rule out off-target profiles; you only read the right applications.",
+          "proof": "→ the decision remains yours"
+        }
+      },
+      "dispute": {
+        "label": "Disputes",
+        "title": "The final settlement is contested",
+        "text": "Notice period, indemnities, remaining leave: a rough calculation ends up before the labour inspectorate.",
+        "viz": "Scales",
+        "back": {
+          "title": "A departure calculated by the law",
+          "text": "Notice and indemnities under the Ivorian Labour Code, exit documents generated.",
+          "proof": "→ complete, traceable file"
+        }
+      }
+    }
+  },
+  "reasons": {
+    "eyebrow": "Three reasons to switch to NexusRH",
+    "title": "Ivorian compliance, already in the software.",
+    "lead": "Payroll, deadlines, access rights: what takes you hours sorts itself out.",
+    "tabsLabel": "The three reasons",
+    "tabs": {
+      "payroll": {
+        "title": "Payroll calculates itself",
+        "text": "CNPS with two ceilings, 2024 ITS, CMU and RICF: every payslip line is justified.",
+        "scope": "Côte d'Ivoire built in, extendable to the UEMOA countries; every setting reviewed with your local payroll expert"
+      },
+      "deadlines": {
+        "title": "No deadline forgotten",
+        "text": "CNPS filing, ITS, FDFP, annual DISA: NexusRH warns you before the cut-off date."
+      },
+      "access": {
+        "title": "Everyone sees what concerns them",
+        "text": "The manager approves their team, the employee sees their own space, HR sees everything. The rest is invisible."
+      }
+    },
+    "slip": {
+      "title": "Payslip · May",
+      "tag": "2024 ITS scale",
+      "base": "Base salary",
+      "retirement": "CNPS retirement 6.3%",
+      "its": "ITS (scale − RICF)",
+      "cmu": "CMU employee share",
+      "net": "Net pay",
+      "currency": "FCFA",
+      "values": {
+        "base": "450,000",
+        "retirement": "− 28,350",
+        "its": "− 70,500",
+        "cmu": "− 500",
+        "net": "350,650"
+      },
+      "badgeOk": "0 anomalies",
+      "badgeSmig": "SMIG 75,000 respected ✓"
+    },
+    "due": {
+      "title": "Upcoming deadlines",
+      "tag": "E-mail reminders",
+      "cnps": "Monthly CNPS filing",
+      "its": "ITS to pay over (DGI)",
+      "fdfp": "FDFP contribution",
+      "disa": "DISA 2026 generated",
+      "in6": "in 6 d",
+      "in9": "in 9 d",
+      "ready": "ready ✓",
+      "alert": "Alert sent to HR"
+    },
+    "who": {
+      "hr": {
+        "name": "Aya",
+        "role": "HR director",
+        "scope": "All files"
+      },
+      "manager": {
+        "name": "Koffi",
+        "role": "Operations manager",
+        "scope": "Their team (12)"
+      },
+      "employee": {
+        "name": "Mariam",
+        "role": "Employee",
+        "scope": "Their own space"
+      },
+      "raf": {
+        "name": "Bouaké site finance officer",
+        "role": "Site finance officer",
+        "scope": "Bouaké site"
+      },
+      "request": "Mariam's leave · 3 working days",
+      "approve": "Approve",
+      "badge": "Out of scope = invisible"
+    }
+  },
+  "tour": {
+    "eyebrow": "Guided tour by module",
+    "title": "Every module, in action.",
+    "lead": "Scroll: the screen follows the module you are reading.",
+    "navLabel": "Go to scene",
+    "steps": {
+      "payroll": {
+        "tag": "Payroll & CNPS",
+        "title": "Close payroll without a spreadsheet.",
+        "lead": "Variable items, checks and payslips in a single pass.",
+        "points": {
+          "p1": "Both CNPS ceilings applied automatically",
+          "p2": "PDF payslips sent to employees",
+          "p3": "CNPS and DISA filings generated"
+        }
+      },
+      "leave": {
+        "tag": "Absences & leave",
+        "title": "2.2 days per month, calculated for you.",
+        "lead": "Working days, Ivorian public holidays and seniority taken into account.",
+        "points": {
+          "p1": "Request from a phone",
+          "p2": "Manager approval",
+          "p3": "Balance updated, payroll adjusted"
+        }
+      },
+      "recruitment": {
+        "tag": "Recruitment",
+        "title": "Pre-screening reads CVs for you.",
+        "lead": "Your criteria rule out off-target profiles; the decision remains yours.",
+        "points": {
+          "p1": "Offers published on your careers page",
+          "p2": "Drag-and-drop tracking board",
+          "p3": "Contract and onboarding right after"
+        }
+      },
+      "mobileMoney": {
+        "tag": "Mobile Money",
+        "title": "Pay salaries on Wave, MTN, Orange.",
+        "lead": "Or by bank transfer, in your bank's format.",
+        "points": {
+          "p1": "+225 numbers checked before sending",
+          "p2": "Every payment tracked",
+          "p3": "Bank file generated"
+        }
+      }
+    },
+    "scenes": {
+      "payroll": {
+        "payslips": "payslips",
+        "payrollMass": "payroll mass FCFA",
+        "payrollMassValue": "31.2 M",
+        "anomalies": "anomalies",
+        "badgeCnps": "CNPS 2024 ✓",
+        "badgeClosed": "May payroll closed"
+      },
+      "leave": {
+        "month": "June",
+        "balance": "Balance: 16.5 d",
+        "approved": "✓ Approved by Koffi",
+        "rule": "3 working days · holidays excluded"
+      },
+      "recruitment": {
+        "received": "Received",
+        "interview": "Interview",
+        "offer": "Offer",
+        "outOfCriteria": "Out of criteria",
+        "badge": "Pre-screening: 37 CVs read"
+      },
+      "mobileMoney": {
+        "sending": "sending…",
+        "bank": "Bank transfer",
+        "badge": "+225 numbers checked"
+      }
+    }
+  },
+  "compare": {
+    "eyebrow": "Before / after",
+    "title": "The same payslip, two results.",
+    "lead": "Drag the handle · single, no children, FCFA 450,000 gross.",
+    "handleLabel": "Drag to compare the spreadsheet and NexusRH",
+    "before": {
+      "title": "Spreadsheet — mixed-up or outdated rules",
+      "base": "Base salary",
+      "retirement": "CNPS retirement",
+      "its": "ITS",
+      "cmu": "CMU",
+      "net": "Net",
+      "values": {
+        "base": "450,000",
+        "retirement": "4,410",
+        "its": "old scale",
+        "cmu": "0",
+        "net": "wrong"
+      },
+      "why": {
+        "retirement": "AT/PF ceiling applied to retirement",
+        "its": "15% allowance abolished in 2024",
+        "cmu": "forgotten",
+        "net": "error on every line"
+      }
+    },
+    "after": {
+      "title": "NexusRH — 2024 scale",
+      "base": "Base salary",
+      "retirement": "CNPS retirement 6.3%",
+      "its": "ITS (scale − RICF)",
+      "cmu": "CMU employee share",
+      "net": "Net",
+      "values": {
+        "base": "450,000",
+        "retirement": "28,350",
+        "its": "70,500",
+        "cmu": "500",
+        "net": "350,650"
+      },
+      "why": {
+        "retirement": "ceiling 3,375,000",
+        "its": "100% of gross",
+        "cmu": "1 beneficiary",
+        "net": "✓ compliant"
+      }
+    }
+  },
+  "flow": {
+    "eyebrow": "Everything is connected",
+    "title": "One entry, and everything follows.",
+    "lead": "An approved absence adjusts payroll, CNPS and payment, with no re-keying.",
+    "diagramLabel": "Absence approved, payslip adjusted, CNPS updated, salary paid",
+    "nodes": {
+      "absence": {
+        "title": "Absence approved",
+        "module": "Absences"
+      },
+      "payroll": {
+        "title": "Payslip adjusted",
+        "module": "Payroll"
+      },
+      "cnps": {
+        "title": "CNPS updated",
+        "module": "Filings"
+      },
+      "payout": {
+        "title": "Salary paid",
+        "module": "Mobile Money"
+      }
+    },
+    "journal": {
+      "title": "Log",
+      "live": "Live"
+    },
+    "events": {
+      "absence": {
+        "module": "Absences",
+        "text": "Mariam K.'s leave approved (3 d)"
+      },
+      "payroll": {
+        "module": "Payroll",
+        "text": "June payslip recalculated — net FCFA 350,650"
+      },
+      "cnps": {
+        "module": "CNPS",
+        "text": "Retirement base updated"
+      },
+      "payout": {
+        "module": "Mobile Money",
+        "text": "Wave payment confirmed"
+      }
+    }
+  },
+  "plans": {
+    "eyebrow": "Plans",
+    "title": "A plan sized to your company.",
+    "lead": "For a company in Côte d'Ivoire or in the UEMOA, choose your plan and receive a quote suited to your headcount.",
+    "names": {
+      "starter": "Starter",
+      "business": "Business",
+      "enterprise": "Enterprise",
+      "public_sector": "Public sector"
+    },
+    "featured": "Most popular",
+    "limits": {
+      "capped": "{{users}} users · {{employees}} employees",
+      "unlimited": "Unlimited users and employees"
+    },
+    "price": {
+      "onRequest": "On quote",
+      "perMonth": "FCFA {{price}} monthly",
+      "perEmployeeMonth": "FCFA {{price}} monthly, per employee"
+    },
+    "cta": {
+      "quote": "Get a quote",
+      "contact": "Contact us",
+      "requestQuote": "Request a quote"
     }
   }
 }

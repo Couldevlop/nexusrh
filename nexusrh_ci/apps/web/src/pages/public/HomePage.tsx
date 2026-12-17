@@ -130,7 +130,7 @@ export default function HomePage() {
   const navLinks = [
     { href: '#produit', label: 'nav.product' },
     { href: '#conformite', label: 'nav.compliance' },
-    { href: '#modules', label: 'nav.modules' },
+    { href: '#modules', label: 'nav.modules.label' },
     { href: `#${HOME_ANCHORS.deploy}`, label: 'nav.deploy' },
     { href: '#securite', label: 'nav.security' },
     { href: `#${HOME_ANCHORS.faq}`, label: 'nav.faq' },
