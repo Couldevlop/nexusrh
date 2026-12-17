@@ -86,6 +86,8 @@ describe('pré-rendu des pages publiques', () => {
     expect(html).toContain('Climat social')
     expect(html).toContain('Marque employeur')
     // La grille « six domaines » n'est plus rendue : ses modules vivent dans le JSON-LD featureList.
+    const app = graphOf(getPages()[0]!.jsonLd).find((n) => n['@type'] === 'SoftwareApplication')!
+    expect(app.featureList as string[]).toEqual(expect.arrayContaining([expect.stringContaining('Badgeuse et pointage')]))
     expect(html).toContain('href="/sirh-saas-ou-on-premise"')
     expect(html).toContain('href="/legal/confidentialite"')
     expect(html).toContain('loi n° 2013-450')

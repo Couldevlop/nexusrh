@@ -211,17 +211,18 @@ export default function HomePage() {
             {navLinks.slice(0, 2).map(l => (
               <a key={l.href} href={l.href} className="transition-colors hover:text-[#0F1214]">{t(l.label)}</a>
             ))}
-            {/* Menu « Modules » : survol ET focus clavier ; Échap le referme. */}
+            {/* Menu « Modules » (disclosure) : le bouton bascule au clic, le survol l'ouvre,
+                Échap le referme ; la souris qui quitte le menu ne le ferme pas si le focus clavier y est. */}
             <div
               data-nav-menu
               className="relative"
               onMouseEnter={() => setModulesOpen(true)}
-              onMouseLeave={() => setModulesOpen(false)}
-              onFocus={() => setModulesOpen(true)}
+              onMouseLeave={e => { if (!e.currentTarget.contains(document.activeElement)) setModulesOpen(false) }}
               onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setModulesOpen(false) }}
               onKeyDown={e => { if (e.key === 'Escape') setModulesOpen(false) }}
             >
-              <button type="button" aria-haspopup="true" aria-expanded={modulesOpen} aria-controls="nav-modules-menu"
+              <button type="button" aria-expanded={modulesOpen} aria-controls="nav-modules-menu"
+                onClick={() => setModulesOpen(o => !o)}
                 className="transition-colors hover:text-[#0F1214]">
                 {t('nav.modules.label')} <span aria-hidden>▾</span>
               </button>

@@ -28,7 +28,7 @@ vi.mock('react-i18next', async () => {
   // t() résout réellement les clés dans le fichier FR : les assertions portent
   // donc sur le texte publié, et une clé manquante fait échouer le test.
   const fr = (await import('@/i18n/locales/fr/home.json')).default as Record<string, unknown>
-  const resolve = (key: string, opts?: Record<string, unknown>): string => {
+  const resolve = (key: string, opts?: Record<string, string | number>): string => {
     const v = key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], fr)
     return typeof v === 'string' ? v.replace(/\{\{(\w+)\}\}/g, (_m, n: string) => String(opts?.[n] ?? '')) : key
   }
@@ -48,6 +48,19 @@ import { CATALOG_MODULE_COUNT, DEPLOY_POINTS, DEPLOY_ROWS, HOME_DOMAINS, HOME_FA
 
 beforeEach(() => { getMock.mockReset(); postMock.mockReset(); getMock.mockRejectedValue(new Error('offline')) })
 afterEach(() => cleanup())
+
+describe('HomePage — HTML pré-rendu', () => {
+  it('aucun montant ne répète « FCFA » sur toute la page', () => {
+    const html = renderToString(<HomePage />).replace(/[\u202F\u00A0]/g, ' ')
+    expect(html).not.toMatch(/FCFA\s+FCFA/)
+  })
+
+  it('aucun bloc <style> ne contient de texte échappé (&quot; &amp; &lt;)', () => {
+    const html = renderToString(<HomePage />)
+    const styles = Array.from(html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)).map((m) => m[1] ?? '')
+    for (const css of styles) expect(css).not.toMatch(/&(quot|amp|lt|gt|#x?\d+);/)
+  })
+})
 
 describe('HomePage — appels à l\'action', () => {
   it('propose « Accéder à NexusRH » vers /login', () => {
@@ -327,11 +340,16 @@ describe('HomePage — assemblage de la page animée', () => {
     expect(has(f.plans.price.onRequest)).toBe(true)
   })
 
-  it('menu « Modules » : ouvert au focus, fermé par Échap, liens vers des ancres existantes', () => {
+  it('menu « Modules » (disclosure) : bascule au clic, fermé par Échap, liens vers des ancres existantes', () => {
     const { container } = render(<HomePage />)
     const btn = screen.getByRole('button', { name: /Modules/ })
     expect(btn.getAttribute('aria-expanded')).toBe('false')
-    fireEvent.focus(btn)
+    expect(btn.getAttribute('aria-haspopup')).toBeNull()
+    fireEvent.click(btn)
+    expect(btn.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(btn)
+    expect(btn.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(btn)
     expect(btn.getAttribute('aria-expanded')).toBe('true')
     const menu = btn.closest('[data-nav-menu]') as HTMLElement
     const links = within(menu).getAllByRole('link', { hidden: true })
@@ -341,6 +359,20 @@ describe('HomePage — assemblage de la page animée', () => {
       expect(container.querySelector(`#${id}`), `#${id}`).toBeTruthy()
     }
     fireEvent.keyDown(menu, { key: 'Escape' })
+    expect(btn.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('menu « Modules » : la souris qui part ne ferme pas le menu si le focus clavier y est', () => {
+    render(<HomePage />)
+    const btn = screen.getByRole('button', { name: /Modules/ })
+    const menu = btn.closest('[data-nav-menu]') as HTMLElement
+    fireEvent.mouseEnter(menu)
+    expect(btn.getAttribute('aria-expanded')).toBe('true')
+    btn.focus()
+    fireEvent.mouseLeave(menu)
+    expect(btn.getAttribute('aria-expanded')).toBe('true')
+    btn.blur()
+    fireEvent.mouseLeave(menu)
     expect(btn.getAttribute('aria-expanded')).toBe('false')
   })
 
