@@ -5,8 +5,9 @@ import { api, formatFCFA } from '@/lib/api'
 import {
   Settings, Save, Loader2, Bot, Mail, Shield,
   Bell, Building2, AlertCircle, CheckCircle, Scale, Globe,
-  Sparkles, Plus, Trash2, Edit3,  
+  Sparkles, Tag, Plus, Trash2, Edit3,  
 } from 'lucide-react'
+import PlanOffersTab from './PlanOffersTab'
 import { alertDialog, confirmDialog } from '@/components/shared/ConfirmDialog'
 
 interface PlatformSettings {
@@ -48,7 +49,7 @@ interface PlatformSettings {
   environment: string
 }
 
-type TabKey = 'general' | 'security' | 'notifications' | 'ai' | 'legal' | 'store-lois' | 'multi-leg' | 'sourcing-ia'
+type TabKey = 'general' | 'security' | 'notifications' | 'ai' | 'legal' | 'store-lois' | 'multi-leg' | 'sourcing-ia' | 'offers'
 
 interface LegalConstant {
   key: string
@@ -78,6 +79,7 @@ const TABS: Array<{ key: TabKey; labelKey: string; icon: React.ElementType }> = 
   { key: 'store-lois',    labelKey: 'storeLois',     icon: Scale      },
   { key: 'multi-leg',     labelKey: 'multiLeg',      icon: Globe      },
   { key: 'sourcing-ia',   labelKey: 'sourcingIa',    icon: Sparkles   },
+  { key: 'offers',        labelKey: 'offers',        icon: Tag        },
 ]
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
@@ -752,6 +754,8 @@ export default function PlatformSettings() {
           {tab === 'multi-leg' && <MultiLegTab />}
 
           {tab === 'sourcing-ia' && <SourcingIaConfigTab />}
+
+          {tab === 'offers' && <PlanOffersTab />}
 
           {tab === 'legal' && (
             <>

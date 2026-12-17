@@ -40,7 +40,9 @@
       "activeTenants": "Tenants actifs",
       "trial": "En trial",
       "suspended": "Suspendus",
-      "totalTenants": "Total tenants"
+      "totalTenants": "Total tenants",
+      "mrr": "MRR estimé",
+      "mrrUnset": "Non renseigné — saisir les prix dans Offres publiques"
     },
     "recentTenants": "Tenants récents",
     "createTenant": "+ Créer un tenant",
@@ -489,7 +491,8 @@
       "legal": "Entreprise",
       "storeLois": "Store de Lois",
       "multiLeg": "Multi-législatif",
-      "sourcingIa": "Sourcing IA"
+      "sourcingIa": "Sourcing IA",
+      "offers": "Offres publiques"
     },
     "general": {
       "title": "Paramètres généraux",
@@ -850,5 +853,35 @@
     "resultat": "{{persisted}} articles écrits, {{indexed}} indexés, {{desactives}} désactivés.",
     "tropSouvent": "Trop de rechargements récents : réessayez dans quelques minutes.",
     "echec": "Le rechargement a échoué. Rien n’a été modifié."
+  },
+  "offers": {
+    "title": "Offres publiques",
+    "subtitle": "Prix affichés sur la page d'accueil. Un prix vide s'affiche « Sur devis ». Les plafonds sont fixes et ne se modifient pas ici.",
+    "loading": "Chargement des offres…",
+    "cols": {
+      "plan": "Offre",
+      "price": "Prix",
+      "unit": "Unité",
+      "limits": "Plafonds",
+      "published": "Publiée",
+      "featured": "Mise en avant"
+    },
+    "pricePlaceholder": "Sur devis",
+    "onQuote": "Sur devis",
+    "unlimited": "Illimité",
+    "users": "utilisateurs",
+    "employees": "salariés",
+    "units": {
+      "per_month": "par mois",
+      "per_employee_month": "par salarié et par mois"
+    },
+    "save": "Enregistrer",
+    "saved": "Offres enregistrées.",
+    "errors": {
+      "loadFailed": "Impossible de charger les offres. Rechargez la page ou réessayez dans un instant.",
+      "invalid": "Les offres n'ont pas été enregistrées : une valeur est refusée (prix entier positif, une seule offre mise en avant). Vos saisies sont conservées.",
+      "saveFailed": "Les offres n'ont pas pu être enregistrées. Vos saisies sont conservées, réessayez dans un instant.",
+      "notInteger": "Prix invalide pour l'offre {{plan}} : saisissez un nombre entier de FCFA, sans décimales."
+    }
   }
 }

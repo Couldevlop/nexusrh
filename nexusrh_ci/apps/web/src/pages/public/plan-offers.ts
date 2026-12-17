@@ -25,3 +25,22 @@ export interface PublicPlan {
   maxUsers: number
   maxEmployees: number
 }
+
+/** Ligne de la table platform.plan_offers (vue super_admin) — miroir de packages/shared. */
+export interface PlanOfferRow {
+  planType: PlanOfferType
+  priceFcfa: number | null
+  priceUnit: PlanPriceUnit
+  isPublished: boolean
+  isFeatured: boolean
+  updatedAt: string | null
+}
+
+/** Corps d'une mise à jour d'offre par le super_admin (plafonds non modifiables). */
+export interface PlanOfferUpdate {
+  planType: PlanOfferType
+  priceFcfa: number | null
+  priceUnit: PlanPriceUnit
+  isPublished: boolean
+  isFeatured: boolean
+}

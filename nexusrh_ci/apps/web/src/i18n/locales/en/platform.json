@@ -40,7 +40,9 @@
       "activeTenants": "Active tenants",
       "trial": "In trial",
       "suspended": "Suspended",
-      "totalTenants": "Total tenants"
+      "totalTenants": "Total tenants",
+      "mrr": "Estimated MRR",
+      "mrrUnset": "Not set — enter prices in Public offers"
     },
     "recentTenants": "Recent tenants",
     "createTenant": "+ Create a tenant",
@@ -489,7 +491,8 @@
       "legal": "Company",
       "storeLois": "Law Store",
       "multiLeg": "Multi-legislative",
-      "sourcingIa": "AI Sourcing"
+      "sourcingIa": "AI Sourcing",
+      "offers": "Public offers"
     },
     "general": {
       "title": "General settings",
@@ -850,5 +853,35 @@
     "resultat": "{{persisted}} articles written, {{indexed}} indexed, {{desactives}} deactivated.",
     "tropSouvent": "Too many recent reloads: try again in a few minutes.",
     "echec": "The reload failed. Nothing was changed."
+  },
+  "offers": {
+    "title": "Public offers",
+    "subtitle": "Prices shown on the home page. An empty price displays « On quote ». Limits are fixed and cannot be changed here.",
+    "loading": "Loading offers…",
+    "cols": {
+      "plan": "Offer",
+      "price": "Price",
+      "unit": "Unit",
+      "limits": "Limits",
+      "published": "Published",
+      "featured": "Featured"
+    },
+    "pricePlaceholder": "On quote",
+    "onQuote": "On quote",
+    "unlimited": "Unlimited",
+    "users": "users",
+    "employees": "employees",
+    "units": {
+      "per_month": "per month",
+      "per_employee_month": "per employee per month"
+    },
+    "save": "Save",
+    "saved": "Offers saved.",
+    "errors": {
+      "loadFailed": "Unable to load the offers. Reload the page or try again shortly.",
+      "invalid": "The offers were not saved: a value was rejected (positive whole price, only one featured offer). Your input is kept.",
+      "saveFailed": "The offers could not be saved. Your input is kept, please try again shortly.",
+      "notInteger": "Invalid price for the {{plan}} offer: enter a whole number of FCFA, no decimals."
+    }
   }
 }
