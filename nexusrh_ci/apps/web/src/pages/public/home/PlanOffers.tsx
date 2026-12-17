@@ -53,7 +53,7 @@ interface CardData {
   maxEmployees: number
 }
 
-export default function PlanOffers({ onPick }: { onPick: (plan: PlanOfferType) => void }) {
+export default function PlanOffers({ onPick }: { onPick: (plan: PlanOfferType | null) => void }) {
   const { t } = useTranslation('home')
   const { plans } = usePublicPlans()
 
@@ -104,7 +104,7 @@ export default function PlanOffers({ onPick }: { onPick: (plan: PlanOfferType) =
           </div>
         ) : (
           <div className="po-solo">
-            <button type="button" className="po-btn" onClick={() => onPick('business')}>
+            <button type="button" className="po-btn" onClick={() => onPick(null)}>
               {t('plans.cta.requestQuote')}
             </button>
           </div>

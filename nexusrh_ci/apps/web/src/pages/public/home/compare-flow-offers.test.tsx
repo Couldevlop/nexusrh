@@ -240,6 +240,7 @@ describe('PlanOffers', () => {
     expect(container.textContent).toContain("Côte d'Ivoire ou dans l'UEMOA")
     fireEvent.click(screen.getByRole('button', { name: 'Demander un devis' }))
     expect(onPick).toHaveBeenCalledTimes(1)
+    expect(onPick).toHaveBeenCalledWith(null)
   })
 
   it('clic « Recevoir un devis » sur Business → onPick(business)', () => {
