@@ -135,3 +135,18 @@ describe('LifecycleOrbit — mouvement réduit', () => {
     expect(container.textContent).toContain(stageTitle(1))
   })
 })
+
+describe('LifecycleOrbit — pause hors écran et mouvement réduit', () => {
+  it('classe lco-paused hors écran, retirée en vue', () => {
+    const { container } = render(<LifecycleOrbit />)
+    const root = container.querySelector('section') as HTMLElement
+    expect(root.classList.contains('lco-paused')).toBe(true)
+    setIntersecting(true)
+    expect(root.classList.contains('lco-paused')).toBe(false)
+  })
+
+  it('le HTML serveur embarque le repli prefers-reduced-motion (points de carte visibles)', () => {
+    const html = renderToString(<LifecycleOrbit />)
+    expect(html).toMatch(/prefers-reduced-motion:reduce\)\{[^@]*\.lco-card li\{opacity:1/)
+  })
+})

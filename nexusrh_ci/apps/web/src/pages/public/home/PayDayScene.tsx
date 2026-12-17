@@ -77,6 +77,14 @@ const CSS = `
 @keyframes pds-in{to{opacity:1;transform:none}}
 @keyframes pds-up{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes pds-stamp{from{opacity:0;transform:rotate(-8deg) scale(2.2)}to{opacity:1;transform:rotate(-8deg) scale(1)}}
+@media (prefers-reduced-motion:reduce){
+.pds.pds-anim .pds-desk:not(.calm) .pds-clock,.pds.pds-anim .pds-sheet td.err,.pds.pds-anim .pds-stamp{animation:none}
+.pds.pds-anim .pds-msg{opacity:1;transform:none;animation:none}
+.pds.pds-anim .pds-stamp{opacity:1}
+.pds.pds-anim .pds-desk.calm .pds-check{opacity:1;animation:none}
+.pds .pds-desk,.pds .pds-sheet,.pds .pds-calmview,.pds .pds-ring .fg{transition:none}
+}
+.pds.pds-paused *{animation-play-state:paused}
 @media (max-width:899px){
 .pds .pds-sheet{width:90%}
 .pds .pds-notifs{display:none}
@@ -97,7 +105,7 @@ export default function PayDayScene() {
   }, [active, auto, calm])
 
   const force = (v: boolean): void => { setAuto(false); setCalm(v) }
-  const rootClass = reducedMotion ? 'pds' : 'pds pds-anim'
+  const rootClass = ['pds', reducedMotion ? '' : 'pds-anim', active ? '' : 'pds-paused'].filter(Boolean).join(' ')
 
   return (
     <section ref={ref} className={rootClass} aria-label={t('payday.title')}>

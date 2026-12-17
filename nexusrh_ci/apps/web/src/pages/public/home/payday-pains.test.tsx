@@ -192,3 +192,30 @@ describe('PainCards — animation', () => {
     expect(flipped(container)).toEqual([])
   })
 })
+
+describe('animations suspendues hors écran et mouvement réduit', () => {
+  it('PayDayScene : classe de pause tant que le bloc est hors écran, retirée en vue', () => {
+    const { container } = render(<PayDayScene />)
+    const root = container.querySelector('section') as HTMLElement
+    expect(root.classList.contains('pds-paused')).toBe(true)
+    setIntersecting(true)
+    expect(root.classList.contains('pds-paused')).toBe(false)
+    setIntersecting(false)
+    expect(root.classList.contains('pds-paused')).toBe(true)
+  })
+
+  it('PainCards : classe de pause hors écran', () => {
+    const { container } = render(<PainCards />)
+    const root = container.querySelector('section') as HTMLElement
+    expect(root.classList.contains('pnc-paused')).toBe(true)
+    setIntersecting(true)
+    expect(root.classList.contains('pnc-paused')).toBe(false)
+  })
+
+  it('chaque bloc embarque un repli prefers-reduced-motion dans son HTML serveur', () => {
+    for (const el of [<PayDayScene key="a" />, <PainCards key="b" />]) {
+      expect(renderToString(el)).toContain('@media (prefers-reduced-motion:reduce)')
+    }
+    expect(renderToString(<PayDayScene />)).toMatch(/prefers-reduced-motion:reduce\)\{[^@]*\.pds-msg\{opacity:1/)
+  })
+})

@@ -99,6 +99,11 @@ const CSS = `
 @keyframes lco-ripple{0%{transform:scale(1);opacity:.6}100%{transform:scale(1.5);opacity:0}}
 @keyframes lco-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 @keyframes lco-grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@media (prefers-reduced-motion:reduce){
+.lco.lco-anim .lco-spoke,.lco.lco-anim .lco-pulse,.lco.lco-anim .lco-spin,.lco.lco-anim .lco-mod,.lco.lco-anim .lco-swap{animation:none}
+.lco.lco-anim .lco-card li{opacity:1;transform:none;animation:none}
+.lco .lco-ring-prog,.lco .lco-ic{transition:none}
+}
 @media (max-width:899px){
 .lco .lco-layout{grid-template-columns:1fr}
 .lco .lco-lb{display:none}

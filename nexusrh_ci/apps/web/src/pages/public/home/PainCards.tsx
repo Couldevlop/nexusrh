@@ -41,6 +41,8 @@ const CSS = `
 .pnc .pnc-back p{margin:0;color:#C9D1D7;font-size:13.5px;line-height:1.5}
 .pnc .pnc-proof{margin-top:auto;font-size:12px;color:#F9A27A;font-weight:700}
 @keyframes pnc-blink{50%{opacity:.45}}
+.pnc.pnc-paused *{animation-play-state:paused}
+@media (prefers-reduced-motion:reduce){.pnc.pnc-anim .pnc-card:not(.flip) .pnc-viz{animation:none}}
 @media (max-width:899px){.pnc .pnc-grid{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.pnc .pnc-inner{transition:none}}
 `
@@ -66,7 +68,7 @@ export default function PainCards() {
   return (
     <section
       ref={ref} id={HOME_ANCHORS.problems}
-      className={reducedMotion ? 'pnc' : 'pnc pnc-anim'} aria-label={t('pains.title')}
+      className={['pnc', reducedMotion ? '' : 'pnc-anim', active ? '' : 'pnc-paused'].filter(Boolean).join(' ')} aria-label={t('pains.title')}
     >
       <style>{CSS}</style>
       <div className="pnc-wrap">
