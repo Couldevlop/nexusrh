@@ -41,7 +41,7 @@ const CSS = `
 .pnc .pnc-back p{margin:0;color:#C9D1D7;font-size:13.5px;line-height:1.5}
 .pnc .pnc-proof{margin-top:auto;font-size:12px;color:#F9A27A;font-weight:700}
 @keyframes pnc-blink{50%{opacity:.45}}
-.pnc.pnc-paused *{animation-play-state:paused}
+.pnc.pnc-paused,.pnc.pnc-paused *,.pnc.pnc-paused *::before,.pnc.pnc-paused *::after{animation-play-state:paused !important}
 @media (prefers-reduced-motion:reduce){.pnc.pnc-anim .pnc-card:not(.flip) .pnc-viz{animation:none}}
 @media (max-width:899px){.pnc .pnc-grid{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.pnc .pnc-inner{transition:none}}

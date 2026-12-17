@@ -84,7 +84,7 @@ const CSS = `
 .pds.pds-anim .pds-desk.calm .pds-check{opacity:1;animation:none}
 .pds .pds-desk,.pds .pds-sheet,.pds .pds-calmview,.pds .pds-ring .fg{transition:none}
 }
-.pds.pds-paused *{animation-play-state:paused}
+.pds.pds-paused,.pds.pds-paused *,.pds.pds-paused *::before,.pds.pds-paused *::after{animation-play-state:paused !important}
 @media (max-width:899px){
 .pds .pds-sheet{width:90%}
 .pds .pds-notifs{display:none}

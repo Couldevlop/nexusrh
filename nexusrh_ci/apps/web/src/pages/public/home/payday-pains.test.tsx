@@ -20,6 +20,7 @@ vi.mock('react-i18next', async () => {
 
 import PayDayScene from './PayDayScene'
 import PainCards from './PainCards'
+import LifecycleOrbit from './LifecycleOrbit'
 import { HOME_ANCHORS, PAYSLIP_PITFALLS } from '../home-content'
 import fr from '@/i18n/locales/fr/home.json'
 
@@ -217,5 +218,34 @@ describe('animations suspendues hors écran et mouvement réduit', () => {
       expect(renderToString(el)).toContain('@media (prefers-reduced-motion:reduce)')
     }
     expect(renderToString(<PayDayScene />)).toMatch(/prefers-reduced-motion:reduce\)\{[^@]*\.pds-msg\{opacity:1/)
+  })
+})
+
+describe('la règle de pause l\'emporte sur toute animation déclarée', () => {
+  const cssOf = (html: string): string => /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? ''
+  /** Sélecteurs de chaque règle dont le corps déclare `animation:` (hors @keyframes). */
+  const animatedSelectors = (css: string): string[] => {
+    const out: string[] = []
+    const re = /([^{}@]+)\{([^{}]*)\}/g
+    let m: RegExpExecArray | null
+    while ((m = re.exec(css)) !== null) {
+      if (/(^|;)\s*animation\s*:/.test(m[2] ?? '') && !/^\s*(from|to|\d+%)/.test(m[1] ?? '')) out.push((m[1] ?? '').trim())
+    }
+    return out
+  }
+  it.each([
+    ['pds', <PayDayScene key="a" />],
+    ['pnc', <PainCards key="b" />],
+    ['lco', <LifecycleOrbit key="c" />],
+  ] as const)('%s : pause !important sur la racine, ses descendants et pseudo-éléments', (p, el) => {
+    const css = cssOf(renderToString(el))
+    expect(css).toContain(`.${p}.${p}-paused *::after`)
+    expect(css).toMatch(new RegExp(`\\.${p}\\.${p}-paused,[^{]*\\{animation-play-state:paused !important\\}`))
+    const sels = animatedSelectors(css)
+    expect(sels.length).toBeGreaterThan(0)
+    // Toute animation vit sous la racine du bloc, donc couverte par la règle de pause.
+    for (const s of sels.flatMap((x) => x.split(','))) expect(s.trim().startsWith(`.${p}`)).toBe(true)
+    // Aucune déclaration animation-play-state ne peut contredire la pause (non !important, hors survol).
+    expect(css).not.toMatch(/animation-play-state:running/)
   })
 })

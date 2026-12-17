@@ -66,6 +66,7 @@ const CSS = `
 .lco .lco-spin{position:absolute;inset:0;z-index:3}
 .lco.lco-anim .lco-spin{animation:lco-rot 60s linear infinite}
 .lco.lco-anim.lco-paused .lco-spin,.lco.lco-anim.lco-paused .lco-mod{animation-play-state:paused}
+.lco.lco-paused,.lco.lco-paused *,.lco.lco-paused *::before,.lco.lco-paused *::after{animation-play-state:paused !important}
 .lco.lco-anim .lco-orbit:hover .lco-spin,.lco.lco-anim .lco-orbit:hover .lco-mod{animation-play-state:paused}
 .lco .lco-mod{position:absolute;transform:translate(-50%,-50%)}
 .lco.lco-anim .lco-mod{animation:lco-counter 60s linear infinite}
