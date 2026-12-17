@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 // @ts-expect-error — module JS de build (scripts/), sans déclaration de types
-import { buildPageHtml, buildRobotsTxt, buildSitemap, NAMED_CRAWLERS, APP_DISALLOW } from '../../scripts/seo-html.mjs'
+import { buildPageHtml, chunkStyles, buildRobotsTxt, buildSitemap, NAMED_CRAWLERS, APP_DISALLOW } from '../../scripts/seo-html.mjs'
 import { buildLlmsFullTxt, buildLlmsTxt, getPages, homeFaq, renderPage, SITE_URL } from './entry'
 import { SEO_PATHS } from '@/pages/public/seo/paths'
 import { SEO_PAGES } from '@/pages/public/seo/content'
@@ -85,10 +85,40 @@ describe('pré-rendu des pages publiques', () => {
     expect(html).toContain('Installé sur vos serveurs ou dans le datacenter de votre choix')
     expect(html).toContain('Climat social')
     expect(html).toContain('Marque employeur')
-    expect(html).toContain('Badgeuse et pointage')
+    // La grille « six domaines » n'est plus rendue : ses modules vivent dans le JSON-LD featureList.
+    const app = graphOf(getPages()[0]!.jsonLd).find((n) => n['@type'] === 'SoftwareApplication')!
+    expect(app.featureList as string[]).toEqual(expect.arrayContaining([expect.stringContaining('Badgeuse et pointage')]))
     expect(html).toContain('href="/sirh-saas-ou-on-premise"')
     expect(html).toContain('href="/legal/confidentialite"')
     expect(html).toContain('loi n° 2013-450')
+  })
+})
+
+describe('chunkStyles', () => {
+  const manifest = {
+    'src/pages/public/HomePage.tsx': { file: 'assets/HomePage-abc12.js', css: ['assets/HomePage-abc12.css'], imports: ['_shared.js', 'index.html'] },
+    '_shared.js': { file: 'assets/shared-x1.js', css: ['assets/shared-x1.css', 'assets/HomePage-abc12.css'], imports: ['_deep.js'] },
+    '_deep.js': { file: 'assets/deep-y2.js', css: ['assets/deep-y2.css'], imports: ['_shared.js'] },
+    'index.html': { file: 'assets/index-zz.js', css: ['assets/index-zz.css'] },
+  }
+
+  it('réunit les CSS du chunk et de ses imports, sans doublon ni boucle', () => {
+    expect(chunkStyles(manifest, 'HomePage')).toEqual([
+      '/assets/HomePage-abc12.css', '/assets/shared-x1.css', '/assets/deep-y2.css', '/assets/index-zz.css',
+    ])
+  })
+
+  it('échoue si le chunk est absent du manifeste', () => {
+    expect(() => chunkStyles(manifest, 'Absent')).toThrow(/introuvable/)
+  })
+
+  it('buildPageHtml lie les feuilles de style, sauf celles déjà dans le gabarit', () => {
+    const home = getPages()[0]!
+    const html: string = buildPageHtml(TEMPLATE, home, '<h1>X</h1>', { siteUrl: SITE_URL, styles: ['/assets/HomePage-abc12.css'] })
+    expect(html).toContain('<link rel="stylesheet" crossorigin href="/assets/HomePage-abc12.css" />')
+    const withTpl = TEMPLATE.replace('</head>', '<link rel="stylesheet" href="/assets/HomePage-abc12.css"></head>')
+    const again: string = buildPageHtml(withTpl, home, '<h1>X</h1>', { siteUrl: SITE_URL, styles: ['/assets/HomePage-abc12.css'] })
+    expect(again.match(/HomePage-abc12\.css/g)).toHaveLength(1)
   })
 })
 

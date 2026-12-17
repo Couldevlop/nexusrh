@@ -227,17 +227,52 @@
     "again": "Envoyer une autre demande",
     "errorGeneric": "L'envoi a échoué. Réessayez, ou écrivez-nous directement à waopron@openlabconsulting.com.",
     "privacy": "Vos coordonnées servent uniquement à répondre à cette demande. Elles ne sont ni revendues, ni utilisées à d'autres fins.",
+    "planChosen": "Offre choisie : {{plan}}",
+    "planClear": "Retirer l'offre",
+    "planNames": {
+      "starter": "Starter",
+      "business": "Business",
+      "enterprise": "Enterprise",
+      "public_sector": "Secteur public"
+    },
     "required": "Champs obligatoires"
   },
   "nav": {
     "product": "Le produit",
     "compliance": "Conformité",
-    "modules": "Modules",
+    "modules": {
+      "label": "Modules",
+      "items": {
+        "payroll": {
+          "title": "Paie & CNPS",
+          "text": "Bulletins, déclarations, DISA"
+        },
+        "leave": {
+          "title": "Absences & congés",
+          "text": "2,2 j ouvrables par mois"
+        },
+        "recruitment": {
+          "title": "Recrutement",
+          "text": "Pré-tri des CV, page carrière"
+        },
+        "mobileMoney": {
+          "title": "Mobile Money",
+          "text": "Wave, MTN, Orange, virement"
+        },
+        "cycle": {
+          "title": "Tout le cycle de vie",
+          "text": "De l'embauche au départ"
+        }
+      }
+    },
     "security": "Sécurité",
     "demo": "Démo",
     "deploy": "Déploiement",
     "faq": "FAQ",
-    "menu": "Menu"
+    "menu": "Menu",
+    "problems": "Vos défis",
+    "reasons": "Avantages",
+    "offers": "Offres"
   },
   "footerNav": {
     "product": "Produit",
@@ -580,6 +615,578 @@
         "q": "Comment joindre le support ?",
         "a": "Par téléphone au +225 07 09 33 42 38 ou au +225 07 49 43 92 03, par WhatsApp au +225 07 49 43 92 03, par e-mail à waopron@openlabconsulting.com, du lundi au vendredi de 7h30 à 18h00, heure d'Abidjan."
       }
+    }
+  },
+  "lifecycle": {
+    "eyebrow": "De l'embauche au départ",
+    "title": "Toute la vie RH de votre entreprise, dans un seul logiciel.",
+    "lead": "De l'embauche au départ, chaque étape s'appuie sur les modules qui l'entourent.",
+    "orbitLabel": "Cycle de vie du salarié : 9 étapes entourées de 15 modules transverses",
+    "hub": {
+      "small": "Un seul dossier"
+    },
+    "stepOf": "Étape {{n}} / {{total}} · {{label}}",
+    "controls": {
+      "prev": "← Précédent",
+      "next": "Suivant →",
+      "pause": "❚❚ Pause",
+      "play": "▶ Lecture"
+    },
+    "progressLabel": "Progression dans le cycle de vie",
+    "usesLabel": "Modules utilisés",
+    "counters": {
+      "stages": "étapes du cycle couvertes",
+      "modules": "modules activables",
+      "scope": {
+        "value": "CI + UEMOA",
+        "label": "Côte d'Ivoire intégrée, extensible à l'UEMOA"
+      }
+    },
+    "stages": {
+      "recruitment": {
+        "label": "Recrutement",
+        "title": "Attirer et choisir",
+        "text": "Les offres partent sur votre page carrière ; le pré-tri lit les CV selon vos critères.",
+        "points": {
+          "p1": "Page carrière publique",
+          "p2": "Pré-tri des CV",
+          "p3": "Tableau de suivi des candidats"
+        }
+      },
+      "onboarding": {
+        "label": "Intégration",
+        "title": "Bien accueillir",
+        "text": "Une checklist d'arrivée partagée entre RH, manager et nouvel arrivant.",
+        "points": {
+          "p1": "Parcours d'intégration",
+          "p2": "Tâches assignées",
+          "p3": "Documents remis"
+        }
+      },
+      "contract": {
+        "label": "Contrat",
+        "title": "Contractualiser",
+        "text": "Contrat conforme au droit OHADA, proposé puis signé électroniquement.",
+        "points": {
+          "p1": "Modèles OHADA",
+          "p2": "Signature électronique",
+          "p3": "Dossier salarié complet"
+        }
+      },
+      "payroll": {
+        "label": "Paie",
+        "title": "Payer juste",
+        "text": "CNPS à double plafond, ITS 2024, CMU : le bulletin se calcule seul.",
+        "points": {
+          "p1": "Bulletins PDF",
+          "p2": "Déclarations CNPS",
+          "p3": "Versement Mobile Money"
+        }
+      },
+      "leave": {
+        "label": "Congés",
+        "title": "Gérer le temps",
+        "text": "2,2 jours ouvrables par mois, fériés ivoiriens exclus, validation par le manager.",
+        "points": {
+          "p1": "Demande sur mobile",
+          "p2": "Soldes à jour",
+          "p3": "Impact paie automatique"
+        }
+      },
+      "training": {
+        "label": "Formation",
+        "title": "Faire grandir",
+        "text": "Plan de formation, inscriptions et suivi de la contribution FDFP.",
+        "points": {
+          "p1": "Catalogue et sessions",
+          "p2": "Inscriptions en ligne",
+          "p3": "Suivi FDFP"
+        }
+      },
+      "review": {
+        "label": "Évaluation",
+        "title": "Évaluer et retenir",
+        "text": "Entretiens, compétences, calibrage 9-box et plans de succession.",
+        "points": {
+          "p1": "Entretiens annuels",
+          "p2": "Calibrage",
+          "p3": "Postes clés couverts"
+        }
+      },
+      "mobility": {
+        "label": "Mobilité",
+        "title": "Faire évoluer",
+        "text": "Offres internes, écarts de compétences et décision de la DRH.",
+        "points": {
+          "p1": "Offres internes ciblées",
+          "p2": "Analyse d'écart",
+          "p3": "Workflow de décision"
+        }
+      },
+      "exit": {
+        "label": "Départ",
+        "title": "Accompagner la sortie",
+        "text": "Solde de tout compte selon le Code du travail, checklist de restitution.",
+        "points": {
+          "p1": "Préavis et indemnités",
+          "p2": "Solde de tout compte",
+          "p3": "Documents de sortie"
+        }
+      }
+    },
+    "ringModules": {
+      "cnps": "CNPS & DISA",
+      "mobileMoney": "Mobile Money",
+      "ai": "IA",
+      "signature": "Signature",
+      "attendance": "Badgeuse",
+      "expenses": "Notes de frais",
+      "climate": "Climat social",
+      "orgChart": "Organigramme",
+      "reporting": "Reporting",
+      "competencies": "Compétences",
+      "succession": "Succession",
+      "discipline": "Disciplinaire",
+      "classification": "Classification",
+      "employerBrand": "Marque employeur",
+      "habilitations": "Habilitations"
+    }
+  },
+  "payday": {
+    "eyebrow": "Le 25 du mois, dans un service RH",
+    "title": "La paie à la main, puis avec NexusRH.",
+    "lead": "Tableur faux, messages en rafale, déclaration en retard : basculez pour voir la différence.",
+    "switchLabel": "Choisir la vue",
+    "without": "Sans NexusRH",
+    "with": "Avec NexusRH",
+    "clock": {
+      "label": "Déclaration CNPS",
+      "value": "J-2"
+    },
+    "sheet": {
+      "file": "PAIE_MAI_v7_FINAL_vraiment.xlsx",
+      "formula": "=SI(C4>70000;70000;C4)*0,063  ← plafond AT/PF appliqué à la retraite",
+      "cols": {
+        "employee": "Salarié",
+        "gross": "Brut",
+        "cnps": "CNPS",
+        "its": "ITS"
+      },
+      "rows": {
+        "r1": {
+          "name": "K. Aya",
+          "gross": "450 000",
+          "cnps": "4 410",
+          "its": "abattement 15 %"
+        },
+        "r2": {
+          "name": "B. Koffi",
+          "gross": "1 200 000",
+          "cnps": "75 600",
+          "its": "#REF!"
+        },
+        "r3": {
+          "name": "D. Mariam",
+          "gross": "220 000",
+          "cnps": "4 410",
+          "its": "—"
+        },
+        "r4": {
+          "name": "Y. Ehui",
+          "gross": "#N/A",
+          "cnps": "—",
+          "its": "—"
+        }
+      }
+    },
+    "messages": {
+      "m1": {
+        "author": "Mariam",
+        "text": "Il me reste combien de jours de congé ?",
+        "meta": "WhatsApp · 08:12"
+      },
+      "m2": {
+        "author": "Koffi",
+        "text": "Mon bulletin est faux, la prime manque !",
+        "meta": "WhatsApp · 08:40"
+      },
+      "m3": {
+        "author": "DG",
+        "text": "On en est où de la paie ?",
+        "meta": "WhatsApp · 09:05"
+      },
+      "m4": {
+        "author": "Banque",
+        "text": "Fichier de virement rejeté (format)",
+        "meta": "E-mail · 09:31"
+      }
+    },
+    "stamp": "MAJORATION DE RETARD",
+    "calm": {
+      "checksTitle": "Paie de mai — contrôles",
+      "checks": {
+        "c1": "Plafonds CNPS en vigueur appliqués",
+        "c2": "ITS barème 2024 + RICF",
+        "c3": "Congés déduits automatiquement",
+        "c4": "Fichier bancaire au format de la banque",
+        "c5": "Déclaration CNPS prête"
+      },
+      "progressTitle": "Avancement",
+      "done": "84 / 84",
+      "doneLabel": "bulletins validés",
+      "self": "Les salariés consultent eux-mêmes leur solde et leur bulletin dans leur espace.",
+      "ready": "prête ✓"
+    }
+  },
+  "pains": {
+    "eyebrow": "Ce qui empêche les RH de dormir",
+    "title": "Six problèmes connus, six réponses NexusRH.",
+    "lead": "Survolez une carte pour voir comment NexusRH règle le problème.",
+    "backLabel": "Avec NexusRH",
+    "flip": "Voir la réponse NexusRH",
+    "items": {
+      "errors": {
+        "label": "Erreurs de paie",
+        "title": "Le tableur garde l'ancien barème",
+        "text": "Plafonds CNPS confondus, abattement ITS supprimé encore appliqué : l'erreur se répète chaque mois.",
+        "viz": "#REF!",
+        "back": {
+          "title": "Barèmes à jour, contrôlés",
+          "text": "CNPS à double plafond, ITS 2024 et CMU sont appliqués par le moteur de paie et mis à jour pour vous.",
+          "proof": "→ chaque ligne du bulletin est justifiée"
+        }
+      },
+      "deadlines": {
+        "label": "Échéances",
+        "title": "La déclaration part en retard",
+        "text": "CNPS, ITS, FDFP, DISA : une date oubliée, et ce sont des majorations à payer.",
+        "viz": "CNPS 15 · ITS 15 · DISA 31",
+        "back": {
+          "title": "Rappels avant chaque date",
+          "text": "Les déclarations sont préparées depuis la paie et la DRH est prévenue à l'avance.",
+          "proof": "→ DISA générée en janvier, sur les 12 mois"
+        }
+      },
+      "leave": {
+        "label": "Congés",
+        "title": "« Il me reste combien de jours ? »",
+        "text": "Les soldes se calculent à la main ; chaque question arrive sur WhatsApp, chaque litige aussi.",
+        "viz": "Mon solde ? · Et le férié du 7 août ? · Mon ancienneté compte ?",
+        "back": {
+          "title": "Solde juste, en libre-service",
+          "text": "2,2 jours ouvrables par mois, ancienneté et fériés pris en compte ; le salarié voit son solde.",
+          "proof": "→ demande et validation depuis le téléphone"
+        }
+      },
+      "payout": {
+        "label": "Versement",
+        "title": "Payer les salaires prend la journée",
+        "text": "Espèces, files d'attente, fichiers bancaires rejetés : le jour de paie devient une épreuve.",
+        "viz": "File d'attente",
+        "back": {
+          "title": "Wave, MTN, Orange ou virement",
+          "text": "Numéros +225 vérifiés, fichier au format de votre banque, suivi de chaque versement.",
+          "proof": "→ tout le monde est payé le même jour"
+        }
+      },
+      "recruitment": {
+        "label": "Recrutement",
+        "title": "Des centaines de CV pour un poste",
+        "text": "Ils arrivent par e-mail, WhatsApp et sur papier ; personne n'a le temps de tout lire.",
+        "viz": "Pile de CV",
+        "back": {
+          "title": "Le pré-tri lit pour vous",
+          "text": "Vos critères écartent les profils hors cible ; vous ne lisez que les bons dossiers.",
+          "proof": "→ la décision reste la vôtre"
+        }
+      },
+      "dispute": {
+        "label": "Contentieux",
+        "title": "Le solde de tout compte est contesté",
+        "text": "Préavis, indemnités, congés restants : un calcul approximatif finit devant l'inspection du travail.",
+        "viz": "Balance",
+        "back": {
+          "title": "Un départ calculé selon la loi",
+          "text": "Préavis et indemnités selon le Code du travail ivoirien, documents de sortie générés.",
+          "proof": "→ dossier complet et traçable"
+        }
+      }
+    }
+  },
+  "reasons": {
+    "eyebrow": "Trois raisons de passer à NexusRH",
+    "title": "La conformité ivoirienne, déjà dans le logiciel.",
+    "lead": "Paie, échéances, droits d'accès : ce qui vous prend des heures se règle tout seul.",
+    "tabsLabel": "Les trois raisons",
+    "tabs": {
+      "payroll": {
+        "title": "La paie se calcule seule",
+        "text": "CNPS avec double plafond, ITS 2024, CMU et RICF : chaque ligne du bulletin est justifiée.",
+        "scope": "Côte d'Ivoire intégrée, extensible aux pays de l'UEMOA ; chaque paramétrage revu avec votre expert paie local"
+      },
+      "deadlines": {
+        "title": "Aucune échéance oubliée",
+        "text": "Déclaration CNPS, ITS, FDFP, DISA annuelle : NexusRH prévient avant la date limite."
+      },
+      "access": {
+        "title": "Chacun voit ce qui le concerne",
+        "text": "Le manager valide son équipe, l'employé voit son espace, la DRH voit tout. Le reste est invisible."
+      }
+    },
+    "slip": {
+      "title": "Bulletin · Mai",
+      "tag": "Barème ITS 2024",
+      "base": "Salaire de base",
+      "retirement": "CNPS retraite 6,3 %",
+      "its": "ITS (barème − RICF)",
+      "cmu": "CMU part salarié",
+      "net": "Net à payer",
+      "currency": "FCFA",
+      "values": {
+        "base": "450 000",
+        "retirement": "− 28 350",
+        "its": "− 70 500",
+        "cmu": "− 500",
+        "net": "350 650"
+      },
+      "badgeOk": "0 anomalie",
+      "badgeSmig": "SMIG 75 000 respecté ✓"
+    },
+    "due": {
+      "title": "Prochaines échéances",
+      "tag": "Rappels e-mail",
+      "cnps": "Déclaration CNPS mensuelle",
+      "its": "ITS à reverser (DGI)",
+      "fdfp": "Contribution FDFP",
+      "disa": "DISA 2026 générée",
+      "in6": "dans 6 j",
+      "in9": "dans 9 j",
+      "ready": "prête ✓",
+      "alert": "Alerte envoyée à la DRH"
+    },
+    "who": {
+      "hr": {
+        "name": "Aya",
+        "role": "DRH",
+        "scope": "Tous les dossiers"
+      },
+      "manager": {
+        "name": "Koffi",
+        "role": "Manager Exploitation",
+        "scope": "Son équipe (12)"
+      },
+      "employee": {
+        "name": "Mariam",
+        "role": "Employée",
+        "scope": "Son espace"
+      },
+      "raf": {
+        "name": "RAF Bouaké",
+        "role": "RAF",
+        "scope": "Site de Bouaké"
+      },
+      "request": "Congé de Mariam · 3 jours ouvrables",
+      "approve": "Valider",
+      "badge": "Hors périmètre = invisible"
+    }
+  },
+  "tour": {
+    "eyebrow": "Visite guidée par module",
+    "title": "Chaque module, en action.",
+    "lead": "Faites défiler : l'écran suit le module que vous lisez.",
+    "navLabel": "Aller à la scène",
+    "steps": {
+      "payroll": {
+        "tag": "Paie & CNPS",
+        "title": "Clôturez la paie sans tableur.",
+        "lead": "Éléments variables, contrôles et bulletins en une seule passe.",
+        "points": {
+          "p1": "Double plafond CNPS appliqué automatiquement",
+          "p2": "Bulletins PDF envoyés aux salariés",
+          "p3": "Déclarations CNPS et DISA générées"
+        }
+      },
+      "leave": {
+        "tag": "Absences & congés",
+        "title": "2,2 jours par mois, calculés pour vous.",
+        "lead": "Jours ouvrables, fériés ivoiriens et ancienneté pris en compte.",
+        "points": {
+          "p1": "Demande depuis le téléphone",
+          "p2": "Validation par le manager",
+          "p3": "Solde mis à jour, paie ajustée"
+        }
+      },
+      "recruitment": {
+        "tag": "Recrutement",
+        "title": "Le pré-tri lit les CV à votre place.",
+        "lead": "Vos critères écartent les profils hors cible ; la décision reste la vôtre.",
+        "points": {
+          "p1": "Offres publiées sur votre page carrière",
+          "p2": "Tableau de suivi par glisser-déposer",
+          "p3": "Contrat et intégration dans la foulée"
+        }
+      },
+      "mobileMoney": {
+        "tag": "Mobile Money",
+        "title": "Payez les salaires sur Wave, MTN, Orange.",
+        "lead": "Ou par virement, au format de votre banque.",
+        "points": {
+          "p1": "Numéros +225 vérifiés avant envoi",
+          "p2": "Suivi de chaque versement",
+          "p3": "Fichier bancaire généré"
+        }
+      }
+    },
+    "scenes": {
+      "payroll": {
+        "payslips": "bulletins",
+        "payrollMass": "masse salariale FCFA",
+        "payrollMassValue": "31,2 M",
+        "anomalies": "anomalie",
+        "badgeCnps": "CNPS 2024 ✓",
+        "badgeClosed": "Paie de mai clôturée"
+      },
+      "leave": {
+        "month": "Juin",
+        "balance": "Solde : 16,5 j",
+        "approved": "✓ Validé par Koffi",
+        "rule": "3 j ouvrables · fériés exclus"
+      },
+      "recruitment": {
+        "received": "Reçus",
+        "interview": "Entretien",
+        "offer": "Offre",
+        "outOfCriteria": "Hors critères",
+        "badge": "Pré-tri : 37 CV lus"
+      },
+      "mobileMoney": {
+        "sending": "envoi…",
+        "bank": "Virement bancaire",
+        "badge": "Numéros +225 vérifiés"
+      }
+    }
+  },
+  "compare": {
+    "eyebrow": "Avant / après",
+    "title": "Le même bulletin, deux résultats.",
+    "lead": "Faites glisser la poignée · célibataire sans enfant, 450 000 FCFA brut.",
+    "handleLabel": "Faire glisser pour comparer le tableur et NexusRH",
+    "before": {
+      "title": "Tableur — règles confondues ou périmées",
+      "base": "Salaire de base",
+      "retirement": "CNPS retraite",
+      "its": "ITS",
+      "cmu": "CMU",
+      "net": "Net",
+      "values": {
+        "base": "450 000",
+        "retirement": "4 410",
+        "its": "ancien barème",
+        "cmu": "0",
+        "net": "faux"
+      },
+      "why": {
+        "retirement": "plafond AT/PF appliqué à la retraite",
+        "its": "abattement de 15 % supprimé en 2024",
+        "cmu": "oubliée",
+        "net": "erreur sur chaque ligne"
+      }
+    },
+    "after": {
+      "title": "NexusRH — barème 2024",
+      "base": "Salaire de base",
+      "retirement": "CNPS retraite 6,3 %",
+      "its": "ITS (barème − RICF)",
+      "cmu": "CMU part salarié",
+      "net": "Net",
+      "values": {
+        "base": "450 000",
+        "retirement": "28 350",
+        "its": "70 500",
+        "cmu": "500",
+        "net": "350 650"
+      },
+      "why": {
+        "retirement": "plafond 3 375 000",
+        "its": "100 % du brut",
+        "cmu": "1 bénéficiaire",
+        "net": "✓ conforme"
+      }
+    }
+  },
+  "flow": {
+    "eyebrow": "Tout est relié",
+    "title": "Une saisie, et tout suit.",
+    "lead": "Une absence validée ajuste la paie, la CNPS et le versement, sans ressaisie.",
+    "diagramLabel": "Absence validée, bulletin ajusté, CNPS mise à jour, salaire versé",
+    "nodes": {
+      "absence": {
+        "title": "Absence validée",
+        "module": "Absences"
+      },
+      "payroll": {
+        "title": "Bulletin ajusté",
+        "module": "Paie"
+      },
+      "cnps": {
+        "title": "CNPS mise à jour",
+        "module": "Déclarations"
+      },
+      "payout": {
+        "title": "Salaire versé",
+        "module": "Mobile Money"
+      }
+    },
+    "journal": {
+      "title": "Journal",
+      "live": "En direct",
+      "pause": "Mettre le flux en pause",
+      "resume": "Reprendre le flux"
+    },
+    "events": {
+      "absence": {
+        "module": "Absences",
+        "text": "Congé de Mariam K. validé (3 j)"
+      },
+      "payroll": {
+        "module": "Paie",
+        "text": "Bulletin de juin recalculé — net 350 650 FCFA"
+      },
+      "cnps": {
+        "module": "CNPS",
+        "text": "Assiette retraite mise à jour"
+      },
+      "payout": {
+        "module": "Mobile Money",
+        "text": "Versement Wave confirmé"
+      }
+    }
+  },
+  "plans": {
+    "eyebrow": "Offres",
+    "title": "Une offre à la taille de votre entreprise.",
+    "lead": "Pour une entreprise en Côte d'Ivoire ou dans l'UEMOA, choisissez votre formule et recevez un devis adapté à votre effectif.",
+    "names": {
+      "starter": "Starter",
+      "business": "Business",
+      "enterprise": "Enterprise",
+      "public_sector": "Secteur public"
+    },
+    "featured": "Le plus choisi",
+    "limits": {
+      "capped": "{{users}} utilisateurs · {{employees}} salariés",
+      "unlimited": "Utilisateurs et salariés illimités"
+    },
+    "price": {
+      "onRequest": "Sur devis",
+      "from": "à partir de",
+      "perMonth": "{{price}} FCFA par mois",
+      "perEmployeeMonth": "{{price}} FCFA par salarié et par mois"
+    },
+    "cta": {
+      "quote": "Recevoir un devis",
+      "contact": "Nous contacter",
+      "requestQuote": "Demander un devis"
     }
   }
 }

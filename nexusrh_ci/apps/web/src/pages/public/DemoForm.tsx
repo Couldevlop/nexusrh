@@ -13,6 +13,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '@/lib/api'
+import type { PlanOfferType } from './plan-offers'
 
 type Status = 'idle' | 'sending' | 'sent' | 'error'
 
@@ -23,7 +24,12 @@ const EMPTY = {
   headcount: '', message: '', captchaAnswer: '', website: '',
 }
 
-export default function DemoForm() {
+interface DemoFormProps {
+  plan?: PlanOfferType | null
+  onClearPlan?: () => void
+}
+
+export default function DemoForm({ plan = null, onClearPlan }: DemoFormProps = {}) {
   const { t, i18n } = useTranslation('home')
   const [form, setForm] = useState({ ...EMPTY })
   const [captcha, setCaptcha] = useState<{ token: string; question: string } | null>(null)
@@ -67,6 +73,7 @@ export default function DemoForm() {
         captchaToken: captcha?.token ?? '',
         captchaAnswer: form.captchaAnswer.trim(),
         website: form.website,
+        ...(plan ? { plan } : {}),
       })
       setStatus('sent')
       setForm({ ...EMPTY })
@@ -99,6 +106,16 @@ export default function DemoForm() {
   return (
     <form onSubmit={onSubmit} onFocusCapture={onFirstTouch} noValidate
       className="rounded-2xl border-2 border-[#0F1214] bg-white p-6 shadow-[8px_8px_0_0_#F04E10] sm:p-8">
+      {plan && (
+        <div className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-[#F04E10] bg-[#FFF3EE] px-4 py-3 text-sm font-semibold text-[#C43C08]">
+          <span>{t('form.planChosen', { plan: t(`form.planNames.${plan}`) })}</span>
+          {onClearPlan && (
+            <button type="button" onClick={onClearPlan} className="text-xs font-bold underline-offset-2 hover:underline">
+              {t('form.planClear')}
+            </button>
+          )}
+        </div>
+      )}
       <div className="grid gap-5 sm:grid-cols-2">
         <div>
           <label className={label} htmlFor="df-name">{t('form.fullName')}</label>

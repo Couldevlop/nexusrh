@@ -109,7 +109,7 @@ export default function PlatformTenantDetail() {
     mutationFn: (confirmSlug: string) => api.delete(`/platform/tenants/${id}`, { data: { confirmSlug } }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['platform-tenants-list'] })
-      navigate('/platform/tenants')
+      void navigate('/platform/tenants')
     },
   })
   const deleteErrMsg = (deleteMut.error as { response?: { data?: { error?: string } } } | null)

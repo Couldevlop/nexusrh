@@ -110,7 +110,7 @@ export default tseslint.config(
   {
     ignores: [
       '**/node_modules/**', '**/dist/**', '**/dist-ssr/**', '**/build/**',
-      '**/.turbo/**', '**/coverage/**', '**/*.d.ts', '**/public/**',
+      '**/.turbo/**', '**/coverage/**', '**/*.d.ts', 'apps/web/public/**',
       // Fichiers de travail d'outils, hors du code du produit.
       '.remember/**', 'audit/**',
     ],

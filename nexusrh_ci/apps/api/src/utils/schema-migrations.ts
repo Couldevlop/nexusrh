@@ -961,6 +961,7 @@ export async function ensurePlatformSchema(): Promise<void> {
       user_agent  varchar(500),
       created_at  timestamptz NOT NULL DEFAULT now()
     )`,
+    `ALTER TABLE platform.demo_requests ADD COLUMN IF NOT EXISTS plan varchar(20)`,
     `CREATE INDEX IF NOT EXISTS platform_demo_requests_created_idx ON platform.demo_requests(created_at DESC)`,
     `CREATE TABLE IF NOT EXISTS platform.mfa_backup_codes (
       id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -970,6 +971,19 @@ export async function ensurePlatformSchema(): Promise<void> {
       created_at  timestamptz NOT NULL DEFAULT now()
     )`,
     `CREATE INDEX IF NOT EXISTS platform_mbc_user_idx ON platform.mfa_backup_codes(user_id)`,
+    // ── Offres commerciales publiques (page d'accueil) — prix éditables par le super_admin ──
+    `CREATE TABLE IF NOT EXISTS platform.plan_offers (
+      plan_type    varchar(20) PRIMARY KEY CHECK (plan_type IN ('starter','business','enterprise','public_sector')),
+      price_fcfa   integer NULL CHECK (price_fcfa IS NULL OR price_fcfa >= 0),
+      price_unit   varchar(24) NOT NULL DEFAULT 'per_month' CHECK (price_unit IN ('per_month','per_employee_month')),
+      is_published boolean NOT NULL DEFAULT true,
+      is_featured  boolean NOT NULL DEFAULT false,
+      updated_at   timestamptz,
+      updated_by   uuid
+    )`,
+    `INSERT INTO platform.plan_offers (plan_type, is_featured) VALUES
+      ('starter', false), ('business', true), ('enterprise', false), ('public_sector', false)
+      ON CONFLICT (plan_type) DO NOTHING`,
 
     // ── Politique de sécurité paramétrable (super_admin) ──────────────────────
     // La table platform_settings peut déjà exister (créée en lazy par les routes

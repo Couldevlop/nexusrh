@@ -173,7 +173,7 @@ export default function PlatformTenantNew() {
               <input
                 {...register('name')}
                 onChange={(e) => {
-                  register('name').onChange(e)
+                  void register('name').onChange(e)
                   // Auto-remplit le slug depuis le nom tant qu'il n'a pas été édité à la main.
                   if (!slugEdited) setValue('slug', slugify(e.target.value), { shouldValidate: true })
                 }}

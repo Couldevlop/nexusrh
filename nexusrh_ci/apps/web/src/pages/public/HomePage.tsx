@@ -19,8 +19,17 @@ import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
 import { LanguageSwitcher } from '@/components/shared/LanguageSwitcher'
 import DemoForm from './DemoForm'
+import LifecycleOrbit from './home/LifecycleOrbit'
+import PayDayScene from './home/PayDayScene'
+import PainCards from './home/PainCards'
+import ReasonsTabs from './home/ReasonsTabs'
+import ModuleTour from './home/ModuleTour'
+import PayslipCompare from './home/PayslipCompare'
+import LiveFlow from './home/LiveFlow'
+import PlanOffers from './home/PlanOffers'
+import type { PlanOfferType } from './plan-offers'
 import {
-  CATALOG_MODULE_COUNT, DEPLOY_POINTS, DEPLOY_ROWS, HOME_ANCHORS, HOME_DOMAINS, HOME_FAQ, PHONES, PROOF_CNPS, PUBLISHER,
+  CATALOG_MODULE_COUNT, DEPLOY_POINTS, DEPLOY_ROWS, HOME_ANCHORS, HOME_FAQ, PHONES, PROOF_CNPS, PUBLISHER,
 } from './home-content'
 // La vidéo passe par le build : son URL porte une empreinte de contenu, donc
 // une nouvelle version change d'adresse et AUCUN cache ne peut servir
@@ -127,13 +136,35 @@ function MoreLinks({ items }: { items: { to: string; label: string }[] }) {
 
 export default function HomePage() {
   const { t } = useTranslation('home')
+  const [pickedPlan, setPickedPlan] = useState<PlanOfferType | null>(null)
+  const [modulesOpen, setModulesOpen] = useState(false)
+  // Ouvert par le survol de la souris : le clic qui suit confirme l'ouverture au lieu de la refermer.
+  const openedByHover = useRef(false)
+
+  /** Retient l'offre choisie (null = demande de devis sans offre) puis mène au formulaire. */
+  const pickPlan = (plan: PlanOfferType | null) => {
+    setPickedPlan(plan)
+    const reduce = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+    document.getElementById(HOME_ANCHORS.demo)?.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+  }
+
+  const moduleItems = [
+    { key: 'payroll', href: `#${HOME_ANCHORS.modules}` },
+    { key: 'leave', href: `#${HOME_ANCHORS.modules}` },
+    { key: 'recruitment', href: `#${HOME_ANCHORS.modules}` },
+    { key: 'mobileMoney', href: `#${HOME_ANCHORS.modules}` },
+    { key: 'cycle', href: `#${HOME_ANCHORS.cycle}` },
+  ] as const
+
   const navLinks = [
-    { href: '#produit', label: 'nav.product' },
-    { href: '#conformite', label: 'nav.compliance' },
-    { href: '#modules', label: 'nav.modules' },
-    { href: `#${HOME_ANCHORS.deploy}`, label: 'nav.deploy' },
-    { href: '#securite', label: 'nav.security' },
-    { href: `#${HOME_ANCHORS.faq}`, label: 'nav.faq' },
+    { href: '#produit', label: 'nav.product', wide: false },
+    { href: '#conformite', label: 'nav.compliance', wide: false },
+    { href: `#${HOME_ANCHORS.problems}`, label: 'nav.problems', wide: true },
+    { href: `#${HOME_ANCHORS.reasons}`, label: 'nav.reasons', wide: true },
+    { href: `#${HOME_ANCHORS.offers}`, label: 'nav.offers', wide: false },
+    { href: `#${HOME_ANCHORS.deploy}`, label: 'nav.deploy', wide: false },
+    { href: '#securite', label: 'nav.security', wide: false },
+    { href: `#${HOME_ANCHORS.faq}`, label: 'nav.faq', wide: false },
   ]
 
   const audience   = ['sme', 'group', 'public', 'agency'] as const
@@ -179,8 +210,40 @@ export default function HomePage() {
             <span className="text-[15px] font-bold tracking-tight sm:text-[17px]">NexusRH</span>
           </a>
           <nav className="hidden items-center gap-7 text-sm font-medium text-[#5A6672] lg:flex">
-            {navLinks.map(l => (
+            {navLinks.slice(0, 2).map(l => (
               <a key={l.href} href={l.href} className="transition-colors hover:text-[#0F1214]">{t(l.label)}</a>
+            ))}
+            {/* Menu « Modules » (disclosure) : le bouton bascule au clic, le survol l'ouvre,
+                Échap le referme ; la souris qui quitte le menu ne le ferme pas si le focus clavier y est. */}
+            <div
+              data-nav-menu
+              className="relative"
+              // Survol : réservé à la vraie souris ; au toucher, la souris émulée rouvrirait le menu que le clic vient de fermer.
+              onPointerEnter={e => { if (e.pointerType === 'mouse') { if (!modulesOpen) openedByHover.current = true; setModulesOpen(true) } }}
+              onPointerLeave={e => { if (e.pointerType === 'mouse' && !e.currentTarget.contains(document.activeElement)) { openedByHover.current = false; setModulesOpen(false) } }}
+              onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setModulesOpen(false) }}
+              onKeyDown={e => { if (e.key === 'Escape') setModulesOpen(false) }}
+            >
+              <button type="button" aria-expanded={modulesOpen} aria-controls="nav-modules-menu"
+                onClick={() => {
+                  if (openedByHover.current) { openedByHover.current = false; setModulesOpen(true); return }
+                  setModulesOpen(o => !o)
+                }}
+                className="transition-colors hover:text-[#0F1214]">
+                {t('nav.modules.label')} <span aria-hidden>▾</span>
+              </button>
+              <div id="nav-modules-menu"
+                className={`absolute left-[-16px] top-full w-[300px] rounded-xl border-2 border-[#0F1214] bg-white p-2 shadow-[8px_8px_0_0_#F04E10] transition-all duration-200 motion-reduce:transition-none ${modulesOpen ? 'visible translate-y-0 opacity-100' : 'invisible -translate-y-1.5 opacity-0'}`}>
+                {moduleItems.map(m => (
+                  <a key={m.key} href={m.href} onClick={() => setModulesOpen(false)} className="block rounded-lg px-3 py-2 text-[#0F1214] hover:bg-[#FFF3EE]">
+                    <b className="block text-sm">{t(`nav.modules.items.${m.key}.title`)}</b>
+                    <small className="block text-xs font-medium text-[#6B7785]">{t(`nav.modules.items.${m.key}.text`)}</small>
+                  </a>
+                ))}
+              </div>
+            </div>
+            {navLinks.slice(2).map(l => (
+              <a key={l.href} href={l.href} className={`transition-colors hover:text-[#0F1214] ${l.wide ? 'hidden xl:inline' : ''}`}>{t(l.label)}</a>
             ))}
           </nav>
           <div className="flex items-center gap-3">
@@ -190,6 +253,7 @@ export default function HomePage() {
                 {t('nav.menu')}
               </summary>
               <nav aria-label={t('nav.menu')} className="absolute right-0 top-full mt-2 flex w-56 flex-col rounded-lg border-2 border-[#0F1214] bg-white py-2 text-sm font-medium shadow-[6px_6px_0_0_#F04E10]">
+                <a href={`#${HOME_ANCHORS.modules}`} className="px-4 py-2 hover:bg-[#F4F6F8]">{t('nav.modules.label')}</a>
                 {navLinks.map(l => (
                   <a key={l.href} href={l.href} className="px-4 py-2 hover:bg-[#F4F6F8]">{t(l.label)}</a>
                 ))}
@@ -265,6 +329,16 @@ export default function HomePage() {
           </div>
         </section>
 
+        {/* ── Page animée : cycle, 25 du mois, problèmes, raisons, visite, comparateur, flux, offres ── */}
+        <LifecycleOrbit />
+        <PayDayScene />
+        <PainCards />
+        <ReasonsTabs />
+        <ModuleTour />
+        <PayslipCompare />
+        <LiveFlow />
+        <PlanOffers onPick={pickPlan} />
+
         {/* ── Signature : le double plafond ───────────────────────────── */}
         <section className="mx-auto max-w-6xl px-6 py-28">
           <SectionHead eyebrow={t('proof.eyebrow')} title={t('proof.title')} lead={t('proof.lead')} />
@@ -328,37 +402,6 @@ export default function HomePage() {
               { to: '/guides/calcul-its-2024-cote-divoire', label: t('links.its') },
               { to: '/guides/cotisations-cnps-2024', label: t('links.cnps') },
             ]} />
-          </div>
-        </section>
-
-        {/* ── Fonctionnalités : six domaines ─────────────────────────── */}
-        <section className="mx-auto max-w-6xl px-6 py-28">
-          <SectionHead id={HOME_ANCHORS.modules} eyebrow={t('modules.eyebrow')} title={t('modules.title')} lead={t('modules.lead')} />
-          {/* Les six domaines deroules faisaient une vingtaine de cartes d'affilee.
-              <details> replie sans JavaScript — meme grammaire que le menu mobile —
-              et laisse tout le texte dans le DOM, donc l'indexation ne perd rien. */}
-          <div className="space-y-5">
-            {HOME_DOMAINS.map((d, i) => (
-              <details key={d.key} data-domain={d.key} open={i === 0} className="group border-t-2 border-[#0F1214] pt-5">
-                <summary className="flex cursor-pointer list-none items-baseline gap-3 [&::-webkit-details-marker]:hidden">
-                  <span className="font-mono text-[11px] text-[#C43C08]">{String(i + 1).padStart(2, '0')}</span>
-                  <h3 className="flex-1 text-xl font-bold tracking-tight">{t(`domains.${d.key}.title`)}</h3>
-                  <span aria-hidden className="font-mono text-lg leading-none text-[#6B7785] transition-transform duration-300 group-open:rotate-45">+</span>
-                </summary>
-                <ul className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  {d.modules.map((m, j) => (
-                    <li key={m.key} data-module={m.key}>
-                      <Reveal delay={j * 40} className="h-full">
-                        <div className="h-full rounded-xl border border-[#E4E8EB] bg-white p-5 transition-all duration-300 hover:-translate-y-1 hover:border-[#F04E10]">
-                          <h4 className="text-[15px] font-bold tracking-tight">{t(`domains.${d.key}.modules.${m.key}.title`)}</h4>
-                          <p className="mt-2 text-sm leading-relaxed text-[#5A6672]">{t(`domains.${d.key}.modules.${m.key}.text`)}</p>
-                        </div>
-                      </Reveal>
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            ))}
           </div>
         </section>
 
@@ -562,7 +605,7 @@ export default function HomePage() {
                 </div>
               </dl>
             </div>
-            <Reveal delay={80}><DemoForm /></Reveal>
+            <Reveal delay={80}><DemoForm plan={pickedPlan} onClearPlan={() => setPickedPlan(null)} /></Reveal>
           </div>
         </section>
       </main>

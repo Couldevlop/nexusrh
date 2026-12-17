@@ -7,6 +7,8 @@ export default defineConfig({
   resolve: {
     alias: { '@': path.resolve(__dirname, './src') },
   },
+  // Manifeste : prerender.mjs y lit les feuilles de style de chaque chunk de page.
+  build: { manifest: true },
   server: {
     port: 3001,
     proxy: {

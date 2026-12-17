@@ -27,6 +27,7 @@ const PREFIX: Record<string, string> = {
   'auth/auth.routes.ts': '/auth',
   'auth/auth-mfa.routes.ts': '/auth',
   'platform/platform.routes.ts': '/platform',
+  'platform/plan-offers.routes.ts': '/platform/plan-offers',
   'platform/legal-watch.routes.ts': '/platform/legal-watch',
   'employees/employees.routes.ts': '/employees',
   'absences/absences.routes.ts': '/absences',
@@ -134,6 +135,9 @@ const EXTRA_PUBLIC_ROUTES: { method: string; path: string }[] = [
   // Formulaire public « Demander une démo » (demoRoutes monté sous /public/demo).
   { method: 'GET', path: '/public/demo/captcha' },
   { method: 'POST', path: '/public/demo/request' },
+  // Offres publiées (publicPlansRoutes, monté sous /public/plans mais déclaré
+  // dans plan-offers.routes.ts, dont le préfixe de fichier est l'admin).
+  { method: 'GET', path: '/public/plans' },
 ]
 
 // Résout un chemin d'appel frontend en segments, ou null si non résoluble.

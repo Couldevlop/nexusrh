@@ -54,6 +54,8 @@ const PREFIX: Record<string, string> = {
   'auth/auth.routes.ts': '/auth',
   'auth/auth-mfa.routes.ts': '/auth',
   'platform/platform.routes.ts': '/platform',
+  // Deux plugins (admin + public) : préfixes résolus par PLUGIN_PREFIX.
+  'platform/plan-offers.routes.ts': '/platform/plan-offers',
   'platform/legal-watch.routes.ts': '/platform/legal-watch',
   'platform/brand.routes.ts': '/platform/brand',
   'employees/employees.routes.ts': '/employees',
@@ -128,6 +130,8 @@ const PUBLIC_ROUTES = new Set<string>([
   // Site vitrine / demande de démo
   'GET /public/demo/captcha',
   'POST /public/demo/request',
+  // Offres commerciales publiées (prix affichés sur la page d'accueil)
+  'GET /public/plans',
   // Offres publiques + candidature spontanée
   'GET /recruitment/public/:tenantSlug/jobs',
   'GET /recruitment/public/:tenantSlug/jobs/:jobId',
@@ -150,6 +154,8 @@ const PLUGIN_PREFIX: Record<string, string> = {
   publicBrandRoutes:       '/public/brand',
   interviewSimRoutes:      '/interview-sim',
   interviewSimPublicRoutes: '/public/interview-sim',
+  planOffersAdminRoutes:   '/platform/plan-offers',
+  publicPlansRoutes:       '/public/plans',
 }
 
 interface Route { file: string; line: number; method: string; path: string; key: string }

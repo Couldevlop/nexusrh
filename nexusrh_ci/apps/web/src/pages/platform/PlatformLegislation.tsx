@@ -15,6 +15,12 @@ interface Proposal {
   changes: Record<string, { from?: unknown; to?: unknown }>; source: string | null; created_at: string
 }
 
+/** Valeur d'un changement proposé : primitives telles quelles, absente → tiret, structure → JSON. */
+function showChange(x: unknown): string {
+  if (x == null) return '—'
+  return typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean' ? String(x) : JSON.stringify(x)
+}
+
 export default function PlatformLegislation() {
   const { t } = useTranslation('platform')
   const qc = useQueryClient()
@@ -29,8 +35,8 @@ export default function PlatformLegislation() {
   })
 
   const invalidate = () => {
-    qc.invalidateQueries({ queryKey: ['platform-legislation-packs'] })
-    qc.invalidateQueries({ queryKey: ['platform-legislation-proposals'] })
+    void qc.invalidateQueries({ queryKey: ['platform-legislation-packs'] })
+    void qc.invalidateQueries({ queryKey: ['platform-legislation-proposals'] })
   }
   const approve = useMutation({ mutationFn: (id: string) => api.post(`/platform/legislation-proposals/${id}/approve`), onSuccess: invalidate })
   const reject = useMutation({ mutationFn: (id: string) => api.post(`/platform/legislation-proposals/${id}/reject`), onSuccess: invalidate })
@@ -78,7 +84,7 @@ export default function PlatformLegislation() {
                       {Object.keys(p.changes ?? {}).length > 0 && (
                         <div className="mt-1 text-xs text-muted-foreground">
                           {Object.entries(p.changes).map(([k, v]) => (
-                            <span key={k} className="mr-3">{k}: <span className="line-through">{String(v.from ?? '—')}</span> → <strong>{String(v.to ?? '—')}</strong></span>
+                            <span key={k} className="mr-3">{k}: <span className="line-through">{showChange(v.from)}</span> → <strong>{showChange(v.to)}</strong></span>
                           ))}
                         </div>
                       )}

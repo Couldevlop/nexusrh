@@ -16,6 +16,10 @@
       "types": "./dist/http-body-limit.d.ts",
       "default": "./dist/http-body-limit.js"
     },
+    "./plan-offers": {
+      "types": "./dist/plan-offers.d.ts",
+      "default": "./dist/plan-offers.js"
+    },
     "./ssrf-guard": {
       "types": "./dist/ssrf-guard.d.ts",
       "default": "./dist/ssrf-guard.js"

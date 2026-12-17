@@ -7,10 +7,10 @@
  * nginx.conf sert home.html sur `/`, <chemin>.html sur chaque page de contenu
  * et legal/<doc>.html sur `/legal/<doc>`.
  */
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { buildPageHtml, buildRobotsTxt, buildSitemap } from './seo-html.mjs'
+import { buildPageHtml, chunkStyles, buildRobotsTxt, buildSitemap } from './seo-html.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const dist = join(root, 'dist')
@@ -29,6 +29,10 @@ function chunkFile(name) {
   return `/assets/${file}`
 }
 
+// Feuilles de style des chunks (blocs de la page d'accueil, etc.) : sans elles le HTML
+// pré-rendu s'afficherait sans mise en forme jusqu'à l'exécution du JS.
+const manifest = JSON.parse(readFileSync(join(dist, '.vite', 'manifest.json'), 'utf8'))
+
 const pages = getPages()
 for (const page of pages) {
   const body = renderPage(page.path)
@@ -36,6 +40,7 @@ for (const page of pages) {
   const html = buildPageHtml(template, page, body, {
     siteUrl: SITE_URL,
     preload: page.chunk ? [chunkFile(page.chunk)] : [],
+    styles: page.chunk ? chunkStyles(manifest, page.chunk) : [],
   })
   const out = join(dist, page.file)
   mkdirSync(dirname(out), { recursive: true })
@@ -51,3 +56,13 @@ console.log(`prerender: robots.txt + sitemap.xml (${pages.length} URL)`)
 writeFileSync(join(dist, 'llms.txt'), buildLlmsTxt())
 writeFileSync(join(dist, 'llms-full.txt'), buildLlmsFullTxt())
 console.log('prerender: llms.txt + llms-full.txt')
+
+// Le manifeste Vite n'a servi qu'à lier les feuilles de style : il ne doit pas être publié
+// (nginx le servirait à /.vite/manifest.json et exposerait les chemins des sources).
+try {
+  rmSync(join(dist, '.vite'), { recursive: true, force: true })
+  console.log('prerender: dist/.vite supprimé (manifeste non publié)')
+} catch (err) {
+  console.error('prerender: échec de suppression de dist/.vite', err)
+  process.exitCode = 1
+}

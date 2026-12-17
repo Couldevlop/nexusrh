@@ -23,6 +23,7 @@ import {
 } from '../../services/tenant-modules.service.js'
 import { z } from 'zod'
 import { pool } from '../../db/pool.js'
+import { estimateMrr, listPlanOffers } from './plan-offers.service.js'
 import { auditPlatform } from '../../utils/audit-log.js'
 import { verifierAdresseModele } from '../../services/ai-credentials.service.js'
 
@@ -62,6 +63,10 @@ const createTenantBodySchema = z.object({
   // comportement inchangé (NULL en base → fallback MODULE_DEFAULTS à la lecture).
   modules: modulesMapSchema.optional(),
 })
+
+/** Texte d'un paramètre reçu en JSON : primitives converties, tout le reste (objet, tableau, null) → vide. */
+const settingText = (x: unknown): string =>
+  typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'boolean' ? String(x) : ''
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -319,14 +324,15 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
       // employés actifs), comptés dans son schéma. N+1 borné (page paginée, peu
       // de tenants) ; tolérant aux schémas incomplets/manquants (→ 0).
       const tenants = rows.rows as Array<Record<string, unknown> & { schema_name?: string }>
-      await Promise.all(tenants.map(async (t) => {
+      const counts = await Promise.all(tenants.map(async (t): Promise<{ user_count: number; employee_count: number }> => {
         const sc = t.schema_name
-        if (!sc || !/^[a-z][a-z0-9_]{0,62}$/.test(sc)) { t.user_count = 0; t.employee_count = 0; return }
+        if (!sc || !/^[a-z][a-z0-9_]{0,62}$/.test(sc)) return { user_count: 0, employee_count: 0 }
         const uc = await pool.query(`SELECT count(*)::int AS c FROM "${sc}".users`).catch(() => ({ rows: [{ c: 0 }] }))
         const ec = await pool.query(`SELECT count(*)::int AS c FROM "${sc}".employees WHERE is_active = true`).catch(() => ({ rows: [{ c: 0 }] }))
-        t.user_count = uc.rows[0]?.c ?? 0
-        t.employee_count = ec.rows[0]?.c ?? 0
+        return { user_count: uc.rows[0]?.c ?? 0, employee_count: ec.rows[0]?.c ?? 0 }
       }))
+      // Affectation APRÈS les attentes : chaque ligne reçoit ses propres compteurs.
+      tenants.forEach((t, i) => { Object.assign(t, counts[i]) })
       return reply.send({
         data: tenants,
         total: parseInt(total.rows[0]?.count ?? '0'),
@@ -1078,7 +1084,7 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
         } else if (k === 'ai_local_api_url') {
           // Vider le champ désactive le repli ; sinon l'URL doit être utilisable,
           // faute de quoi l'assistante répondrait 503 sans qu'on sache pourquoi.
-          const raw = String(rawV ?? '').trim()
+          const raw = settingText(rawV).trim()
           if (raw) {
             // OWASP A10 — refus AU MOMENT DE L'ÉCRITURE, avec le motif exact :
             // un hôte interne non déclaré par l'exploitant ferait de cet écran
@@ -1088,10 +1094,10 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
           }
           v = raw || null
         } else if (k === 'ai_local_model' || k === 'ai_local_label') {
-          v = String(rawV ?? '').trim().slice(0, k === 'ai_local_label' ? 60 : 100) || null
+          v = settingText(rawV).trim().slice(0, k === 'ai_local_label' ? 60 : 100) || null
         } else if (k === 'offline_message_default') {
           // OWASP A03 — texte libre borné (affiché tel quel, jamais interprété)
-          v = String(rawV ?? '').slice(0, 2000)
+          v = settingText(rawV).slice(0, 2000)
         }
         sets.push(`${k} = $${idx++}`); vals.push(v)
       }
@@ -1358,25 +1364,30 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/dashboard', {
     preHandler: [fastify.authorize('super_admin')],
     schema: { tags: ['platform'], summary: 'KPIs plateforme' },
-    handler: async (_request, reply) => {
-      // PLT-022 — MRR estimé (FCFA) : tarifs INDICATIFS par plan (cf. CLAUDE.md).
-      // Seuls les tenants ACTIFS comptent ; trial/enterprise/public = 0 (devis).
-      // business = tarif par employé × effectif (proxy: max_employees).
-      const T_STARTER = 65000, T_BUSINESS_PER_EMP = 10000
+    handler: async (request, reply) => {
+      // PLT-022 — MRR estimé (FCFA) lu des prix saisis dans platform.plan_offers ;
+      // null tant qu'aucun prix n'est renseigné (aucun chiffre inventé).
       const stats = await pool.query(`
         SELECT
           count(*) FILTER (WHERE status = 'active') AS active_count,
           count(*) FILTER (WHERE status = 'trial')  AS trial_count,
           count(*) FILTER (WHERE status = 'suspended') AS suspended_count,
-          count(*) AS total_count,
-          COALESCE(SUM(CASE
-            WHEN status <> 'active' THEN 0
-            WHEN plan_type = 'starter'  THEN ${T_STARTER}
-            WHEN plan_type = 'business' THEN ${T_BUSINESS_PER_EMP} * COALESCE(max_employees, 0)
-            ELSE 0 END), 0) AS estimated_mrr
+          count(*) AS total_count
         FROM platform.tenants
       `)
       const row = stats.rows[0]
+      let estimatedMrr: number | null = null
+      try {
+        const offers = await listPlanOffers()
+        const tenantRows = await pool.query<{ plan_type: string; status: string; max_employees: number | null }>(
+          `SELECT plan_type, status, max_employees FROM platform.tenants`,
+        )
+        estimatedMrr = estimateMrr(offers, tenantRows.rows.map(t => ({
+          planType: t.plan_type, status: t.status, maxEmployees: t.max_employees,
+        })))
+      } catch (err) {
+        request.log.warn({ err }, 'dashboard: revenu estimé indisponible')
+      }
       // PLT-021 — croissance : nb de tenants créés par mois sur 12 mois glissants.
       const growth = await pool.query<{ period: string; count: string }>(`
         SELECT to_char(m.month, 'YYYY-MM') AS period, count(t.id) AS count
@@ -1401,7 +1412,7 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
           trialCount:     parseInt(row?.trial_count ?? '0'),
           suspendedCount: parseInt(row?.suspended_count ?? '0'),
           totalCount:     parseInt(row?.total_count ?? '0'),
-          estimatedMrr:   parseInt(row?.estimated_mrr ?? '0'),
+          estimatedMrr,
           expiringTrials: expiring.rows.map(r => ({
             id: r.id, name: r.name, slug: r.slug, trialEndsAt: r.trial_ends_at,
           })),

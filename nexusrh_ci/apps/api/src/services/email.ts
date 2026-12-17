@@ -823,6 +823,10 @@ export function escapeHtml(v: string | null | undefined): string {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 }
 
+const DEMO_PLAN_LABELS: Record<string, string> = {
+  starter: 'Starter', business: 'Business', enterprise: 'Enterprise', public_sector: 'Secteur public',
+}
+
 /**
  * Demande de démonstration venue de la page publique. Expéditeur = plateforme,
  * `replyTo` = le prospect, pour répondre d'un clic. Le nom de l'expéditeur
@@ -832,8 +836,10 @@ export function escapeHtml(v: string | null | undefined): string {
 export async function sendDemoRequestEmail(params: {
   to: string; fullName: string; company: string; email: string
   phone?: string | null; headcount?: string | null; message?: string | null
+  plan?: string | null
 }): Promise<void> {
-  const { to, fullName, company, email, phone, headcount, message } = params
+  const { to, fullName, company, email, phone, headcount, message, plan } = params
+  const planLabel = plan ? (DEMO_PLAN_LABELS[plan] ?? plan) : null
   const row = (label: string, value: string | null | undefined): string =>
     value ? `<tr><td style="padding:6px 0;color:#6b7280;">${escapeHtml(label)}</td><td style="padding:6px 0;font-weight:600;">${escapeHtml(value)}</td></tr>` : ''
   const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"></head>
@@ -848,6 +854,7 @@ export async function sendDemoRequestEmail(params: {
           ${row('Email', email)}
           ${row('Téléphone', phone)}
           ${row('Effectif', headcount)}
+          ${row('Offre', planLabel)}
         </table>
         ${message ? `<p style="margin-top:18px;color:#6b7280;">Message</p><p style="white-space:pre-wrap;border-left:3px solid #E85D04;padding-left:12px;">${escapeHtml(message)}</p>` : ''}
         <p style="margin-top:22px;color:#6b7280;font-size:13px;">Répondez directement à ce courriel : il est adressé au prospect.</p>
@@ -859,6 +866,7 @@ export async function sendDemoRequestEmail(params: {
     'Nouvelle demande de démonstration',
     `Société : ${company}`, `Contact : ${fullName}`, `Email : ${email}`,
     phone ? `Téléphone : ${phone}` : '', headcount ? `Effectif : ${headcount}` : '',
+    planLabel ? `Offre : ${planLabel}` : '',
     message ? `
 Message :
 ${message}` : '',

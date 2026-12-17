@@ -9,12 +9,14 @@
  *      tenant ne doit pouvoir transiter par elle.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, within, waitFor } from '@testing-library/react'
+import { renderToString } from 'react-dom/server'
 
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }))
-vi.mock('@/lib/api', () => ({
-  api: { get: getMock, post: postMock, put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
-}))
+vi.mock('@/lib/api', async (importOriginal) => {
+  const orig = await importOriginal<typeof import('@/lib/api')>()
+  return { ...orig, api: { get: getMock, post: postMock, put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }
+})
 
 vi.mock('react-router-dom', () => ({
   Link: ({ to, children, ...rest }: { to: string; children: React.ReactNode }) =>
@@ -26,9 +28,9 @@ vi.mock('react-i18next', async () => {
   // t() résout réellement les clés dans le fichier FR : les assertions portent
   // donc sur le texte publié, et une clé manquante fait échouer le test.
   const fr = (await import('@/i18n/locales/fr/home.json')).default as Record<string, unknown>
-  const resolve = (key: string): string => {
+  const resolve = (key: string, opts?: Record<string, string | number>): string => {
     const v = key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], fr)
-    return typeof v === 'string' ? v : key
+    return typeof v === 'string' ? v.replace(/\{\{(\w+)\}\}/g, (_m, n: string) => String(opts?.[n] ?? '')) : key
   }
   return {
     useTranslation: () => ({ t: resolve, i18n: { language: 'fr', changeLanguage: vi.fn() } }),
@@ -44,8 +46,21 @@ import frHome from '@/i18n/locales/fr/home.json'
 import enHome from '@/i18n/locales/en/home.json'
 import { CATALOG_MODULE_COUNT, DEPLOY_POINTS, DEPLOY_ROWS, HOME_DOMAINS, HOME_FAQ, PHONES } from './home-content'
 
-beforeEach(() => { getMock.mockReset(); postMock.mockReset() })
+beforeEach(() => { getMock.mockReset(); postMock.mockReset(); getMock.mockRejectedValue(new Error('offline')) })
 afterEach(() => cleanup())
+
+describe('HomePage — HTML pré-rendu', () => {
+  it('aucun montant ne répète « FCFA » sur toute la page', () => {
+    const html = renderToString(<HomePage />).replace(/[\u202F\u00A0]/g, ' ')
+    expect(html).not.toMatch(/FCFA\s+FCFA/)
+  })
+
+  it('aucun bloc <style> ne contient de texte échappé (&quot; &amp; &lt;)', () => {
+    const html = renderToString(<HomePage />)
+    const styles = Array.from(html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)).map((m) => m[1] ?? '')
+    for (const css of styles) expect(css).not.toMatch(/&(quot|amp|lt|gt|#x?\d+);/)
+  })
+})
 
 describe('HomePage — appels à l\'action', () => {
   it('propose « Accéder à NexusRH » vers /login', () => {
@@ -104,7 +119,8 @@ describe('HomePage — vidéo servie depuis notre domaine', () => {
 describe('HomePage — page publique sans accès aux données', () => {
   it('ne déclenche aucun appel à l\'API', () => {
     render(<HomePage />)
-    expect(getMock).not.toHaveBeenCalled()
+    // Seule lecture publique tolérée : les offres publiées (échec silencieux).
+    for (const c of getMock.mock.calls) expect(c[0]).toBe('/public/plans')
     expect(postMock).not.toHaveBeenCalled()
   })
 })
@@ -164,37 +180,14 @@ describe('HomePage — deux modes de déploiement', () => {
 })
 
 describe('HomePage — fonctionnalités par domaine', () => {
-  it('six domaines, dans l’ordre demandé', () => {
+  it('la grille « six domaines » n\'est plus rendue, ses données restent', () => {
     const { container } = render(<HomePage />)
-    const titles = [...container.querySelectorAll('[data-domain] > summary h3')].map(h => h.textContent?.replace(/^\d{2}/, ''))
-    expect(titles).toEqual([
-      'Administration du personnel', 'Paie et conformité', 'Temps et présence',
-      'Talents', 'Expérience collaborateur', 'Sécurité et intégrations',
-    ])
-  })
-
-  it('affiche chaque module annoncé, avec son titre et son texte', () => {
-    const { container } = render(<HomePage />)
+    expect(container.querySelector('[data-domain]')).toBeNull()
+    expect(HOME_DOMAINS).toHaveLength(6)
     const domains = frHome.domains as DomainsT
     for (const d of HOME_DOMAINS) for (const m of d.modules) {
-      const el = container.querySelector(`[data-domain="${d.key}"] [data-module="${m.key}"]`)
-      expect(el, `${d.key}.${m.key}`).toBeTruthy()
-      expect(el!.textContent).toContain(domains[d.key]!.modules[m.key]!.title)
-      expect(el!.textContent).toContain(domains[d.key]!.modules[m.key]!.text)
+      expect(domains[d.key]!.modules[m.key]!.title, `${d.key}.${m.key}`).toBeTruthy()
     }
-  })
-
-  it('les modules récents demandés sont présents', () => {
-    const { container } = render(<HomePage />)
-    const text = sectionOf(container, 'modules').textContent ?? ''
-    for (const label of [
-      'Climat social', 'Marque employeur', 'Badgeuse et pointage', 'Lien pointage → paie', 'Onboarding',
-      'Offboarding et solde de tout compte', 'Gestion disciplinaire', 'Plans de succession',
-      'Référentiel postes et compétences', 'Calibrage 9-box', 'Mobilités internes', 'Organigramme',
-      "Simulations d'entretien", 'Signature électronique', 'Classification des données', 'SSO OIDC, SAML, LDAP',
-      'Export SIEM', 'Interface SAGE', 'Virement bancaire', 'Salaires par Mobile Money', 'Cabinets de recrutement',
-      'Vue direction générale 360°', 'Assistant IA',
-    ]) expect(text, label).toContain(label)
   })
 
   it('chaque module rattaché au catalogue existe réellement dans le code (MODULE_KEYS)', () => {
@@ -303,5 +296,118 @@ describe('HomePage — règle d’or : rien d’inventé', () => {
 
   it('FR et EN : mêmes clés (tout texte nouveau ou modifié existe dans les deux langues)', () => {
     expect(leafKeys(enHome).sort()).toEqual(leafKeys(frHome).sort())
+  })
+})
+
+describe('HomePage — assemblage de la page animée', () => {
+  const idsInOrder = (container: HTMLElement) => [...container.querySelectorAll('[id]')].map(e => e.id)
+
+  it('ordre des sections : produit, cycle, problemes, avantages, modules, offres, puis l\'existant', () => {
+    const { container } = render(<HomePage />)
+    const ids = idsInOrder(container)
+    const wanted = ['produit', 'cycle', 'problemes', 'avantages', 'modules', 'offres', 'conformite', 'deploiement', 'securite', 'confiance', 'faq', 'demo']
+    const pos = wanted.map(id => ids.indexOf(id))
+    for (const [i, p] of pos.entries()) expect(p, wanted[i]).toBeGreaterThanOrEqual(0)
+    expect([...pos].sort((x, y) => x - y)).toEqual(pos)
+    for (const id of wanted) expect(ids.filter(x => x === id), `id ${id} unique`).toHaveLength(1)
+  })
+
+  it('tous les liens ancre de la barre et du pied de page sont résolus', () => {
+    const { container } = render(<HomePage />)
+    const anchors = [...container.querySelectorAll('header a[href^="#"], footer a[href^="#"]')]
+      .map(a => a.getAttribute('href')!.slice(1))
+    expect(anchors.length).toBeGreaterThan(8)
+    for (const id of anchors) expect(container.querySelector(`#${id}`), `#${id}`).toBeTruthy()
+  })
+
+  it('rendu serveur sans window : 9 étapes, 6 cartes, 4 visites, 4 offres, « Sur devis »', () => {
+    const html = renderToString(<HomePage />)
+    const f = frHome as unknown as {
+      lifecycle: { stages: Record<string, { label: string }> }
+      pains: { items: Record<string, { title: string }> }
+      tour: { steps: Record<string, { title: string }> }
+      plans: { names: Record<string, string>; price: { onRequest: string } }
+    }
+    const esc = (x: string) => x.replace(/'/g, '&#x27;').replace(/&/g, '&amp;').replace(/&amp;#x27;/g, '&#x27;')
+    const has = (x: string) => html.includes(x) || html.includes(esc(x))
+    expect(Object.keys(f.lifecycle.stages)).toHaveLength(9)
+    for (const s of Object.values(f.lifecycle.stages)) expect(has(s.label), s.label).toBe(true)
+    expect(Object.keys(f.pains.items)).toHaveLength(6)
+    for (const p of Object.values(f.pains.items)) expect(has(p.title), p.title).toBe(true)
+    expect(Object.keys(f.tour.steps)).toHaveLength(4)
+    for (const s of Object.values(f.tour.steps)) expect(has(s.title), s.title).toBe(true)
+    for (const n of Object.values(f.plans.names)) expect(has(n), n).toBe(true)
+    expect(has(f.plans.price.onRequest)).toBe(true)
+  })
+
+  it('menu « Modules » (disclosure) : bascule au clic, fermé par Échap, liens vers des ancres existantes', () => {
+    const { container } = render(<HomePage />)
+    const btn = screen.getByRole('button', { name: /Modules/ })
+    expect(btn.getAttribute('aria-expanded')).toBe('false')
+    expect(btn.getAttribute('aria-haspopup')).toBeNull()
+    fireEvent.click(btn)
+    expect(btn.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(btn)
+    expect(btn.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(btn)
+    expect(btn.getAttribute('aria-expanded')).toBe('true')
+    const menu = btn.closest('[data-nav-menu]') as HTMLElement
+    const links = within(menu).getAllByRole('link', { hidden: true })
+    expect(links).toHaveLength(5)
+    for (const l of links) {
+      const id = l.getAttribute('href')!.slice(1)
+      expect(container.querySelector(`#${id}`), `#${id}`).toBeTruthy()
+    }
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    expect(btn.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('menu « Modules » : la souris qui part ne ferme pas le menu si le focus clavier y est', () => {
+    render(<HomePage />)
+    const btn = screen.getByRole('button', { name: /Modules/ })
+    const menu = btn.closest('[data-nav-menu]') as HTMLElement
+    fireEvent.pointerEnter(menu, { pointerType: 'mouse' })
+    expect(btn.getAttribute('aria-expanded')).toBe('true')
+    btn.focus()
+    fireEvent.pointerLeave(menu, { pointerType: 'mouse' })
+    expect(btn.getAttribute('aria-expanded')).toBe('true')
+    btn.blur()
+    fireEvent.pointerLeave(menu, { pointerType: 'mouse' })
+    expect(btn.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('menu « Modules » : au toucher le pointerenter n\'ouvre pas, le clic ouvre ; à la souris le clic suivant le survol garde le menu ouvert', () => {
+    render(<HomePage />)
+    const btn = screen.getByRole('button', { name: /Modules/ })
+    const menu = btn.closest('[data-nav-menu]') as HTMLElement
+    fireEvent.pointerEnter(menu, { pointerType: 'touch' })
+    expect(btn.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(btn)
+    expect(btn.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.pointerLeave(menu, { pointerType: 'touch' })
+    expect(btn.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(btn)
+    expect(btn.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.pointerEnter(menu, { pointerType: 'mouse' })
+    expect(btn.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(btn)
+    expect(btn.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(btn)
+    expect(btn.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('« Recevoir un devis » sur Business : défile vers #demo et le formulaire affiche l\'offre', async () => {
+    getMock.mockResolvedValue({ data: [{ planType: 'business', priceFcfa: null, priceUnit: 'per_month', featured: false, maxUsers: 100, maxEmployees: 150 }] })
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    const { container } = render(<HomePage />)
+    const btn = await waitFor(() => {
+      const b = container.querySelector('[data-plan="business"] button')
+      if (!b) throw new Error('carte Business absente')
+      return b
+    })
+    fireEvent.click(btn)
+    expect(scroll).toHaveBeenCalled()
+    expect(container.querySelector('#demo')?.textContent).toContain('Offre choisie : Business')
   })
 })

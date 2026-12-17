@@ -10,7 +10,7 @@ interface DashStats {
   suspendedCount: number
   totalCount: number
   // PLT-022 — MRR estimé (FCFA)
-  estimatedMrr?: number
+  estimatedMrr?: number | null
   // PLT-019 — trials expirant sous 7 jours
   expiringTrials?: { id: string; name: string; slug: string; trialEndsAt: string }[]
   // PLT-021 — croissance tenants (12 mois)
@@ -66,13 +66,15 @@ export default function PlatformDashboard() {
           { label: t('dashboard.kpi.suspended'),     value: String(stats?.suspendedCount ?? 0), icon: AlertCircle, color: 'bg-red-50 text-red-600', valueClass: 'text-2xl' },
           { label: t('dashboard.kpi.totalTenants'),  value: String(stats?.totalCount ?? 0),     icon: Users, color: 'bg-blue-50 text-blue-600', valueClass: 'text-2xl' },
           // PLT-022 — MRR estimé (FCFA)
-          { label: 'MRR estimé', value: formatFCFA(stats?.estimatedMrr ?? 0), icon: Wallet, color: 'bg-indigo-50 text-indigo-600', valueClass: 'text-lg' },
-        ].map(({ label, value, icon: Icon, color, valueClass }) => (
+          { label: t('dashboard.kpi.mrr'), value: formatFCFA(stats?.estimatedMrr ?? 0), unset: stats != null && stats.estimatedMrr == null, icon: Wallet, color: 'bg-indigo-50 text-indigo-600', valueClass: 'text-lg' },
+        ].map(({ label, value, icon: Icon, color, valueClass, unset }) => (
           <div key={label} className="rounded-xl border border-border bg-card p-4">
             <div className="flex items-start justify-between">
               <div>
                 <p className="text-xs text-muted-foreground mb-1">{label}</p>
-                <p className={`font-bold ${valueClass}`}>{value}</p>
+                {unset
+                  ? <p data-testid="mrr-unset" className="text-xs font-medium text-amber-700">{t('dashboard.kpi.mrrUnset')}</p>
+                  : <p className={`font-bold ${valueClass}`}>{value}</p>}
               </div>
               <div className={`rounded-lg p-2 ${color}`}>
                 <Icon className="h-4 w-4" />

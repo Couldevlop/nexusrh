@@ -32,7 +32,7 @@ export default function PlatformAgencies() {
     onSuccess: (res: { ownerEmail: string; tempPassword: string }) => {
       setResult(res); setError(null)
       setForm({ name: '', slug: '', ownerEmail: '', city: 'Abidjan', primaryColor: '#1D4ED8', logoUrl: null, senderEmail: '', senderName: '' })
-      qc.invalidateQueries({ queryKey: ['platform-agencies'] })
+      void qc.invalidateQueries({ queryKey: ['platform-agencies'] })
     },
     onError: (err: unknown) => {
       const ax = err as { response?: { data?: { error?: string } } }
