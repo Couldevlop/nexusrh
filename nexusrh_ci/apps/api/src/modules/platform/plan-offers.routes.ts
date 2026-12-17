@@ -26,7 +26,7 @@ const offerSchema = z.object({
   planType: z.enum(PLAN_OFFER_TYPES),
   // Plafond = borne de la colonne integer de PostgreSQL : au-delà, l'UPDATE lèverait une 500.
   priceFcfa: z.number().int().nonnegative().max(2_147_483_647).nullable(),
-  priceUnit: z.enum(['per_month', 'per_employee_month']),
+  priceUnit: z.enum(['per_year']),
   isPublished: z.boolean(),
   isFeatured: z.boolean(),
 }).strict()

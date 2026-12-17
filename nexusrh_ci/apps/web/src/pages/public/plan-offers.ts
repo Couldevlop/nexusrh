@@ -7,7 +7,7 @@ export const PLAN_OFFER_TYPES = ['starter', 'business', 'enterprise', 'public_se
 
 export type PlanOfferType = typeof PLAN_OFFER_TYPES[number]
 
-export type PlanPriceUnit = 'per_month' | 'per_employee_month'
+export type PlanPriceUnit = 'per_year'
 
 export const PLAN_OFFER_LIMITS: Record<PlanOfferType, { maxUsers: number; maxEmployees: number }> = {
   starter:       { maxUsers: 30,   maxEmployees: 30 },

@@ -55,7 +55,7 @@ import { estimateMrr } from './plan-offers.service.js'
 let app: FastifyInstance
 
 const row = (plan_type: string, over: Record<string, unknown> = {}) => ({
-  plan_type, price_fcfa: null, price_unit: 'per_month', is_published: true, is_featured: plan_type === 'business',
+  plan_type, price_fcfa: null, price_unit: 'per_year', is_published: true, is_featured: plan_type === 'business',
   updated_at: null, ...over,
 })
 const ALL_ROWS = ['starter', 'business', 'enterprise', 'public_sector'].map(p => row(p))
@@ -83,11 +83,11 @@ describe('GET /public/plans', () => {
   })
 
   it('remet dans l’ordre même si la base renvoie en désordre, et expose le prix saisi', async () => {
-    queryMock.mockResolvedValue({ rows: [row('public_sector'), row('starter', { price_fcfa: 25000, price_unit: 'per_employee_month' })] })
+    queryMock.mockResolvedValue({ rows: [row('public_sector'), row('starter', { price_fcfa: 25000, price_unit: 'per_year' })] })
     const res = await app.inject({ method: 'GET', url: '/public/plans' })
     const body = JSON.parse(res.body) as Array<Record<string, unknown>>
     expect(body.map(p => p.planType)).toEqual(['starter', 'public_sector'])
-    expect(body[0]).toMatchObject({ priceFcfa: 25000, priceUnit: 'per_employee_month' })
+    expect(body[0]).toMatchObject({ priceFcfa: 25000, priceUnit: 'per_year' })
   })
 
   it('n’expose pas une offre non publiée', async () => {
@@ -119,10 +119,10 @@ const tok = (role: string) => app.jwt.sign({
 })
 const h = (role: string) => ({ authorization: `Bearer ${tok(role)}` })
 const offer = (planType: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({
-  planType, priceFcfa: null, priceUnit: 'per_month', isPublished: true, isFeatured: false, ...over,
+  planType, priceFcfa: null, priceUnit: 'per_year', isPublished: true, isFeatured: false, ...over,
 })
 const validBody = (): { offers: Record<string, unknown>[] } => ({ offers: ['starter', 'business', 'enterprise', 'public_sector'].map(p =>
-  offer(p, p === 'starter' ? { priceFcfa: 65000 } : p === 'business' ? { priceFcfa: 10000, priceUnit: 'per_employee_month', isFeatured: true } : {})) })
+  offer(p, p === 'starter' ? { priceFcfa: 65000 } : p === 'business' ? { priceFcfa: 10000, priceUnit: 'per_year', isFeatured: true } : {})) })
 const updates = () => queryMock.mock.calls.filter(c => /UPDATE\s+platform\.plan_offers/i.test(String(c[0])))
 
 describe('/platform/plan-offers — contrôle d’accès', () => {
@@ -212,7 +212,7 @@ describe('PUT /platform/plan-offers — écriture', () => {
 })
 
 describe('estimateMrr', () => {
-  const o = (planType: PlanOfferType, priceFcfa: number | null, priceUnit: PlanPriceUnit = 'per_month') =>
+  const o = (planType: PlanOfferType, priceFcfa: number | null, priceUnit: PlanPriceUnit = 'per_year') =>
     ({ planType, priceFcfa, priceUnit, isPublished: true, isFeatured: false, updatedAt: null })
   const t = (planType: string, status: string, maxEmployees: number | null = 30) => ({ planType, status, maxEmployees })
   it('aucun prix → null', () => {
@@ -221,12 +221,9 @@ describe('estimateMrr', () => {
   it('forfait mensuel × tenants actifs', () => {
     expect(estimateMrr([o('starter', 65000)], [t('starter', 'active'), t('starter', 'active')])).toBe(130000)
   })
-  it('par salarié et par mois × max_employees', () => {
-    expect(estimateMrr([o('business', 10000, 'per_employee_month')], [t('business', 'active', 150)])).toBe(1500000)
-  })
-  it('trial et suspendus ignorés, effectif null = 0', () => {
-    expect(estimateMrr([o('starter', 65000), o('business', 10000, 'per_employee_month')],
-      [t('trial', 'active'), t('starter', 'suspended'), t('starter', 'trial'), t('business', 'active', null)])).toBe(0)
+  it('trial et suspendus ignorés', () => {
+    expect(estimateMrr([o('starter', 65000)],
+      [t('trial', 'active'), t('starter', 'suspended'), t('starter', 'trial')])).toBe(0)
   })
 })
 

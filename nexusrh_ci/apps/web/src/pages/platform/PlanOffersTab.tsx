@@ -37,7 +37,7 @@ function toDrafts(rows: PlanOfferRow[]): Drafts {
     const row = rows.find(r => r.planType === type)
     base[type] = {
       price: row?.priceFcfa == null ? '' : String(row.priceFcfa),
-      priceUnit: row?.priceUnit ?? 'per_month',
+      priceUnit: row?.priceUnit ?? 'per_year',
       isPublished: row?.isPublished ?? true,
       isFeatured: row?.isFeatured ?? false,
     }
@@ -172,12 +172,11 @@ export default function PlanOffersTab() {
                   <td className="p-3">
                     <select
                       value={d.priceUnit}
-                      onChange={e => patch(type, { priceUnit: e.target.value === 'per_employee_month' ? 'per_employee_month' : 'per_month' })}
+                      onChange={() => patch(type, { priceUnit: 'per_year' })}
                       aria-label={`${t('offers.cols.unit')} ${t(`plans.${type}`)}`}
                       className="rounded-lg border border-input bg-background px-2 py-1.5 text-sm"
                     >
-                      <option value="per_month">{t('offers.units.per_month')}</option>
-                      <option value="per_employee_month">{t('offers.units.per_employee_month')}</option>
+                      <option value="per_year">{t('offers.units.per_year')}</option>
                     </select>
                   </td>
                   <td className="p-3 text-muted-foreground" data-testid={`limits-${type}`}>

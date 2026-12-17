@@ -872,6 +872,7 @@
     "users": "utilisateurs",
     "employees": "salariés",
     "units": {
+      "per_year": "par an",
       "per_month": "par mois",
       "per_employee_month": "par salarié et par mois"
     },

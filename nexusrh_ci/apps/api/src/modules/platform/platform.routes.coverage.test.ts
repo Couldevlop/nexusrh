@@ -712,7 +712,7 @@ describe('GET /platform/dashboard', () => {
   })
   it('estimatedMrr vaut null quand aucune offre n’a de prix', async () => {
     queryMock.mockImplementation(async (sql: string) => {
-      if (/FROM platform\.plan_offers/i.test(sql)) return { rows: [{ plan_type: 'starter', price_fcfa: null, price_unit: 'per_month', is_published: true, is_featured: false, updated_at: null }] }
+      if (/FROM platform\.plan_offers/i.test(sql)) return { rows: [{ plan_type: 'starter', price_fcfa: null, price_unit: 'per_year', is_published: true, is_featured: false, updated_at: null }] }
       if (/count\(\*\) FILTER/i.test(sql)) return { rows: [{ active_count: '1', trial_count: '0', suspended_count: '0', total_count: '1' }] }
       return { rows: [] }
     })
@@ -722,7 +722,7 @@ describe('GET /platform/dashboard', () => {
   })
   it('estimatedMrr lit le prix saisi', async () => {
     queryMock.mockImplementation(async (sql: string) => {
-      if (/FROM platform\.plan_offers/i.test(sql)) return { rows: [{ plan_type: 'starter', price_fcfa: 65000, price_unit: 'per_month', is_published: true, is_featured: false, updated_at: null }] }
+      if (/FROM platform\.plan_offers/i.test(sql)) return { rows: [{ plan_type: 'starter', price_fcfa: 65000, price_unit: 'per_year', is_published: true, is_featured: false, updated_at: null }] }
       if (/count\(\*\) FILTER/i.test(sql)) return { rows: [{ active_count: '2', trial_count: '0', suspended_count: '0', total_count: '2' }] }
       if (/plan_type, status, max_employees/i.test(sql)) return { rows: [{ plan_type: 'starter', status: 'active', max_employees: 30 }, { plan_type: 'starter', status: 'active', max_employees: 30 }] }
       return { rows: [] }

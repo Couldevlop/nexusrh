@@ -207,7 +207,7 @@ describe('LiveFlow', () => {
 describe('PlanOffers', () => {
   const cards = (c: HTMLElement): HTMLElement[] => Array.from(c.querySelectorAll<HTMLElement>('[data-plan]'))
   const plan = (p: Partial<PublicPlan> & Pick<PublicPlan, 'planType'>): PublicPlan => ({
-    priceFcfa: null, priceUnit: 'per_month', featured: false,
+    priceFcfa: null, priceUnit: 'per_year', featured: false,
     ...PLAN_OFFER_LIMITS[p.planType], ...p,
   })
 
@@ -227,18 +227,12 @@ describe('PlanOffers', () => {
     expect(html).toContain('200 utilisateurs · 500 salariés')
   })
 
-  it('starter à 65 000 per_month : « à partir de 65 000 FCFA par mois »', async () => {
+  it('starter à 65 000 per_year : « à partir de 65 000 FCFA par an »', async () => {
     getMock.mockResolvedValue({ data: [plan({ planType: 'starter', priceFcfa: 65_000 }), plan({ planType: 'business' })] })
     const { container } = render(<PlanOffers onPick={vi.fn()} />)
-    await waitFor(() => expect(norm(container.textContent ?? '')).toContain('65 000 FCFA par mois'))
+    await waitFor(() => expect(norm(container.textContent ?? '')).toContain('65 000 FCFA par an'))
     expect(norm(container.textContent ?? '')).toContain('à partir de')
     expect(getMock).toHaveBeenCalledWith('/public/plans')
-  })
-
-  it('business à 10 000 per_employee_month : « par salarié et par mois »', async () => {
-    getMock.mockResolvedValue({ data: [plan({ planType: 'business', priceFcfa: 10_000, priceUnit: 'per_employee_month' })] })
-    const { container } = render(<PlanOffers onPick={vi.fn()} />)
-    await waitFor(() => expect(norm(container.textContent ?? '')).toContain('10 000 FCFA par salarié et par mois'))
   })
 
   it('appel en échec : « Sur devis » partout, aucun message d’erreur', async () => {

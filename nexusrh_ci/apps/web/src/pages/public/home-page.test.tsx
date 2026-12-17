@@ -397,7 +397,7 @@ describe('HomePage — assemblage de la page animée', () => {
   })
 
   it('« Recevoir un devis » sur Business : défile vers #demo et le formulaire affiche l\'offre', async () => {
-    getMock.mockResolvedValue({ data: [{ planType: 'business', priceFcfa: null, priceUnit: 'per_month', featured: false, maxUsers: 100, maxEmployees: 150 }] })
+    getMock.mockResolvedValue({ data: [{ planType: 'business', priceFcfa: null, priceUnit: 'per_year', featured: false, maxUsers: 100, maxEmployees: 150 }] })
     const scroll = vi.fn()
     Element.prototype.scrollIntoView = scroll
     const { container } = render(<HomePage />)

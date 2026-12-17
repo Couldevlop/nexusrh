@@ -83,6 +83,12 @@ export interface CreateTenantOptions {
   logoUrl?: string | null
   /** URL de login (défaut : {appUrl}/login). */
   loginUrl?: string
+  /**
+   * Facturation des abonnements activée pour ce tenant (défaut : true, création
+   * super_admin). Les tenants créés par un cabinet passent false : le cabinet
+   * facture son client lui-même, la plateforme n'émet rien.
+   */
+  billingEnabled?: boolean
   /** Logger non bloquant pour les étapes best-effort (démo, email). */
   logger?: { warn: (obj: unknown, msg?: string) => void }
 }
@@ -197,6 +203,13 @@ export async function createTenantWithSchema(
     // 4c. Habilitations RH : structure par défaut, marqueur posé aussitôt (aucune
     // reprise d'office pour un nouveau tenant ; le 1er DRH est habilité par l'admin).
     await provisionHabilitationStructure(schemaName, pool)
+
+    // 4d. Abonnement de facturation (une ligne par tenant, état « en attente »).
+    await pool.query(
+      `INSERT INTO platform.subscriptions (tenant_id, billing_enabled, plan_type)
+       VALUES ($1, $2, $3) ON CONFLICT (tenant_id) DO NOTHING`,
+      [tenantId, opts.billingEnabled !== false, planType],
+    )
   } catch (err) {
     if (!schemaPreexisted) {
       await pool.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`).catch(() => undefined)

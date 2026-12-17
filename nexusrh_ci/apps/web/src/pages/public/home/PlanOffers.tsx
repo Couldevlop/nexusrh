@@ -35,7 +35,7 @@ export default function PlanOffers({ onPick }: { onPick: (plan: PlanOfferType | 
 
   const cards: CardData[] = plans === null
     ? PLAN_OFFER_TYPES.map((planType) => ({
-        planType, priceFcfa: null, priceUnit: 'per_month' as const, featured: false, ...PLAN_OFFER_LIMITS[planType],
+        planType, priceFcfa: null, priceUnit: 'per_year' as const, featured: false, ...PLAN_OFFER_LIMITS[planType],
       }))
     : PLAN_OFFER_TYPES.flatMap((planType) => {
         const p = plans.find((x) => x.planType === planType)
@@ -45,7 +45,7 @@ export default function PlanOffers({ onPick }: { onPick: (plan: PlanOfferType | 
   const priceNode = (c: CardData) => {
     if (c.priceFcfa === null) return <p className="po-price">{t('plans.price.onRequest')}</p>
     const amount = formatFCFA(c.priceFcfa).replace(/\s*FCFA$/, '')
-    const key = c.priceUnit === 'per_employee_month' ? 'plans.price.perEmployeeMonth' : 'plans.price.perMonth'
+    const key = 'plans.price.perYear'
     return (
       <p className="po-price">
         <span className="po-from">{t('plans.price.from')}</span>

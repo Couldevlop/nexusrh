@@ -975,7 +975,7 @@ export async function ensurePlatformSchema(): Promise<void> {
     `CREATE TABLE IF NOT EXISTS platform.plan_offers (
       plan_type    varchar(20) PRIMARY KEY CHECK (plan_type IN ('starter','business','enterprise','public_sector')),
       price_fcfa   integer NULL CHECK (price_fcfa IS NULL OR price_fcfa >= 0),
-      price_unit   varchar(24) NOT NULL DEFAULT 'per_month' CHECK (price_unit IN ('per_month','per_employee_month')),
+      price_unit   varchar(24) NOT NULL DEFAULT 'per_year',
       is_published boolean NOT NULL DEFAULT true,
       is_featured  boolean NOT NULL DEFAULT false,
       updated_at   timestamptz,
@@ -984,6 +984,34 @@ export async function ensurePlatformSchema(): Promise<void> {
     `INSERT INTO platform.plan_offers (plan_type, is_featured) VALUES
       ('starter', false), ('business', true), ('enterprise', false), ('public_sector', false)
       ON CONFLICT (plan_type) DO NOTHING`,
+    // ── Facturation des abonnements : tarif annuel (par an) ───────────────────
+    // L'ancien CHECK (per_month / per_employee_month) est retiré, les lignes
+    // existantes passent à 'per_year' (prix conservés : nuls en production), puis
+    // la nouvelle contrainte est posée une seule fois.
+    `DO $$ BEGIN
+       IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'plan_offers_price_unit_check'
+                    AND pg_get_constraintdef(oid) LIKE '%per_month%') THEN
+         ALTER TABLE platform.plan_offers DROP CONSTRAINT IF EXISTS plan_offers_price_unit_check;
+       END IF;
+     END $$`,
+    `UPDATE platform.plan_offers SET price_unit = 'per_year' WHERE price_unit <> 'per_year'`,
+    `ALTER TABLE platform.plan_offers ALTER COLUMN price_unit SET DEFAULT 'per_year'`,
+    `DO $$ BEGIN
+       IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'plan_offers_price_unit_check') THEN
+         ALTER TABLE platform.plan_offers ADD CONSTRAINT plan_offers_price_unit_check CHECK (price_unit IN ('per_year'));
+       END IF;
+     END $$`,
+    `CREATE TABLE IF NOT EXISTS platform.enterprise_tiers (
+      position      int PRIMARY KEY,
+      min_employees int NOT NULL,
+      max_employees int NULL,
+      price_fcfa    int NULL CHECK (price_fcfa IS NULL OR price_fcfa >= 0),
+      updated_at    timestamptz
+    )`,
+    `INSERT INTO platform.enterprise_tiers (position, min_employees, max_employees)
+       SELECT v.position, v.min_employees, v.max_employees
+         FROM (VALUES (0, 151, 500), (1, 501, 1000), (2, 1001, NULL::int)) AS v(position, min_employees, max_employees)
+        WHERE NOT EXISTS (SELECT 1 FROM platform.enterprise_tiers)`,
 
     // ── Politique de sécurité paramétrable (super_admin) ──────────────────────
     // La table platform_settings peut déjà exister (créée en lazy par les routes
@@ -1272,6 +1300,95 @@ export async function ensurePlatformSchema(): Promise<void> {
       attempts_count bigint NOT NULL DEFAULT 0,
       updated_at     timestamptz NOT NULL DEFAULT now(),
       UNIQUE (role_key, langue)
+    )`,
+
+    // ── Facturation : coordonnées vendeur, banque et délais (platform_settings) ──
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_legal_name varchar(160)`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_legal_address text`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_rccm varchar(100)`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_ncc varchar(50)`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_bank_name varchar(120)`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_account_holder varchar(160)`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_rib varchar(64)`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_iban varchar(64)`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_swift varchar(20)`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_tax_mention text DEFAULT 'TVA non applicable'`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_certification_note text`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_quarterly_surcharge_pct int DEFAULT 5 CHECK (billing_quarterly_surcharge_pct BETWEEN 0 AND 50)`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_issue_days_before int DEFAULT 30`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_trial_issue_days_before int DEFAULT 15`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_reminder_before_days int DEFAULT 7`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_reminder_after_days int DEFAULT 7`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_lock_grace_days int DEFAULT 15`,
+    // ── Facturation : abonnements, factures, paiements, compteurs, rappels, alertes ──
+    `CREATE TABLE IF NOT EXISTS platform.subscriptions (
+      tenant_id             uuid PRIMARY KEY REFERENCES platform.tenants(id) ON DELETE CASCADE,
+      billing_enabled       boolean NOT NULL DEFAULT false,
+      plan_type             varchar(20),
+      tier_index            int,
+      negotiated_price_fcfa int,
+      cycle                 varchar(10) NOT NULL DEFAULT 'annual' CHECK (cycle IN ('annual','quarterly')),
+      period_start          date,
+      period_end            date,
+      billing_email         varchar(255),
+      employees_counted     int,
+      state                 varchar(10) NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','active','locked')),
+      locked_at             timestamptz,
+      updated_at            timestamptz NOT NULL DEFAULT now()
+    )`,
+    // Tenants existants : facturation désactivée (rien n'est émis sans activation explicite).
+    `INSERT INTO platform.subscriptions (tenant_id, billing_enabled)
+       SELECT id, false FROM platform.tenants ON CONFLICT DO NOTHING`,
+    `CREATE TABLE IF NOT EXISTS platform.invoices (
+      id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      number         varchar(24) UNIQUE NOT NULL,
+      kind           varchar(12) NOT NULL CHECK (kind IN ('invoice','credit_note')),
+      tenant_id      uuid NOT NULL REFERENCES platform.tenants(id),
+      reason         varchar(12) NOT NULL CHECK (reason IN ('first','renewal','installment','upgrade','credit')),
+      installment_no int NOT NULL DEFAULT 0,
+      period_start   date NOT NULL,
+      period_end     date NOT NULL,
+      due_date       date NOT NULL,
+      amount_fcfa    int NOT NULL CHECK (amount_fcfa > 0),
+      status         varchar(10) NOT NULL CHECK (status IN ('due','paid','cancelled','issued')),
+      credit_of      uuid REFERENCES platform.invoices(id),
+      snapshot       jsonb NOT NULL,
+      pdf            bytea,
+      issued_at      timestamptz NOT NULL DEFAULT now()
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS platform_invoices_idem_uq
+       ON platform.invoices(tenant_id, reason, period_start, installment_no)
+       WHERE kind = 'invoice' AND status <> 'cancelled'`,
+    `CREATE INDEX IF NOT EXISTS platform_invoices_tenant_idx ON platform.invoices(tenant_id, issued_at DESC)`,
+    `CREATE TABLE IF NOT EXISTS platform.invoice_payments (
+      id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      invoice_id  uuid NOT NULL REFERENCES platform.invoices(id),
+      amount_fcfa int NOT NULL CHECK (amount_fcfa > 0),
+      received_on date NOT NULL,
+      note        text,
+      recorded_by uuid,
+      created_at  timestamptz NOT NULL DEFAULT now()
+    )`,
+    `CREATE INDEX IF NOT EXISTS platform_invoice_payments_inv_idx ON platform.invoice_payments(invoice_id)`,
+    `CREATE TABLE IF NOT EXISTS platform.invoice_counters (
+      kind  varchar(12),
+      year  int,
+      last  int NOT NULL,
+      PRIMARY KEY (kind, year)
+    )`,
+    `CREATE TABLE IF NOT EXISTS platform.billing_notices (
+      invoice_id uuid REFERENCES platform.invoices(id),
+      notice     varchar(10) CHECK (notice IN ('issued','before','due','after')),
+      sent_at    timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (invoice_id, notice)
+    )`,
+    `CREATE TABLE IF NOT EXISTS platform.billing_alerts (
+      id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      tenant_id   uuid,
+      kind        varchar(32) NOT NULL,
+      message     text NOT NULL,
+      created_at  timestamptz NOT NULL DEFAULT now(),
+      resolved_at timestamptz
     )`,
 
     // ── Renommage produit : met à jour les anciennes valeurs par défaut uniquement ──

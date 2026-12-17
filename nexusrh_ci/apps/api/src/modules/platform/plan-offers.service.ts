@@ -23,14 +23,14 @@ function isPlanOfferType(v: string): v is PlanOfferType {
 }
 
 function isPriceUnit(v: string): v is PlanPriceUnit {
-  return v === 'per_month' || v === 'per_employee_month'
+  return v === 'per_year'
 }
 
 function toRow(r: PlanOfferDbRow & { plan_type: PlanOfferType }): PlanOfferRow {
   return {
     planType: r.plan_type,
     priceFcfa: r.price_fcfa,
-    priceUnit: isPriceUnit(r.price_unit) ? r.price_unit : 'per_month',
+    priceUnit: isPriceUnit(r.price_unit) ? r.price_unit : 'per_year',
     isPublished: r.is_published,
     isFeatured: r.is_featured,
     updatedAt: r.updated_at === null ? null : new Date(r.updated_at).toISOString(),
@@ -95,7 +95,7 @@ export function estimateMrr(
     if (t.status !== 'active') continue
     const offer = priced.find(o => o.planType === t.planType)
     if (!offer || offer.priceFcfa === null) continue
-    total += offer.priceUnit === 'per_employee_month' ? offer.priceFcfa * (t.maxEmployees ?? 0) : offer.priceFcfa
+    total += offer.priceFcfa
   }
   return total
 }
