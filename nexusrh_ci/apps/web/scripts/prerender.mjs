@@ -7,7 +7,7 @@
  * nginx.conf sert home.html sur `/`, <chemin>.html sur chaque page de contenu
  * et legal/<doc>.html sur `/legal/<doc>`.
  */
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildPageHtml, chunkStyles, buildRobotsTxt, buildSitemap } from './seo-html.mjs'
@@ -56,3 +56,13 @@ console.log(`prerender: robots.txt + sitemap.xml (${pages.length} URL)`)
 writeFileSync(join(dist, 'llms.txt'), buildLlmsTxt())
 writeFileSync(join(dist, 'llms-full.txt'), buildLlmsFullTxt())
 console.log('prerender: llms.txt + llms-full.txt')
+
+// Le manifeste Vite n'a servi qu'à lier les feuilles de style : il ne doit pas être publié
+// (nginx le servirait à /.vite/manifest.json et exposerait les chemins des sources).
+try {
+  rmSync(join(dist, '.vite'), { recursive: true, force: true })
+  console.log('prerender: dist/.vite supprimé (manifeste non publié)')
+} catch (err) {
+  console.error('prerender: échec de suppression de dist/.vite', err)
+  process.exitCode = 1
+}
