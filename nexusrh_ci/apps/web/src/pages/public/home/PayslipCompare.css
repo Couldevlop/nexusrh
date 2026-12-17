@@ -30,3 +30,5 @@
 .pc .pc-side{padding:20px 16px 24px}
 .pc h2{font-size:28px}
 }
+/* Titres en gras : la remise à zéro de Tailwind ramène h2–h5 à la graisse du texte. */
+.pc h2,.pc h3,.pc h4,.pc h5{font-weight:700}

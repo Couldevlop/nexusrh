@@ -21,3 +21,5 @@
 .po *{animation:none!important;transition:none!important}
 .po .po-card:hover{transform:none}
 }
+/* Titres en gras : la remise à zéro de Tailwind ramène h2–h5 à la graisse du texte. */
+.po h2,.po h3,.po h4,.po h5{font-weight:700}
