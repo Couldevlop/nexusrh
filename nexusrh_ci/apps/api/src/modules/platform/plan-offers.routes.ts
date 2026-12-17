@@ -24,7 +24,8 @@ export const publicPlansRoutes: FastifyPluginAsync = async (fastify) => {
 
 const offerSchema = z.object({
   planType: z.enum(PLAN_OFFER_TYPES),
-  priceFcfa: z.number().int().nonnegative().nullable(),
+  // Plafond = borne de la colonne integer de PostgreSQL : au-delà, l'UPDATE lèverait une 500.
+  priceFcfa: z.number().int().nonnegative().max(2_147_483_647).nullable(),
   priceUnit: z.enum(['per_month', 'per_employee_month']),
   isPublished: z.boolean(),
   isFeatured: z.boolean(),

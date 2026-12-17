@@ -881,7 +881,8 @@
       "loadFailed": "Unable to load the offers. Reload the page or try again shortly.",
       "invalid": "The offers were not saved: a value was rejected (positive whole price, only one featured offer). Your input is kept.",
       "saveFailed": "The offers could not be saved. Your input is kept, please try again shortly.",
-      "notInteger": "Invalid price for the {{plan}} offer: enter a whole number of FCFA, no decimals."
+      "notInteger": "Invalid price for the {{plan}} offer: enter a whole number of FCFA, no decimals.",
+      "tooBig": "Price too high for the {{plan}} offer: the maximum accepted is {{max}} FCFA."
     }
   }
 }

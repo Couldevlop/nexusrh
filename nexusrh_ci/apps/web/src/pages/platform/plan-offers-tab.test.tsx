@@ -88,6 +88,16 @@ describe('PlanOffersTab', () => {
     expect((screen.getByTestId('price-starter') as HTMLInputElement).value).toBe('65000')
   })
 
+  it('refuse un prix au-delà de 2 147 483 647 avec un message dédié, sans appeler l’API', async () => {
+    wrap(<PlanOffersTab />)
+    await waitFor(() => screen.getByTestId('price-starter'))
+    fireEvent.change(screen.getByTestId('price-starter'), { target: { value: '2147483648' } })
+    fireEvent.click(screen.getByTestId('offers-save'))
+    await waitFor(() => screen.getByTestId('offers-error'))
+    expect(screen.getByTestId('offers-error').textContent).toContain('offers.errors.tooBig')
+    expect(putMock).not.toHaveBeenCalled()
+  })
+
   it('refuse une saisie non numérique sans appeler l’API', async () => {
     wrap(<PlanOffersTab />)
     await waitFor(() => screen.getByTestId('price-starter'))

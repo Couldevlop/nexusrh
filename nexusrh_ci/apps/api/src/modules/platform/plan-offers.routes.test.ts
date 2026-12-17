@@ -159,6 +159,15 @@ describe('PUT /platform/plan-offers — validation', () => {
     const b = validBody(); b.offers[0]!.priceFcfa = -1
     await bad(b)
   })
+  it('prix au-delà de la colonne integer (2 147 483 648) → 400, sans UPDATE', async () => {
+    const b = validBody(); b.offers[0]!.priceFcfa = 2_147_483_648
+    await bad(b)
+  })
+  it('prix égal à la borne (2 147 483 647) accepté', async () => {
+    const b = validBody(); b.offers[0]!.priceFcfa = 2_147_483_647
+    const res = await app.inject({ method: 'PUT', url: '/platform/plan-offers', headers: h('super_admin'), payload: b as object })
+    expect(res.statusCode).toBe(200)
+  })
   it('prix décimal → 400', async () => {
     const b = validBody(); b.offers[0]!.priceFcfa = 1500.5
     await bad(b)

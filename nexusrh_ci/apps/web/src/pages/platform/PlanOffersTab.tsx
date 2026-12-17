@@ -19,12 +19,16 @@ type Drafts = Record<PlanOfferType, Draft>
 
 const UNLIMITED_THRESHOLD = 9999
 
-/** Prix saisi → entier FCFA, null si vide, undefined si invalide. Espaces (dont insécables) ignorés. */
-function parsePrice(raw: string): number | null | undefined {
+/** Plafond de la colonne integer côté base (identique à l'API). */
+const MAX_PRICE_FCFA = 2_147_483_647
+
+/** Prix saisi → entier FCFA, null si vide, undefined si invalide, 'tooBig' au-delà du plafond. Espaces (dont insécables) ignorés. */
+function parsePrice(raw: string): number | null | undefined | 'tooBig' {
   const cleaned = raw.replace(/[\s\u00a0\u202f]/g, '')
   if (cleaned === '') return null
   if (!/^\d{1,12}$/.test(cleaned)) return undefined
-  return Number(cleaned)
+  const value = Number(cleaned)
+  return value > MAX_PRICE_FCFA ? 'tooBig' : value
 }
 
 function toDrafts(rows: PlanOfferRow[]): Drafts {
@@ -96,6 +100,11 @@ export default function PlanOffersTab() {
     for (const type of PLAN_OFFER_TYPES) {
       const d = drafts[type]
       const price = parsePrice(d.price)
+      if (price === 'tooBig') {
+        setSaved(false)
+        setError(t('offers.errors.tooBig', { plan: t(`plans.${type}`), max: '2 147 483 647' }))
+        return
+      }
       if (price === undefined) {
         setSaved(false)
         setError(t('offers.errors.notInteger', { plan: t(`plans.${type}`) }))
