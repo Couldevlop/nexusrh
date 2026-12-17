@@ -10,7 +10,8 @@
     "settings": "Settings",
     "portal": "Platform portal",
     "superAdmin": "Super Admin",
-    "logout": "Log out"
+    "logout": "Log out",
+    "billing": "Billing"
   },
   "common": {
     "loading": "Loading...",
@@ -900,6 +901,116 @@
         "bounds": "Tier {{n}}: invalid bounds (integers, the upper bound must exceed the lower bound).",
         "price": "Tier {{n}}: invalid price (whole FCFA, no decimals).",
         "empty": "At least one tier is required."
+      }
+    }
+  },
+  "billing": {
+    "title": "Billing",
+    "save": "Save",
+    "cancel": "Cancel",
+    "loadFailed": "Unable to load.",
+    "tabs": {
+      "invoices": "Invoices",
+      "subscriptions": "Subscriptions",
+      "alerts": "Alerts",
+      "settings": "Settings"
+    },
+    "invoices": {
+      "status": {
+        "due": "Pending",
+        "paid": "Paid",
+        "cancelled": "Cancelled",
+        "all": "All"
+      },
+      "search": "Reference or amount",
+      "number": "Number",
+      "client": "Client",
+      "amount": "Amount",
+      "paid": "Paid",
+      "dueDate": "Due date",
+      "empty": "No invoices.",
+      "pay": "Paid",
+      "creditNote": "Credit note",
+      "pdf": "PDF",
+      "payTitle": "Record a transfer",
+      "payAmount": "Amount received (FCFA)",
+      "payDate": "Date received",
+      "payNote": "Note",
+      "payConfirm": "Save",
+      "paymentSaved": "Payment recorded.",
+      "paymentFailed": "Unable to record the payment.",
+      "creditTitle": "Issue a credit note",
+      "creditConfirmText": "The invoice will be cancelled by a credit note. This cannot be undone.",
+      "creditConfirm": "Issue credit note",
+      "creditSaved": "Credit note issued.",
+      "creditFailed": "Unable to issue the credit note.",
+      "pdfFailed": "Unable to download the PDF."
+    },
+    "subscriptions": {
+      "tenant": "Client",
+      "plan": "Plan",
+      "cycle": "Cycle",
+      "state": "Status",
+      "balance": "Balance due",
+      "cycles": {
+        "annual": "Annual",
+        "quarterly": "Quarterly"
+      },
+      "states": {
+        "pending": "Awaiting activation",
+        "active": "Active",
+        "locked": "Locked"
+      },
+      "disabled": "Billing disabled",
+      "edit": "Edit",
+      "editTitle": "Subscription",
+      "billingEnabled": "Billing enabled",
+      "email": "Billing e-mail",
+      "negotiatedPrice": "Negotiated price (FCFA/year)",
+      "publicSector": "Public sector",
+      "invalidPrice": "Invalid price (whole FCFA).",
+      "saveFailed": "Unable to save.",
+      "activate": "Activate and issue the first invoice",
+      "reissue": "Reissue the invoice",
+      "issued": "Invoice issued:",
+      "reissued": "Invoice reissued:",
+      "noPrice": "Price not set",
+      "zeroAmount": "Zero amount: no invoice issued.",
+      "alreadyActive": "Subscription already active.",
+      "nothingToReissue": "No cancelled invoice to reissue.",
+      "notActive": "Subscription not active: use activation.",
+      "notReissuable": "A cancelled top-up cannot be reissued.",
+      "actionFailed": "Action failed."
+    },
+    "alerts": {
+      "empty": "No open alerts.",
+      "platform": "Platform",
+      "resolve": "Resolved"
+    },
+    "settings": {
+      "identity": "Publisher identity",
+      "bank": "Bank details",
+      "legal": "Notices",
+      "delays": "Delays and surcharge",
+      "saved": "Settings saved.",
+      "saveFailed": "Unable to save.",
+      "invalidNumber": "Delays and surcharge must be whole numbers.",
+      "fields": {
+        "rccm": "RCCM",
+        "ncc": "Taxpayer account (NCC)",
+        "bankName": "Bank",
+        "accountHolder": "Account holder",
+        "rib": "RIB",
+        "iban": "IBAN",
+        "swift": "SWIFT / BIC",
+        "taxMention": "Tax notice (default: VAT not applicable)",
+        "certificationNote": "Certification note",
+        "quarterlySurchargePct": "Quarterly surcharge (%)",
+        "issueDaysBefore": "Issue (days before due date)",
+        "trialIssueDaysBefore": "Issue at trial end (days before)",
+        "reminderBeforeDays": "Reminder before due date (days)",
+        "reminderAfterDays": "Reminder after due date (days)",
+        "lockGraceDays": "Delay before read-only (days)"
       }
     }
   }

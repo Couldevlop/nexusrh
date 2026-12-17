@@ -10,7 +10,8 @@
     "settings": "Paramètres",
     "portal": "Portail plateforme",
     "superAdmin": "Super Admin",
-    "logout": "Déconnexion"
+    "logout": "Déconnexion",
+    "billing": "Facturation"
   },
   "common": {
     "loading": "Chargement...",
@@ -900,6 +901,116 @@
         "bounds": "Palier {{n}} : bornes invalides (entiers, la borne haute doit dépasser la borne basse).",
         "price": "Palier {{n}} : prix invalide (entier de FCFA, sans décimales).",
         "empty": "Au moins un palier est nécessaire."
+      }
+    }
+  },
+  "billing": {
+    "title": "Facturation",
+    "save": "Enregistrer",
+    "cancel": "Annuler",
+    "loadFailed": "Chargement impossible.",
+    "tabs": {
+      "invoices": "Factures",
+      "subscriptions": "Abonnements",
+      "alerts": "Alertes",
+      "settings": "Paramètres"
+    },
+    "invoices": {
+      "status": {
+        "due": "En attente",
+        "paid": "Payées",
+        "cancelled": "Annulées",
+        "all": "Toutes"
+      },
+      "search": "Référence ou montant",
+      "number": "Numéro",
+      "client": "Client",
+      "amount": "Montant",
+      "paid": "Payé",
+      "dueDate": "Échéance",
+      "empty": "Aucune facture.",
+      "pay": "Payé",
+      "creditNote": "Avoir",
+      "pdf": "PDF",
+      "payTitle": "Enregistrer un virement",
+      "payAmount": "Montant reçu (FCFA)",
+      "payDate": "Date de réception",
+      "payNote": "Note",
+      "payConfirm": "Enregistrer",
+      "paymentSaved": "Paiement enregistré.",
+      "paymentFailed": "Enregistrement du paiement impossible.",
+      "creditTitle": "Émettre un avoir",
+      "creditConfirmText": "La facture sera annulée par un avoir. Cette action est irréversible.",
+      "creditConfirm": "Émettre l'avoir",
+      "creditSaved": "Avoir émis.",
+      "creditFailed": "Émission de l'avoir impossible.",
+      "pdfFailed": "Téléchargement du PDF impossible."
+    },
+    "subscriptions": {
+      "tenant": "Client",
+      "plan": "Offre",
+      "cycle": "Cycle",
+      "state": "État",
+      "balance": "Reste dû",
+      "cycles": {
+        "annual": "Annuel",
+        "quarterly": "Trimestriel"
+      },
+      "states": {
+        "pending": "En attente d'activation",
+        "active": "Actif",
+        "locked": "Verrouillé"
+      },
+      "disabled": "Facturation désactivée",
+      "edit": "Modifier",
+      "editTitle": "Abonnement",
+      "billingEnabled": "Facturation active",
+      "email": "E-mail de facturation",
+      "negotiatedPrice": "Prix négocié (FCFA/an)",
+      "publicSector": "Secteur public",
+      "invalidPrice": "Prix invalide (entier de FCFA).",
+      "saveFailed": "Enregistrement impossible.",
+      "activate": "Activer et émettre la première facture",
+      "reissue": "Réémettre la facture",
+      "issued": "Facture émise :",
+      "reissued": "Facture réémise :",
+      "noPrice": "Prix non renseigné",
+      "zeroAmount": "Montant nul : aucune facture émise.",
+      "alreadyActive": "Abonnement déjà actif.",
+      "nothingToReissue": "Aucune facture annulée à réémettre.",
+      "notActive": "Abonnement non actif : utilisez l'activation.",
+      "notReissuable": "Un complément annulé ne se réémet pas.",
+      "actionFailed": "Action impossible."
+    },
+    "alerts": {
+      "empty": "Aucune alerte en cours.",
+      "platform": "Plateforme",
+      "resolve": "Résolu"
+    },
+    "settings": {
+      "identity": "Identité de l'éditeur",
+      "bank": "Coordonnées bancaires",
+      "legal": "Mentions",
+      "delays": "Délais et majoration",
+      "saved": "Paramètres enregistrés.",
+      "saveFailed": "Enregistrement impossible.",
+      "invalidNumber": "Les délais et la majoration doivent être des entiers.",
+      "fields": {
+        "rccm": "RCCM",
+        "ncc": "Compte contribuable (NCC)",
+        "bankName": "Banque",
+        "accountHolder": "Titulaire du compte",
+        "rib": "RIB",
+        "iban": "IBAN",
+        "swift": "SWIFT / BIC",
+        "taxMention": "Mention fiscale (défaut : TVA non applicable)",
+        "certificationNote": "Note de certification",
+        "quarterlySurchargePct": "Majoration trimestrielle (%)",
+        "issueDaysBefore": "Émission (jours avant l'échéance)",
+        "trialIssueDaysBefore": "Émission fin d'essai (jours avant)",
+        "reminderBeforeDays": "Rappel avant l'échéance (jours)",
+        "reminderAfterDays": "Rappel après l'échéance (jours)",
+        "lockGraceDays": "Délai avant lecture seule (jours)"
       }
     }
   }

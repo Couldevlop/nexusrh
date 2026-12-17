@@ -39,6 +39,7 @@ const PlatformLegalWatch    = lazy(() => import('@/pages/platform/PlatformLegalW
 const PlatformLegislation   = lazy(() => import('@/pages/platform/PlatformLegislation'))
 const PlatformAgencies      = lazy(() => import('@/pages/platform/PlatformAgencies'))
 const PlatformAgencyDetail  = lazy(() => import('@/pages/platform/PlatformAgencyDetail'))
+const PlatformBilling       = lazy(() => import('@/pages/platform/PlatformBilling'))
 
 // ── Cabinet de recrutement ─────────────────────────────────────────────────────
 const AgencyDashboard  = lazy(() => import('@/pages/agency/AgencyDashboard'))
@@ -240,6 +241,7 @@ export default function App() {
             <Route path="legislation"  element={<PlatformLegislation />} />
             <Route path="agencies"     element={<PlatformAgencies />} />
             <Route path="agencies/:id" element={<PlatformAgencyDetail />} />
+            <Route path="billing"      element={<PlatformBilling />} />
           </Route>
 
           {/* ── Portail cabinet de recrutement ───────────────────── */}
