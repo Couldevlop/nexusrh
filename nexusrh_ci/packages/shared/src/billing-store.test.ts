@@ -96,6 +96,13 @@ describe('issueInvoice', () => {
   })
 })
 
+describe('issueInvoice — montant invalide', () => {
+  it.each([-5, 1.5, Number.NaN])('lève invalid_amount pour %s', async (amountFcfa) => {
+    const { db } = fakeDb()
+    await expect(issueInvoice(db, { ...input, amountFcfa })).rejects.toThrow('invalid_amount')
+  })
+})
+
 describe('issueCreditNote', () => {
   it('rejette not_cancellable si un paiement existe', async () => {
     const { db } = fakeDb({ payments: 1, invoice: origin })

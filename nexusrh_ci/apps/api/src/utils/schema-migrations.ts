@@ -1303,8 +1303,9 @@ export async function ensurePlatformSchema(): Promise<void> {
     )`,
 
     // ── Facturation : coordonnées vendeur, banque et délais (platform_settings) ──
-    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_legal_name varchar(160)`,
-    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_legal_address text`,
+    // Identité du vendeur : réutilise legal_name / legal_address (mêmes définitions que platform.routes).
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS legal_name varchar(255) DEFAULT 'OpenLab Consulting'`,
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS legal_address text DEFAULT 'Cocody, Rivièra Faya Lauriers 8, Abidjan'`,
     `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_rccm varchar(100)`,
     `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_ncc varchar(50)`,
     `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS billing_bank_name varchar(120)`,

@@ -1,8 +1,9 @@
 /**
  * Émission de factures et d'avoirs (schéma `platform`).
  *
- * Les fonctions s'exécutent DANS une transaction ouverte par l'appelant : elles
- * reçoivent un client (ou un pool) minimal et ne gèrent ni BEGIN ni COMMIT.
+ * Les fonctions exigent un CLIENT pg (pas un pool) déjà dans une transaction ouverte
+ * par l'appelant : le verrou consultatif transactionnel et le compteur n'ont de sens
+ * que sur une même connexion, jusqu'au COMMIT. Elles ne gèrent ni BEGIN ni COMMIT.
  * L'idempotence repose sur la clé (tenant, motif, début de période, n° d'échéance) :
  * un verrou consultatif transactionnel sérialise les émissions concurrentes de la
  * même clé, puis l'existence est vérifiée AVANT d'allouer un numéro — ainsi une
@@ -64,8 +65,8 @@ export type IssueResult =
   | { status: 'skipped'; reason: 'no_price' | 'zero_amount' }
 
 interface SettingsRow {
-  billing_legal_name: string | null
-  billing_legal_address: string | null
+  legal_name: string | null
+  legal_address: string | null
   billing_rccm: string | null
   billing_ncc: string | null
   billing_bank_name: string | null
@@ -113,7 +114,7 @@ async function nextNumber(client: Queryable, kind: 'invoice' | 'credit_note', to
 
 async function buildSnapshot(client: Queryable, input: IssueInput, amountFcfa: number, number: string): Promise<InvoiceSnapshot> {
   const settings = (await client.query<SettingsRow>(
-    `SELECT billing_legal_name, billing_legal_address, billing_rccm, billing_ncc, billing_bank_name,
+    `SELECT legal_name, legal_address, billing_rccm, billing_ncc, billing_bank_name,
             billing_account_holder, billing_rib, billing_iban, billing_swift,
             billing_tax_mention, billing_certification_note
        FROM platform.platform_settings ORDER BY created_at ASC LIMIT 1`,
@@ -124,8 +125,8 @@ async function buildSnapshot(client: Queryable, input: IssueInput, amountFcfa: n
   if (!tenant) throw new Error('tenant_not_found')
   return {
     seller: {
-      legalName: settings?.billing_legal_name ?? null,
-      legalAddress: settings?.billing_legal_address ?? null,
+      legalName: settings?.legal_name ?? null,
+      legalAddress: settings?.legal_address ?? null,
       rccm: settings?.billing_rccm ?? null,
       ncc: settings?.billing_ncc ?? null,
       taxMention: settings?.billing_tax_mention ?? null,
@@ -164,9 +165,10 @@ export async function issueInvoice(client: Queryable, input: IssueInput): Promis
     )
     return { status: 'skipped', reason: 'no_price' }
   }
-  if (!Number.isInteger(input.amountFcfa) || input.amountFcfa <= 0) {
-    return { status: 'skipped', reason: 'zero_amount' }
+  if (!Number.isInteger(input.amountFcfa) || input.amountFcfa < 0) {
+    throw new Error(`invalid_amount: ${String(input.amountFcfa)}`)
   }
+  if (input.amountFcfa === 0) return { status: 'skipped', reason: 'zero_amount' }
   const amountFcfa = input.amountFcfa
 
   const key = `${input.tenantId}|${input.reason}|${input.periodStart}|${input.installmentNo}`

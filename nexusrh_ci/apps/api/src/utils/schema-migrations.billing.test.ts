@@ -24,5 +24,7 @@ describe('ensurePlatformSchema — facturation', () => {
     expect(sqls.some(q => q.includes('INSERT INTO platform.subscriptions')
       && q.includes('SELECT id, false FROM platform.tenants') && q.includes('ON CONFLICT'))).toBe(true)
     expect(has('billing_quarterly_surcharge_pct')).toBe(true)
+    expect(has('billing_legal_name')).toBe(false)
+    expect(has('billing_legal_address')).toBe(false)
   })
 })
