@@ -710,6 +710,26 @@ describe('GET /platform/dashboard', () => {
     expect(data.activeCount).toBe(3)
     expect(data.totalCount).toBe(4)
   })
+  it('estimatedMrr vaut null quand aucune offre n’a de prix', async () => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (/FROM platform\.plan_offers/i.test(sql)) return { rows: [{ plan_type: 'starter', price_fcfa: null, price_unit: 'per_month', is_published: true, is_featured: false, updated_at: null }] }
+      if (/count\(\*\) FILTER/i.test(sql)) return { rows: [{ active_count: '1', trial_count: '0', suspended_count: '0', total_count: '1' }] }
+      return { rows: [] }
+    })
+    const res = await app.inject({ method: 'GET', url: '/platform/dashboard', headers: hSuper() })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(res.body).data.estimatedMrr).toBeNull()
+  })
+  it('estimatedMrr lit le prix saisi', async () => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (/FROM platform\.plan_offers/i.test(sql)) return { rows: [{ plan_type: 'starter', price_fcfa: 65000, price_unit: 'per_month', is_published: true, is_featured: false, updated_at: null }] }
+      if (/count\(\*\) FILTER/i.test(sql)) return { rows: [{ active_count: '2', trial_count: '0', suspended_count: '0', total_count: '2' }] }
+      if (/plan_type, status, max_employees/i.test(sql)) return { rows: [{ plan_type: 'starter', status: 'active', max_employees: 30 }, { plan_type: 'starter', status: 'active', max_employees: 30 }] }
+      return { rows: [] }
+    })
+    const res = await app.inject({ method: 'GET', url: '/platform/dashboard', headers: hSuper() })
+    expect(JSON.parse(res.body).data.estimatedMrr).toBe(130000)
+  })
 })
 
 // ─── Sourcing IA — modèles ───────────────────────────────────────────────────

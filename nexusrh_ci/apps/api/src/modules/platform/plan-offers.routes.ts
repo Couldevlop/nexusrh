@@ -4,7 +4,10 @@
  * Aucun détail d'erreur n'est renvoyé au visiteur (OWASP A10).
  */
 import type { FastifyPluginAsync } from 'fastify'
-import { listPublicPlans } from './plan-offers.service.js'
+import { z } from 'zod'
+import { PLAN_OFFER_TYPES } from '@nexusrhci/shared/plan-offers'
+import { auditPlatform } from '../../utils/audit-log.js'
+import { listPlanOffers, listPublicPlans, updatePlanOffers } from './plan-offers.service.js'
 
 export const publicPlansRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/', async (request, reply) => {
@@ -16,5 +19,64 @@ export const publicPlansRoutes: FastifyPluginAsync = async (fastify) => {
       request.log.error({ err }, 'public plans: lecture impossible')
       return reply.status(503).send({ error: 'Offres momentanément indisponibles.' })
     }
+  })
+}
+
+const offerSchema = z.object({
+  planType: z.enum(PLAN_OFFER_TYPES),
+  priceFcfa: z.number().int().nonnegative().nullable(),
+  priceUnit: z.enum(['per_month', 'per_employee_month']),
+  isPublished: z.boolean(),
+  isFeatured: z.boolean(),
+}).strict()
+
+const updateSchema = z.object({
+  offers: z.array(offerSchema).length(PLAN_OFFER_TYPES.length),
+}).strict().refine(
+  b => PLAN_OFFER_TYPES.every(t => b.offers.filter(o => o.planType === t).length === 1),
+  { message: 'Chaque offre doit figurer exactement une fois.' },
+).refine(
+  b => b.offers.filter(o => o.isFeatured).length <= 1,
+  { message: 'Une seule offre peut être mise en avant.' },
+)
+
+/** Administration des offres — super_admin uniquement (préfixe /platform/plan-offers). */
+export const planOffersAdminRoutes: FastifyPluginAsync = async (fastify) => {
+  fastify.get('/', {
+    preHandler: [fastify.authorize('super_admin')],
+    schema: { tags: ['platform'], summary: 'Offres commerciales' },
+    handler: async (request, reply) => {
+      try {
+        return reply.send({ data: await listPlanOffers() })
+      } catch (err) {
+        request.log.error({ err }, 'plan offers: lecture impossible')
+        return reply.status(500).send({ error: 'Lecture des offres impossible.' })
+      }
+    },
+  })
+
+  fastify.put('/', {
+    preHandler: [fastify.authorize('super_admin')],
+    schema: { tags: ['platform'], summary: 'Met à jour les offres commerciales' },
+    handler: async (request, reply) => {
+      const parsed = updateSchema.safeParse(request.body)
+      if (!parsed.success) {
+        return reply.status(400).send({ error: parsed.error.issues[0]?.message ?? 'Données invalides.' })
+      }
+      try {
+        const data = await updatePlanOffers(parsed.data.offers, request.user.sub)
+        auditPlatform({
+          userId: request.user.sub,
+          action: 'plan_offers.update',
+          entity: 'plan_offers',
+          changes: { offers: parsed.data.offers },
+          ip: request.ip,
+        })
+        return reply.send({ data })
+      } catch (err) {
+        request.log.error({ err }, 'plan offers: mise à jour impossible')
+        return reply.status(500).send({ error: 'Mise à jour des offres impossible.' })
+      }
+    },
   })
 }

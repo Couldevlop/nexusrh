@@ -8,7 +8,20 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vites
 import Fastify, { type FastifyInstance } from 'fastify'
 
 const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }))
-vi.mock('pg', () => ({ Pool: vi.fn(function () { return { query: queryMock, end: vi.fn() } }) }))
+vi.mock('pg', () => ({
+  Pool: vi.fn(function () {
+    return { query: queryMock, end: vi.fn(), connect: vi.fn(async () => ({ query: queryMock, release: vi.fn() })) }
+  }),
+}))
+
+vi.mock('../../services/redis.js', () => ({
+  blacklistToken: vi.fn().mockResolvedValue(undefined),
+  isTokenBlacklisted: vi.fn().mockResolvedValue(false),
+  redisLockoutStore: {},
+}))
+
+const { auditMock } = vi.hoisted(() => ({ auditMock: vi.fn() }))
+vi.mock('../../utils/audit-log.js', () => ({ auditPlatform: auditMock }))
 
 vi.mock('../../utils/schema-migrations.js', () => ({
   ensurePlatformSchema: vi.fn().mockResolvedValue(undefined),
@@ -18,9 +31,11 @@ vi.mock('../../utils/schema-migrations.js', () => ({
 vi.mock('../../config.js', () => ({
   config: {
     env: 'test',
+    appUrl: 'http://localhost:3001', apiUrl: 'http://localhost:4001',
     jwt: { secret: 'test-secret-minimum-32-characters-ok!', expiresIn: '1h' },
     database: { url: 'postgresql://test' },
     redis: { url: 'redis://localhost:6380' },
+    ai: { apiKey: '' }, smtp: { user: '' },
   },
 }))
 
@@ -31,9 +46,11 @@ vi.mock('../../services/email.js', () => ({ sendWelcomeTenantEmail: vi.fn() }))
 vi.mock('../../db/seed-demo.js', () => ({ seedDemoTenant: vi.fn() }))
 vi.mock('../../db/admin-employee.js', () => ({ ensureAdminEmployeeRecord: vi.fn() }))
 
-import { PLAN_OFFER_LIMITS, PLAN_OFFER_TYPES } from '@nexusrhci/shared/plan-offers'
+import { PLAN_OFFER_LIMITS, PLAN_OFFER_TYPES, type PlanOfferType, type PlanPriceUnit } from '@nexusrhci/shared/plan-offers'
 import { PLAN_DEFAULTS } from '../../services/tenant-provisioning.service.js'
-import { publicPlansRoutes } from './plan-offers.routes.js'
+import authPlugin from '../../plugins/auth.js'
+import { publicPlansRoutes, planOffersAdminRoutes } from './plan-offers.routes.js'
+import { estimateMrr } from './plan-offers.service.js'
 
 let app: FastifyInstance
 
@@ -45,11 +62,13 @@ const ALL_ROWS = ['starter', 'business', 'enterprise', 'public_sector'].map(p =>
 
 beforeAll(async () => {
   app = Fastify()
+  await app.register(authPlugin)
   await app.register(publicPlansRoutes, { prefix: '/public/plans' })
+  await app.register(planOffersAdminRoutes, { prefix: '/platform/plan-offers' })
   await app.ready()
 })
 afterAll(async () => { await app.close() })
-beforeEach(() => { queryMock.mockReset().mockResolvedValue({ rows: ALL_ROWS }) })
+beforeEach(() => { queryMock.mockReset().mockResolvedValue({ rows: ALL_ROWS }); auditMock.mockClear() })
 
 describe('GET /public/plans', () => {
   it('renvoie les 4 offres dans l’ordre, prix null et plafonds du plan', async () => {
@@ -89,6 +108,116 @@ describe('GET /public/plans', () => {
     expect(res.statusCode).toBe(503)
     expect(JSON.parse(res.body)).toHaveProperty('error')
     expect(res.body).not.toMatch(/connection refused|client\.js|\bat \w/)
+  })
+})
+
+// ─── Administration super_admin ──────────────────────────────────────────────
+const tok = (role: string) => app.jwt.sign({
+  sub: role === 'super_admin' ? 'sa1' : 'u1', tenantId: role === 'super_admin' ? null : 't1',
+  schemaName: role === 'super_admin' ? 'platform' : 'tenant_x', role,
+  email: 'x@y.ci', firstName: 'A', lastName: 'B', employeeId: null,
+})
+const h = (role: string) => ({ authorization: `Bearer ${tok(role)}` })
+const offer = (planType: string, over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  planType, priceFcfa: null, priceUnit: 'per_month', isPublished: true, isFeatured: false, ...over,
+})
+const validBody = (): { offers: Record<string, unknown>[] } => ({ offers: ['starter', 'business', 'enterprise', 'public_sector'].map(p =>
+  offer(p, p === 'starter' ? { priceFcfa: 65000 } : p === 'business' ? { priceFcfa: 10000, priceUnit: 'per_employee_month', isFeatured: true } : {})) })
+const updates = () => queryMock.mock.calls.filter(c => /UPDATE\s+platform\.plan_offers/i.test(String(c[0])))
+
+describe('/platform/plan-offers — contrôle d’accès', () => {
+  for (const method of ['GET', 'PUT'] as const) {
+    for (const role of ['admin', 'hr_manager', 'employee']) {
+      it(`${method} rôle ${role} → 403`, async () => {
+        const res = await app.inject({ method, url: '/platform/plan-offers', headers: h(role), payload: method === 'PUT' ? validBody() : undefined })
+        expect(res.statusCode).toBe(403)
+      })
+    }
+    it(`${method} sans jeton → 401`, async () => {
+      const res = await app.inject({ method, url: '/platform/plan-offers', payload: method === 'PUT' ? validBody() : undefined })
+      expect(res.statusCode).toBe(401)
+    })
+  }
+  it('GET super_admin → 200 + data', async () => {
+    const res = await app.inject({ method: 'GET', url: '/platform/plan-offers', headers: h('super_admin') })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(res.body).data).toHaveLength(4)
+  })
+})
+
+describe('PUT /platform/plan-offers — validation', () => {
+  const bad = async (body: unknown) => {
+    const res = await app.inject({ method: 'PUT', url: '/platform/plan-offers', headers: h('super_admin'), payload: body as object })
+    expect(res.statusCode).toBe(400)
+    expect(updates()).toHaveLength(0)
+  }
+  it('deux offres mises en avant → 400', async () => {
+    const b = validBody(); b.offers[0]!.isFeatured = true
+    await bad(b)
+  })
+  it('prix négatif → 400', async () => {
+    const b = validBody(); b.offers[0]!.priceFcfa = -1
+    await bad(b)
+  })
+  it('prix décimal → 400', async () => {
+    const b = validBody(); b.offers[0]!.priceFcfa = 1500.5
+    await bad(b)
+  })
+  it('planType trial → 400', async () => {
+    const b = validBody(); b.offers[0]!.planType = 'trial'
+    await bad(b)
+  })
+  it('champ inconnu → 400', async () => {
+    const b = validBody(); b.offers[0]!.maxUsers = 5
+    await bad(b)
+  })
+  it('offre manquante ou dupliquée → 400', async () => {
+    const b = validBody(); b.offers[3]!.planType = 'starter'
+    await bad(b)
+    await bad({ offers: validBody().offers.slice(0, 3) })
+  })
+})
+
+describe('PUT /platform/plan-offers — écriture', () => {
+  it('un UPDATE par offre dans une transaction, updated_by, audit', async () => {
+    const res = await app.inject({ method: 'PUT', url: '/platform/plan-offers', headers: h('super_admin'), payload: validBody() })
+    expect(res.statusCode).toBe(200)
+    const sqls = queryMock.mock.calls.map(c => String(c[0]))
+    expect(sqls).toContain('BEGIN')
+    expect(sqls).toContain('COMMIT')
+    expect(updates()).toHaveLength(4)
+    expect(updates()[0]?.[1]).toContain('sa1')
+    expect(auditMock).toHaveBeenCalledWith(expect.objectContaining({ userId: 'sa1', action: 'plan_offers.update', entity: 'plan_offers' }))
+  })
+  it('échec SQL → ROLLBACK, 500 sans fuite, pas d’audit', async () => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (/UPDATE\s+platform\.plan_offers/i.test(sql)) throw new Error('boom at pg/lib/x.js:1')
+      return { rows: ALL_ROWS }
+    })
+    const res = await app.inject({ method: 'PUT', url: '/platform/plan-offers', headers: h('super_admin'), payload: validBody() })
+    expect(res.statusCode).toBe(500)
+    expect(res.body).not.toMatch(/boom|x\.js/)
+    expect(queryMock.mock.calls.map(c => String(c[0]))).toContain('ROLLBACK')
+    expect(auditMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('estimateMrr', () => {
+  const o = (planType: PlanOfferType, priceFcfa: number | null, priceUnit: PlanPriceUnit = 'per_month') =>
+    ({ planType, priceFcfa, priceUnit, isPublished: true, isFeatured: false, updatedAt: null })
+  const t = (planType: string, status: string, maxEmployees: number | null = 30) => ({ planType, status, maxEmployees })
+  it('aucun prix → null', () => {
+    expect(estimateMrr([o('starter', null), o('business', null)], [t('starter', 'active')])).toBeNull()
+  })
+  it('forfait mensuel × tenants actifs', () => {
+    expect(estimateMrr([o('starter', 65000)], [t('starter', 'active'), t('starter', 'active')])).toBe(130000)
+  })
+  it('par salarié et par mois × max_employees', () => {
+    expect(estimateMrr([o('business', 10000, 'per_employee_month')], [t('business', 'active', 150)])).toBe(1500000)
+  })
+  it('trial et suspendus ignorés, effectif null = 0', () => {
+    expect(estimateMrr([o('starter', 65000), o('business', 10000, 'per_employee_month')],
+      [t('trial', 'active'), t('starter', 'suspended'), t('starter', 'trial'), t('business', 'active', null)])).toBe(0)
   })
 })
 

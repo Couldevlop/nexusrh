@@ -41,3 +41,12 @@ export interface PlanOfferRow {
   isFeatured: boolean
   updatedAt: string | null
 }
+
+/** Corps d'une mise à jour d'offre par le super_admin (les plafonds ne sont pas modifiables). */
+export interface PlanOfferUpdate {
+  planType: PlanOfferType
+  priceFcfa: number | null
+  priceUnit: PlanPriceUnit
+  isPublished: boolean
+  isFeatured: boolean
+}

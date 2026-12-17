@@ -23,6 +23,7 @@ import {
 } from '../../services/tenant-modules.service.js'
 import { z } from 'zod'
 import { pool } from '../../db/pool.js'
+import { estimateMrr, listPlanOffers } from './plan-offers.service.js'
 import { auditPlatform } from '../../utils/audit-log.js'
 import { verifierAdresseModele } from '../../services/ai-credentials.service.js'
 
@@ -1358,25 +1359,30 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/dashboard', {
     preHandler: [fastify.authorize('super_admin')],
     schema: { tags: ['platform'], summary: 'KPIs plateforme' },
-    handler: async (_request, reply) => {
-      // PLT-022 — MRR estimé (FCFA) : tarifs INDICATIFS par plan (cf. CLAUDE.md).
-      // Seuls les tenants ACTIFS comptent ; trial/enterprise/public = 0 (devis).
-      // business = tarif par employé × effectif (proxy: max_employees).
-      const T_STARTER = 65000, T_BUSINESS_PER_EMP = 10000
+    handler: async (request, reply) => {
+      // PLT-022 — MRR estimé (FCFA) lu des prix saisis dans platform.plan_offers ;
+      // null tant qu'aucun prix n'est renseigné (aucun chiffre inventé).
       const stats = await pool.query(`
         SELECT
           count(*) FILTER (WHERE status = 'active') AS active_count,
           count(*) FILTER (WHERE status = 'trial')  AS trial_count,
           count(*) FILTER (WHERE status = 'suspended') AS suspended_count,
-          count(*) AS total_count,
-          COALESCE(SUM(CASE
-            WHEN status <> 'active' THEN 0
-            WHEN plan_type = 'starter'  THEN ${T_STARTER}
-            WHEN plan_type = 'business' THEN ${T_BUSINESS_PER_EMP} * COALESCE(max_employees, 0)
-            ELSE 0 END), 0) AS estimated_mrr
+          count(*) AS total_count
         FROM platform.tenants
       `)
       const row = stats.rows[0]
+      let estimatedMrr: number | null = null
+      try {
+        const offers = await listPlanOffers()
+        const tenantRows = await pool.query<{ plan_type: string; status: string; max_employees: number | null }>(
+          `SELECT plan_type, status, max_employees FROM platform.tenants`,
+        )
+        estimatedMrr = estimateMrr(offers, tenantRows.rows.map(t => ({
+          planType: t.plan_type, status: t.status, maxEmployees: t.max_employees,
+        })))
+      } catch (err) {
+        request.log.warn({ err }, 'dashboard: revenu estimé indisponible')
+      }
       // PLT-021 — croissance : nb de tenants créés par mois sur 12 mois glissants.
       const growth = await pool.query<{ period: string; count: string }>(`
         SELECT to_char(m.month, 'YYYY-MM') AS period, count(t.id) AS count
@@ -1401,7 +1407,7 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
           trialCount:     parseInt(row?.trial_count ?? '0'),
           suspendedCount: parseInt(row?.suspended_count ?? '0'),
           totalCount:     parseInt(row?.total_count ?? '0'),
-          estimatedMrr:   parseInt(row?.estimated_mrr ?? '0'),
+          estimatedMrr,
           expiringTrials: expiring.rows.map(r => ({
             id: r.id, name: r.name, slug: r.slug, trialEndsAt: r.trial_ends_at,
           })),
