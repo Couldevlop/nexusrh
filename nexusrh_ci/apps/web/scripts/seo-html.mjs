@@ -26,13 +26,36 @@ const IMAGE_ALT = {
 }
 
 /**
+ * Feuilles de style d'un chunk de page (chargé à la demande) : celles du chunk et de
+ * tous ses imports statiques, d'après le manifeste Vite. Fonction PURE.
+ * @param {Record<string,{file:string,css?:string[],imports?:string[]}>} manifest
+ * @param {string} name  nom du chunk (ex. « HomePage »)
+ * @returns {string[]} chemins absolus (/assets/….css), sans doublon
+ */
+export function chunkStyles(manifest, name) {
+  const re = new RegExp(`^assets/${name}-[\\w-]+\\.js$`)
+  const root = Object.values(manifest).find((e) => re.test(e.file))
+  if (!root) throw new Error(`Chunk ${name} introuvable dans le manifeste Vite`)
+  const seen = new Set()
+  const css = []
+  const visit = (entry) => {
+    if (seen.has(entry)) return
+    seen.add(entry)
+    for (const c of entry.css ?? []) if (!css.includes(`/${c}`)) css.push(`/${c}`)
+    for (const key of entry.imports ?? []) if (manifest[key]) visit(manifest[key])
+  }
+  visit(root)
+  return css
+}
+
+/**
  * @param {string} template  dist/index.html
  * @param {{path:string,title:string,description:string,lang?:'fr'|'en',ogType?:string,
  *          alternates?:{hreflang:string,path:string}[],jsonLd?:object}} page
  * @param {string} bodyHtml  rendu React de la page (contenu de #root)
- * @param {{siteUrl:string, preload?:string[]}} opts
+ * @param {{siteUrl:string, preload?:string[], styles?:string[]}} opts
  */
-export function buildPageHtml(template, page, bodyHtml, { siteUrl, preload = [] }) {
+export function buildPageHtml(template, page, bodyHtml, { siteUrl, preload = [], styles = [] }) {
   const url = `${siteUrl}${page.path}`
   const title = escapeAttr(page.title)
   const description = escapeAttr(page.description)
@@ -64,6 +87,8 @@ export function buildPageHtml(template, page, bodyHtml, { siteUrl, preload = [] 
     `<meta name="twitter:title" content="${title}" />`,
     `<meta name="twitter:description" content="${description}" />`,
     `<meta name="twitter:image" content="${escapeAttr(`${siteUrl}/og-image.png`)}" />`,
+    ...styles.filter((href) => !template.includes(`href="${href}"`))
+      .map((href) => `<link rel="stylesheet" crossorigin href="${escapeAttr(href)}" />`),
     ...preload.map((href) => `<link rel="modulepreload" crossorigin href="${escapeAttr(href)}" />`),
     ...(page.jsonLd ? [jsonLdScript(page.jsonLd)] : []),
   ].map((l) => `    ${l}`).join('\n')
