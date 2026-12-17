@@ -125,8 +125,14 @@ maquette) ; ses liens existants restent.
     « juste » affichée en regard (28 350) correspond au pack, et que 4 410 = 70 000 × taux retraite du pack.
 - **Compteurs** : modules = `CATALOG_MODULE_COUNT` (déjà vérifié par test contre `MODULE_KEYS`) ; 9 étapes = longueur
   de la liste des étapes. **Décision de l'utilisateur** : aucun compteur de pays (« 16 pays » est écarté, car seule la
-  paie CIV est vérifiée) ; la troisième tuile affiche « CI — Code du travail ivoirien intégré », cohérent avec le
-  positionnement actuel du site (« Côte d'Ivoire et UEMOA, extensible »).
+  paie CIV est vérifiée) ; la troisième tuile affiche « CI + UEMOA — Côte d'Ivoire intégrée, extensible à l'UEMOA »,
+  cohérent avec le positionnement actuel du site (« Côte d'Ivoire et UEMOA, extensible »).
+- **Extension UEMOA** (demande de l'utilisateur, 17/12/2026 : « il faut aussi quelque part sur le site que chaque
+  internaute sache que NEXUSRH est extensible à l'UEMOA ») : en plus du hero existant, la mention apparaît dans trois
+  blocs nouveaux — tuile de l'orbite (ci-dessus), onglet « Conformité » des trois raisons (« Côte d'Ivoire intégrée,
+  extensible aux pays de l'UEMOA ; chaque paramétrage revu avec votre expert paie local »), et chapeau des offres
+  (« Pour une entreprise en Côte d'Ivoire ou dans l'UEMOA »). Formulation « extensible », jamais « conforme dans
+  8 pays » : seule la paie CIV est vérifiée.
 - **Titres et chapeaux** (demande de l'utilisateur) : chaque titre de section tient sur **une seule ligne** en
   bureau (≥ 1280 px) et chaque chapeau en une phrase courte ; espacements resserrés (sections ≈ 60 px, titres 34 px).
   Les textes de la maquette v4 font foi. Un test de rendu (Playwright, déjà installé) vérifie le nombre de lignes des

@@ -178,7 +178,7 @@
   - rendu (et `renderToString`) contient les 9 libellés d'étapes, les 15 modules et le texte de l'étape 1.
   - minuteries factices + `active` : après 4 200 ms la carte affiche l'étape 2, et les modules de `uses` de l'étape 2 portent `data-lit="true"`.
   - boutons Suivant / Précédent / Pause ; clic sur une étape l'active ; touche Entrée sur une étape focalisée l'active.
-  - carte en `aria-live="polite"` ; tuiles : `9`, `CATALOG_MODULE_COUNT`, « CI — Code du travail ivoirien intégré ».
+  - carte en `aria-live="polite"` ; tuiles : `9`, `CATALOG_MODULE_COUNT`, « CI + UEMOA — Côte d'Ivoire intégrée, extensible à l'UEMOA ».
   - mouvement réduit : aucune rotation (classe d'animation absente), étape 1 affichée, boutons fonctionnels.
 - [ ] **Step 2:** FAIL. **Step 3:** implémenter (SVG 640×640, rayons 205 / 298, rotation anneau extérieur 60 s mise en pause au survol, déplacement du salarié animé en `requestAnimationFrame` uniquement si `active` ; mobile < 900 px sans libellés d'anneau). **Step 4:** PASS.
 - [ ] **Step 5: Commit** — `feat(vitrine): bloc cycle de vie RH`
@@ -210,7 +210,7 @@
 - Produces: `ReasonsTabs(): JSX.Element` (`id={HOME_ANCHORS.reasons}`), `ModuleTour(): JSX.Element` (`id={HOME_ANCHORS.modules}`).
 
 - [ ] **Step 1: Tests**
-  - ReasonsTabs : `role="tablist"` avec 3 `tab` ; avance à 7 000 ms ; flèches gauche/droite déplacent la sélection ; le panneau bulletin affiche `formatFCFA(PAYSLIP_EXAMPLE.net)` et les 3 retenues.
+  - ReasonsTabs : l'onglet Conformité contient « extensible aux pays de l'UEMOA » (spec § Extension UEMOA) ; `role="tablist"` avec 3 `tab` ; avance à 7 000 ms ; flèches gauche/droite déplacent la sélection ; le panneau bulletin affiche `formatFCFA(PAYSLIP_EXAMPLE.net)` et les 3 retenues.
   - ModuleTour : 4 étapes et 4 scènes présentes dans le HTML ; IntersectionObserver simulé sur l'étape 3 → scène 3 active et point 3 `aria-current` ; clic sur un point appelle `scrollIntoView` de l'étape correspondante ; < 900 px (matchMedia) → pas d'écran collant, scènes empilées.
 - [ ] **Step 2:** FAIL. **Step 3:** implémenter. **Step 4:** PASS.
 - [ ] **Step 5: Commit** — `feat(vitrine): onglets des trois raisons et visite guidée par module`
@@ -228,7 +228,7 @@
 - [ ] **Step 1: Tests**
   - PayslipCompare : poignée `role="slider"` avec `aria-valuenow` ; flèche droite +5, flèche gauche −5, bornée 4–96 ; un appui clavier ou souris arrête l'oscillation ; côté « avant » : `4 410`, « plafond AT/PF appliqué à la retraite », aucun net chiffré ; côté NexusRH : 28 350, 70 500, 500, 350 650.
   - LiveFlow : 4 nœuds au rendu serveur ; actif → une entrée de journal ajoutée par étape, 7 au plus.
-  - PlanOffers : rendu serveur = 4 cartes « Sur devis » avec plafonds de `PLAN_DEFAULTS` (30 / 150 / Illimité / 500 salariés) ; `plans` avec starter à 65 000 `per_month` → « à partir de 65 000 FCFA / mois » ; business `per_employee_month` 10 000 → « / salarié / mois » ; appel en échec → « Sur devis » partout, aucun message d'erreur ; offre absente de `plans` → carte retirée ; `plans = []` → grille absente, chapeau + bouton « Demander un devis » présents ; clic « Recevoir un devis » → `onPick('business')`.
+  - PlanOffers : le chapeau mentionne « Côte d'Ivoire ou dans l'UEMOA » ; rendu serveur = 4 cartes « Sur devis » avec plafonds de `PLAN_DEFAULTS` (30 / 150 / Illimité / 500 salariés) ; `plans` avec starter à 65 000 `per_month` → « à partir de 65 000 FCFA / mois » ; business `per_employee_month` 10 000 → « / salarié / mois » ; appel en échec → « Sur devis » partout, aucun message d'erreur ; offre absente de `plans` → carte retirée ; `plans = []` → grille absente, chapeau + bouton « Demander un devis » présents ; clic « Recevoir un devis » → `onPick('business')`.
 - [ ] **Step 2:** FAIL. **Step 3:** implémenter (`usePublicPlans` : `useEffect` + `api.get('/public/plans')`, erreurs avalées). **Step 4:** PASS.
 - [ ] **Step 5: Commit** — `feat(vitrine): comparateur de bulletin, flux en direct et offres`
 
