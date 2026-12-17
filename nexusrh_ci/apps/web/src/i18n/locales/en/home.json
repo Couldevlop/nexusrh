@@ -227,6 +227,9 @@
     "again": "Send another request",
     "errorGeneric": "Sending failed. Try again, or write to us directly at waopron@openlabconsulting.com.",
     "privacy": "Your details are used only to answer this request. They are never sold or used for anything else.",
+    "planChosen": "Selected plan: {{plan}}",
+    "planClear": "Remove plan",
+    "planNames": { "starter": "Starter", "business": "Business", "enterprise": "Enterprise", "public_sector": "Public sector" },
     "required": "Required fields"
   },
   "nav": {

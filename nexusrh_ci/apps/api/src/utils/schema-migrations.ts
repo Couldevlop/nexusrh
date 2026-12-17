@@ -961,6 +961,7 @@ export async function ensurePlatformSchema(): Promise<void> {
       user_agent  varchar(500),
       created_at  timestamptz NOT NULL DEFAULT now()
     )`,
+    `ALTER TABLE platform.demo_requests ADD COLUMN IF NOT EXISTS plan varchar(20)`,
     `CREATE INDEX IF NOT EXISTS platform_demo_requests_created_idx ON platform.demo_requests(created_at DESC)`,
     `CREATE TABLE IF NOT EXISTS platform.mfa_backup_codes (
       id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),

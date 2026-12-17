@@ -22,6 +22,7 @@
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto'
+import { PLAN_OFFER_TYPES } from '@nexusrhci/shared/plan-offers'
 import { pool } from '../../db/pool.js'
 import { config } from '../../config.js'
 import { consumeOnce } from '../../services/redis.js'
@@ -93,6 +94,8 @@ const requestSchema = z.object({
   phone:         z.string().trim().max(40).optional().or(z.literal('')),
   headcount:     z.enum(['1-49', '50-199', '200-999', '1000+']).optional().or(z.literal('')),
   message:       z.string().trim().max(2000).optional().or(z.literal('')),
+  /** Offre choisie sur la page d'accueil (« Recevoir un devis »). */
+  plan:          z.enum(PLAN_OFFER_TYPES).optional(),
   captchaToken:  z.string().min(10).max(300),
   captchaAnswer: z.string().min(1).max(6),
   /** Piège à robots : invisible pour un humain, donc toujours vide. */
@@ -134,6 +137,7 @@ const demoRoutes: FastifyPluginAsync = async (fastify) => {
       const payload = {
         fullName: d.fullName, company: d.company, email: d.email,
         phone: d.phone || null, headcount: d.headcount || null, message: d.message || null,
+        plan: d.plan ?? null,
       }
 
       try {
@@ -146,10 +150,10 @@ const demoRoutes: FastifyPluginAsync = async (fastify) => {
         ).catch(() => undefined)
         await pool.query(
           `INSERT INTO platform.demo_requests
-             (full_name, company, email, phone, headcount, message, ip_address, user_agent)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+             (full_name, company, email, phone, headcount, message, plan, ip_address, user_agent)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
           [payload.fullName, payload.company, payload.email, payload.phone, payload.headcount,
-            payload.message, request.ip ?? null, request.headers['user-agent']?.slice(0, 500) ?? null],
+            payload.message, payload.plan, request.ip ?? null, request.headers['user-agent']?.slice(0, 500) ?? null],
         )
       } catch (err) {
         // La conservation ne doit pas faire perdre le prospect : on continue,

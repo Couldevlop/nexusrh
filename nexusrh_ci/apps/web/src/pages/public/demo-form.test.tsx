@@ -105,4 +105,28 @@ describe('DemoForm', () => {
     fireEvent.click(screen.getByText(/Envoyer la demande/i))
     expect(await screen.findByRole('alert')).toBeTruthy()
   })
+
+  it('affiche l\'offre choisie, la transmet, et permet de l\'effacer', async () => {
+    const onClear = vi.fn()
+    render(<DemoForm plan="business" onClearPlan={onClear} />)
+    expect(screen.getByText(/Offre choisie/i)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Retirer l'offre/i }))
+    expect(onClear).toHaveBeenCalledTimes(1)
+    fireEvent.focus(screen.getByLabelText(/Nom et prénom/i))
+    await waitFor(() => expect(getMock).toHaveBeenCalled())
+    fill()
+    fireEvent.click(screen.getByText(/Envoyer la demande/i))
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1))
+    expect((postMock.mock.calls[0]![1] as Record<string, unknown>).plan).toBe('business')
+  })
+
+  it('sans offre : aucun champ plan envoyé', async () => {
+    render(<DemoForm />)
+    fireEvent.focus(screen.getByLabelText(/Nom et prénom/i))
+    await waitFor(() => expect(getMock).toHaveBeenCalled())
+    fill()
+    fireEvent.click(screen.getByText(/Envoyer la demande/i))
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1))
+    expect('plan' in (postMock.mock.calls[0]![1] as Record<string, unknown>)).toBe(false)
+  })
 })

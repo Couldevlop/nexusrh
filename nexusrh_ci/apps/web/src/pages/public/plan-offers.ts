@@ -1,0 +1,27 @@
+/**
+ * Copie web des types d'offres de `packages/shared/src/plan-offers.ts`
+ * (le web ne dépend pas de @nexusrhci/shared). `plan-offers.test.ts` échoue
+ * si les deux divergent.
+ */
+export const PLAN_OFFER_TYPES = ['starter', 'business', 'enterprise', 'public_sector'] as const
+
+export type PlanOfferType = typeof PLAN_OFFER_TYPES[number]
+
+export type PlanPriceUnit = 'per_month' | 'per_employee_month'
+
+export const PLAN_OFFER_LIMITS: Record<PlanOfferType, { maxUsers: number; maxEmployees: number }> = {
+  starter:       { maxUsers: 30,   maxEmployees: 30 },
+  business:      { maxUsers: 100,  maxEmployees: 150 },
+  enterprise:    { maxUsers: 9999, maxEmployees: 9999 },
+  public_sector: { maxUsers: 200,  maxEmployees: 500 },
+}
+
+/** Offre telle que montrée aux visiteurs (prix null = « sur devis »). */
+export interface PublicPlan {
+  planType: PlanOfferType
+  priceFcfa: number | null
+  priceUnit: PlanPriceUnit
+  featured: boolean
+  maxUsers: number
+  maxEmployees: number
+}

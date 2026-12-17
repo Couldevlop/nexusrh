@@ -110,6 +110,32 @@ describe('POST /public/demo/request — chemin nominal', () => {
   })
 })
 
+describe('POST /public/demo/request — offre choisie', () => {
+  it('accepte plan business, le conserve et le transmet au courriel', async () => {
+    const c = await solvedChallenge()
+    const res = await app.inject({ method: 'POST', url: '/public/demo/request', payload: { ...BODY, ...c, plan: 'business' } })
+    expect(res.statusCode).toBe(200)
+    expect(sendDemoMock.mock.calls[0]![0]).toMatchObject({ plan: 'business' })
+    const insert = queryMock.mock.calls.find(x => String(x[0]).includes('INSERT INTO platform.demo_requests'))
+    expect(String(insert?.[0])).toContain('plan')
+    expect(insert?.[1]).toContain('business')
+  })
+
+  it('refuse plan trial (pas une offre)', async () => {
+    const c = await solvedChallenge()
+    const res = await app.inject({ method: 'POST', url: '/public/demo/request', payload: { ...BODY, ...c, plan: 'trial' } })
+    expect(res.statusCode).toBe(400)
+    expect(sendDemoMock).not.toHaveBeenCalled()
+  })
+
+  it('sans plan : comme avant, plan null', async () => {
+    const c = await solvedChallenge()
+    const res = await app.inject({ method: 'POST', url: '/public/demo/request', payload: { ...BODY, ...c } })
+    expect(res.statusCode).toBe(200)
+    expect(sendDemoMock.mock.calls[0]![0].plan).toBeNull()
+  })
+})
+
 describe('POST /public/demo/request — défenses', () => {
   it('refuse une mauvaise réponse au captcha', async () => {
     const c = await solvedChallenge()

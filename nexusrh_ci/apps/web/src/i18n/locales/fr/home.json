@@ -227,6 +227,9 @@
     "again": "Envoyer une autre demande",
     "errorGeneric": "L'envoi a échoué. Réessayez, ou écrivez-nous directement à waopron@openlabconsulting.com.",
     "privacy": "Vos coordonnées servent uniquement à répondre à cette demande. Elles ne sont ni revendues, ni utilisées à d'autres fins.",
+    "planChosen": "Offre choisie : {{plan}}",
+    "planClear": "Retirer l'offre",
+    "planNames": { "starter": "Starter", "business": "Business", "enterprise": "Enterprise", "public_sector": "Secteur public" },
     "required": "Champs obligatoires"
   },
   "nav": {
