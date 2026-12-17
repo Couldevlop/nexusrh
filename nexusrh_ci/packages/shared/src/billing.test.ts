@@ -1,0 +1,101 @@
+import { describe, it, expect } from 'vitest'
+import {
+  resolveTier, isUpgrade, prorateFcfa, quarterlyInstallments, addYears, addDays, daysBetween,
+  quarterStarts, formatInvoiceNumber, dueNotice, lockOn,
+  type PriceGrid,
+} from './billing.js'
+
+const grid: PriceGrid = {
+  starter: 300_000, business: 900_000, public_sector: 1_200_000,
+  enterpriseTiers: [
+    { minEmployees: 151, maxEmployees: 500, priceFcfa: 2_000_000 },
+    { minEmployees: 501, maxEmployees: 1000, priceFcfa: 3_500_000 },
+    { minEmployees: 1001, maxEmployees: null, priceFcfa: 6_000_000 },
+  ],
+}
+
+describe('resolveTier', () => {
+  it('résout la tranche selon les effectifs', () => {
+    expect(resolveTier(30, grid, null, null)).toEqual({ planType: 'starter', tierIndex: null, annualPriceFcfa: 300_000 })
+    expect(resolveTier(31, grid, null, null).planType).toBe('business')
+    expect(resolveTier(150, grid, null, null).planType).toBe('business')
+    expect(resolveTier(151, grid, null, null)).toEqual({ planType: 'enterprise', tierIndex: 0, annualPriceFcfa: 2_000_000 })
+    expect(resolveTier(501, grid, null, null).tierIndex).toBe(1)
+    expect(resolveTier(5000, grid, null, null).tierIndex).toBe(2)
+  })
+  it('ne reclasse jamais le secteur public', () => {
+    expect(resolveTier(900, grid, 'public_sector', null)).toEqual({ planType: 'public_sector', tierIndex: null, annualPriceFcfa: 1_200_000 })
+  })
+  it('prix négocié : plan courant conservé', () => {
+    expect(resolveTier(400, grid, 'business', 750_000)).toEqual({ planType: 'business', tierIndex: null, annualPriceFcfa: 750_000 })
+    expect(resolveTier(10, grid, null, 100_000)).toEqual({ planType: 'starter', tierIndex: null, annualPriceFcfa: 100_000 })
+  })
+  it('prix non renseigné → null', () => {
+    expect(resolveTier(10, { ...grid, starter: null }, null, null).annualPriceFcfa).toBeNull()
+  })
+})
+
+describe('isUpgrade', () => {
+  it('compare les paliers', () => {
+    expect(isUpgrade(resolveTier(30, grid, null, null), resolveTier(31, grid, null, null))).toBe(true)
+    expect(isUpgrade(resolveTier(600, grid, null, null), resolveTier(200, grid, null, null))).toBe(false)
+    expect(isUpgrade(resolveTier(200, grid, null, null), resolveTier(600, grid, null, null))).toBe(true)
+    expect(isUpgrade(resolveTier(200, grid, null, null), resolveTier(200, grid, null, null))).toBe(false)
+  })
+  it('secteur public jamais', () => {
+    const pub = resolveTier(10, grid, 'public_sector', null)
+    expect(isUpgrade(pub, resolveTier(600, grid, null, null))).toBe(false)
+    expect(isUpgrade(resolveTier(10, grid, null, null), pub)).toBe(false)
+  })
+})
+
+describe('montants', () => {
+  it('prorata', () => {
+    expect(prorateFcfa(300_000, 900_000, 219, 365)).toBe(360_000)
+    expect(prorateFcfa(900_000, 300_000, 100, 365)).toBe(0)
+  })
+  it('échéancier trimestriel', () => {
+    expect(quarterlyInstallments(1_000_000, 5)).toEqual([262_500, 262_500, 262_500, 262_500])
+    expect(quarterlyInstallments(1_000_001, 0).reduce((a, b) => a + b, 0)).toBe(1_000_001)
+    const q = quarterlyInstallments(1_000_003, 5)
+    expect(q.reduce((a, b) => a + b, 0)).toBe(Math.round(1_000_003 * 1.05))
+  })
+})
+
+describe('dates', () => {
+  it('addYears / addDays / daysBetween', () => {
+    expect(addYears('2028-02-29', 1)).toBe('2029-02-28')
+    expect(addYears('2027-03-15', 1)).toBe('2028-03-15')
+    expect(addDays('2027-12-30', 3)).toBe('2028-01-02')
+    expect(addDays('2027-03-20', -7)).toBe('2027-03-13')
+    expect(daysBetween('2027-01-01', '2028-01-01')).toBe(365)
+    expect(daysBetween('2027-01-02', '2027-01-01')).toBe(-1)
+  })
+  it('quarterStarts', () => {
+    expect(quarterStarts('2027-11-15')).toEqual(['2027-11-15', '2028-02-15', '2028-05-15', '2028-08-15'])
+    expect(quarterStarts('2027-11-30')).toEqual(['2027-11-30', '2028-02-29', '2028-05-30', '2028-08-30'])
+  })
+  it('lockOn', () => {
+    expect(lockOn('2027-03-20', 15)).toBe('2027-04-04')
+  })
+})
+
+describe('numérotation', () => {
+  it('formatInvoiceNumber', () => {
+    expect(formatInvoiceNumber('invoice', 2027, 42)).toBe('NX-2027-0042')
+    expect(formatInvoiceNumber('credit_note', 2027, 12345)).toBe('AV-2027-12345')
+  })
+})
+
+describe('dueNotice', () => {
+  it('déclenche par seuil, sans rejouer les paliers sautés', () => {
+    expect(dueNotice('2027-03-20', '2027-03-12', 7, 7, [])).toBeNull()
+    expect(dueNotice('2027-03-20', '2027-03-13', 7, 7, [])).toBe('before')
+    expect(dueNotice('2027-03-20', '2027-03-13', 7, 7, ['before'])).toBeNull()
+    expect(dueNotice('2027-03-20', '2027-03-25', 7, 7, [])).toBe('due')
+    expect(dueNotice('2027-03-20', '2027-03-27', 7, 7, [])).toBe('after')
+    expect(dueNotice('2027-03-20', '2027-03-27', 7, 7, ['before', 'due'])).toBe('after')
+    expect(dueNotice('2027-03-20', '2027-03-27', 7, 7, ['before', 'due', 'after'])).toBeNull()
+    expect(dueNotice('2027-03-20', '2027-03-28', 7, 7, ['after'])).toBeNull()
+  })
+})
