@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   resolveTier, isUpgrade, prorateFcfa, quarterlyInstallments, addYears, addDays, daysBetween,
-  quarterStarts, formatInvoiceNumber, dueNotice, lockOn,
+  quarterStarts, formatInvoiceNumber, dueNotice, lockOn, lockGraceFor,
   type PriceGrid,
 } from './billing.js'
 
@@ -97,5 +97,19 @@ describe('dueNotice', () => {
     expect(dueNotice('2027-03-20', '2027-03-27', 7, 7, ['before', 'due'])).toBe('after')
     expect(dueNotice('2027-03-20', '2027-03-27', 7, 7, ['before', 'due', 'after'])).toBeNull()
     expect(dueNotice('2027-03-20', '2027-03-28', 7, 7, ['after'])).toBeNull()
+  })
+})
+
+describe('lockGraceFor', () => {
+  it('grâce nulle pour la première facture née d’une fin d’essai (échéance = début de période)', () => {
+    expect(lockGraceFor('first', '2027-01-31', '2027-01-31', 15)).toBe(0)
+  })
+  it('grâce paramétrée pour une première facture d’activation hors essai', () => {
+    expect(lockGraceFor('first', '2027-02-15', '2027-01-31', 15)).toBe(15)
+  })
+  it('grâce paramétrée pour les autres motifs, même si l’échéance tombe au début de période', () => {
+    expect(lockGraceFor('renewal', '2027-01-31', '2027-01-31', 15)).toBe(15)
+    expect(lockGraceFor('installment', '2027-04-30', '2027-04-30', 10)).toBe(10)
+    expect(lockGraceFor('upgrade', '2027-03-01', '2027-02-01', 15)).toBe(15)
   })
 })

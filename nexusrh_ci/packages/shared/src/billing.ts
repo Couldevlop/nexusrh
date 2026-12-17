@@ -167,3 +167,13 @@ export function dueNotice(
 export function lockOn(dueDate: string, graceDays: number): string {
   return addDays(dueDate, graceDays)
 }
+
+/**
+ * Délai de grâce applicable avant le verrouillage pour une facture due.
+ * 0 pour la facture `first` née d'une fin d'essai — reconnue à son échéance égale
+ * au début de période (l'activation hors essai, elle, fixe l'échéance à
+ * aujourd'hui + grâce) — sinon `graceDays` (`billing_lock_grace_days`).
+ */
+export function lockGraceFor(reason: string, dueDate: string, periodStart: string, graceDays: number): number {
+  return reason === 'first' && dueDate === periodStart ? 0 : graceDays
+}
