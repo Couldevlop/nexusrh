@@ -82,15 +82,15 @@ export default function PlatformLegalWatch() {
 
   const onAnalyzed = () => {
     setShowAnalyzer(false)
-    qc.invalidateQueries({ queryKey: ['legal-watch-list'] })
-    qc.invalidateQueries({ queryKey: ['legal-watch-stats'] })
-    qc.invalidateQueries({ queryKey: ['platform-legal-watch-stats'] })
+    void qc.invalidateQueries({ queryKey: ['legal-watch-list'] })
+    void qc.invalidateQueries({ queryKey: ['legal-watch-stats'] })
+    void qc.invalidateQueries({ queryKey: ['platform-legal-watch-stats'] })
   }
   const onReviewed = () => {
     setSelected(null)
-    qc.invalidateQueries({ queryKey: ['legal-watch-list'] })
-    qc.invalidateQueries({ queryKey: ['legal-watch-stats'] })
-    qc.invalidateQueries({ queryKey: ['platform-legal-watch-stats'] })
+    void qc.invalidateQueries({ queryKey: ['legal-watch-list'] })
+    void qc.invalidateQueries({ queryKey: ['legal-watch-stats'] })
+    void qc.invalidateQueries({ queryKey: ['platform-legal-watch-stats'] })
   }
 
   const proposals = list?.data ?? []

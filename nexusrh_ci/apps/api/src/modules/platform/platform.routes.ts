@@ -64,6 +64,10 @@ const createTenantBodySchema = z.object({
   modules: modulesMapSchema.optional(),
 })
 
+/** Texte d'un paramètre reçu en JSON : primitives converties, tout le reste (objet, tableau, null) → vide. */
+const settingText = (x: unknown): string =>
+  typeof x === 'string' ? x : typeof x === 'number' || typeof x === 'boolean' ? String(x) : ''
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 // ── PATCH /platform/tenants/:id — validation des VALEURS (OWASP A04-3) ────────
@@ -320,14 +324,15 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
       // employés actifs), comptés dans son schéma. N+1 borné (page paginée, peu
       // de tenants) ; tolérant aux schémas incomplets/manquants (→ 0).
       const tenants = rows.rows as Array<Record<string, unknown> & { schema_name?: string }>
-      await Promise.all(tenants.map(async (t) => {
+      const counts = await Promise.all(tenants.map(async (t): Promise<{ user_count: number; employee_count: number }> => {
         const sc = t.schema_name
-        if (!sc || !/^[a-z][a-z0-9_]{0,62}$/.test(sc)) { t.user_count = 0; t.employee_count = 0; return }
+        if (!sc || !/^[a-z][a-z0-9_]{0,62}$/.test(sc)) return { user_count: 0, employee_count: 0 }
         const uc = await pool.query(`SELECT count(*)::int AS c FROM "${sc}".users`).catch(() => ({ rows: [{ c: 0 }] }))
         const ec = await pool.query(`SELECT count(*)::int AS c FROM "${sc}".employees WHERE is_active = true`).catch(() => ({ rows: [{ c: 0 }] }))
-        t.user_count = uc.rows[0]?.c ?? 0
-        t.employee_count = ec.rows[0]?.c ?? 0
+        return { user_count: uc.rows[0]?.c ?? 0, employee_count: ec.rows[0]?.c ?? 0 }
       }))
+      // Affectation APRÈS les attentes : chaque ligne reçoit ses propres compteurs.
+      tenants.forEach((t, i) => { Object.assign(t, counts[i]) })
       return reply.send({
         data: tenants,
         total: parseInt(total.rows[0]?.count ?? '0'),
@@ -1079,7 +1084,7 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
         } else if (k === 'ai_local_api_url') {
           // Vider le champ désactive le repli ; sinon l'URL doit être utilisable,
           // faute de quoi l'assistante répondrait 503 sans qu'on sache pourquoi.
-          const raw = String(rawV ?? '').trim()
+          const raw = settingText(rawV).trim()
           if (raw) {
             // OWASP A10 — refus AU MOMENT DE L'ÉCRITURE, avec le motif exact :
             // un hôte interne non déclaré par l'exploitant ferait de cet écran
@@ -1089,10 +1094,10 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
           }
           v = raw || null
         } else if (k === 'ai_local_model' || k === 'ai_local_label') {
-          v = String(rawV ?? '').trim().slice(0, k === 'ai_local_label' ? 60 : 100) || null
+          v = settingText(rawV).trim().slice(0, k === 'ai_local_label' ? 60 : 100) || null
         } else if (k === 'offline_message_default') {
           // OWASP A03 — texte libre borné (affiché tel quel, jamais interprété)
-          v = String(rawV ?? '').slice(0, 2000)
+          v = settingText(rawV).slice(0, 2000)
         }
         sets.push(`${k} = $${idx++}`); vals.push(v)
       }

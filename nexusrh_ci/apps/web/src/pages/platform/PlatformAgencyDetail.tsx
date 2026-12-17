@@ -49,12 +49,12 @@ export default function PlatformAgencyDetail() {
 
   const attach = useMutation({
     mutationFn: () => api.post(`/agency/agencies/${id}/tenants`, { tenantId: attachId }).then((r) => r.data),
-    onSuccess: () => { setMsg(t('agencyDetail.messages.attached')); setAttachId(''); invalidate() },
+    onSuccess: () => { setMsg(t('agencyDetail.messages.attached')); setAttachId(''); void invalidate() },
     onError: (err: unknown) => setMsg((err as { response?: { data?: { error?: string } } }).response?.data?.error ?? t('agencyDetail.messages.error')),
   })
   const detach = useMutation({
     mutationFn: (tenantId: string) => api.delete(`/agency/agencies/${id}/tenants/${tenantId}`).then((r) => r.data),
-    onSuccess: () => { setMsg(t('agencyDetail.messages.detached')); invalidate() },
+    onSuccess: () => { setMsg(t('agencyDetail.messages.detached')); void invalidate() },
   })
   // Variable système : message hors-ligne par défaut + caractère obligatoire.
   const { data: settingsData } = useQuery<{ data: OfflinePolicySettings }>({
@@ -72,7 +72,7 @@ export default function PlatformAgencyDetail() {
       const n = res?.data?.clientsSuspended ?? 0
       setMsg(n > 0 ? t('agencyDetail.messages.suspendedWithClients', { count: n }) : t('agencyDetail.messages.suspended'))
       setShowOfflineDialog(false)
-      invalidate()
+      void invalidate()
     },
     onError: (err: unknown) =>
       setMsg((err as { response?: { data?: { error?: string } } }).response?.data?.error ?? t('agencyDetail.messages.error')),
@@ -95,7 +95,7 @@ export default function PlatformAgencyDetail() {
     onSuccess: (res: { data?: { clientsReactivated?: number } }) => {
       const n = res?.data?.clientsReactivated ?? 0
       setMsg(n > 0 ? t('agencyDetail.messages.reactivatedWithClients', { count: n }) : t('agencyDetail.messages.reactivated'))
-      invalidate()
+      void invalidate()
     },
   })
 
