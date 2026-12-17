@@ -160,12 +160,6 @@ class FakeDb {
     }
 
     // ── SQL propre au job ──
-    if (q.startsWith('INSERT INTO platform.billing_alerts (tenant_id, kind, message) SELECT')) {
-      const dup = s.alerts.some(a => a.tenant_id === p[0] && a.kind === p[1] && a.resolved_at === null)
-      if (dup) return out([], 0)
-      s.alerts.push({ id: this.id('alr'), tenant_id: p[0] as string, kind: p[1] as string, message: p[2] as string, resolved_at: null })
-      return out([], 1)
-    }
     if (q.startsWith('SELECT 1 FROM platform.billing_alerts')) {
       return out(s.alerts.filter(a => a.tenant_id === p[0] && a.kind === p[1] && a.resolved_at === null).slice(0, 1).map(() => ({ '?column?': 1 })))
     }
@@ -174,6 +168,11 @@ class FakeDb {
     }
     if (q.startsWith('SELECT 1 FROM platform.invoices') && q.includes("reason = 'first'")) {
       return out(s.invoices.filter(i => i.tenant_id === p[0] && i.kind === 'invoice' && i.reason === 'first' && i.status !== 'cancelled').slice(0, 1))
+    }
+    if (q.startsWith('SELECT installment_no FROM platform.invoices')) {
+      return out(s.invoices.filter(i => i.tenant_id === p[0] && i.kind === 'invoice' && (i.reason === 'first' || i.reason === 'renewal')
+        && i.period_start === p[1] && i.status !== 'cancelled').sort((a, b) => b.installment_no - a.installment_no).slice(0, 1)
+        .map(i => ({ installment_no: i.installment_no })))
     }
     if (q.startsWith('SELECT snapshot FROM platform.invoices')) {
       return out(s.invoices.filter(i => i.tenant_id === p[0] && i.kind === 'invoice' && i.reason === 'renewal'
@@ -491,18 +490,20 @@ describe('runBillingDaily', () => {
 
   it('trimestriel : échéance n° 2 émise 30 jours avant son trimestre, échéance = début du trimestre', async () => {
     const tid = addTenant(s, 'qtr', { cycle: 'quarterly', period_start: '2027-01-31', period_end: '2028-01-31' })
+    addInvoice(s, { tenant_id: tid, reason: 'first', installment_no: 1, period_start: '2027-01-31', period_end: '2028-01-31', due_date: '2027-01-31', status: 'paid', amount_fcfa: 78_750 })
     const db = new FakeDb(s)
     const early = await runBillingDaily(fakePool(db), '2027-03-30', mailer().send)
     expect(early.issued).toBe(0)
     const r = await runBillingDaily(fakePool(db), '2027-03-31', mailer().send)
     expect(r.issued).toBe(1)
-    expect(db.s.invoices.find(i => i.tenant_id === tid)).toMatchObject({
+    expect(db.s.invoices.find(i => i.tenant_id === tid && i.reason !== 'first')).toMatchObject({
       reason: 'installment', installment_no: 2, period_start: '2027-04-30', period_end: '2027-07-31', due_date: '2027-04-30', amount_fcfa: 78_750,
     })
   })
 
   it('trimestriel : complément = différence des trimestrialités au prorata du trimestre en cours', async () => {
-    addTenant(s, 'qtr', { cycle: 'quarterly', period_start: '2027-01-01', period_end: '2028-01-01' })
+    const tid = addTenant(s, 'qtr', { cycle: 'quarterly', period_start: '2027-01-01', period_end: '2028-01-01' })
+    addInvoice(s, { tenant_id: tid, reason: 'renewal', installment_no: 1, period_start: '2027-01-01', period_end: '2028-01-01', due_date: '2027-01-01', status: 'paid', amount_fcfa: 78_750 })
     s.employees['tenant_qtr'] = 31
     const db = new FakeDb(s)
     // T1 = 01/01 → 01/04 (90 jours) ; le 15/02 il reste 45 jours.
@@ -511,6 +512,40 @@ describe('runBillingDaily', () => {
     const up = db.s.invoices.find(i => i.reason === 'upgrade')
     expect(up).toMatchObject({ amount_fcfa: 78_750, period_start: '2027-02-15', period_end: '2027-04-01' })
     expect(db.s.subs[0]?.plan_type).toBe('business')
+  })
+
+  it('modalité passée en trimestriel en cours d’année annuelle : aucune trimestrialité avant le renouvellement', async () => {
+    const tid = addTenant(s, 'switch', { cycle: 'quarterly', period_start: '2027-01-31', period_end: '2028-01-31' })
+    addInvoice(s, { tenant_id: tid, reason: 'first', installment_no: 0, period_start: '2027-01-31', period_end: '2028-01-31', due_date: '2027-01-31', status: 'paid' })
+    const db = new FakeDb(s)
+    const r = await runBillingDaily(fakePool(db), '2027-04-15', mailer().send)
+    expect(r.issued).toBe(0)
+    // Au renouvellement, la nouvelle modalité s'applique : 1re trimestrialité.
+    await runBillingDaily(fakePool(db), '2028-01-01', mailer().send)
+    expect(db.s.invoices.find(i => i.reason === 'renewal')).toMatchObject({ installment_no: 1, amount_fcfa: 78_750, period_start: '2028-01-31' })
+  })
+
+  it('prix négocié : pas de reclassement automatique ni de complément', async () => {
+    const tid = addTenant(s, 'deal', { plan_type: 'enterprise', tier_index: 0, negotiated_price_fcfa: 1_500_000 })
+    s.employees['tenant_deal'] = 600
+    const db = new FakeDb(s)
+    const r = await runBillingDaily(fakePool(db), '2026-10-25', mailer().send)
+    expect(r.issued).toBe(0)
+    expect(db.s.invoices.filter(i => i.tenant_id === tid)).toHaveLength(0)
+    expect(db.s.subs[0]).toMatchObject({ plan_type: 'enterprise', tier_index: 0 })
+    expect(db.s.audit.map(a => a.action)).not.toContain('billing.plan.change')
+  })
+
+  it('secteur public au-delà de 500 salariés : une alerte, jamais de reclassement', async () => {
+    addTenant(s, 'pub', { plan_type: 'public_sector' })
+    s.employees['tenant_pub'] = 501
+    const db = new FakeDb(s)
+    const r1 = await runBillingDaily(fakePool(db), '2026-10-25', mailer().send)
+    const r2 = await runBillingDaily(fakePool(db), '2026-10-26', mailer().send)
+    expect(r1.alerts + r2.alerts).toBe(1)
+    expect(db.s.alerts.filter(a => a.kind === 'public_sector_over_limit')).toHaveLength(1)
+    expect(db.s.subs[0]?.plan_type).toBe('public_sector')
+    expect(db.s.invoices).toHaveLength(0)
   })
 
   it('facturation désactivée : rien n’est fait', async () => {

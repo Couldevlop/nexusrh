@@ -255,15 +255,27 @@ async function audit(db: Pool | PoolClient, action: string, entity: string, enti
   )
 }
 
+/**
+ * Une alerte du même type est-elle encore ouverte pour ce tenant ? Lecture puis
+ * insertion simple : la ligne d'abonnement est verrouillée, aucune autre
+ * exécution du job ne peut s'intercaler pour ce tenant.
+ */
+async function alertOpen(client: PoolClient, tenantId: string, kind: string): Promise<boolean> {
+  const open = await client.query(
+    `SELECT 1 FROM platform.billing_alerts WHERE tenant_id = $1 AND kind = $2 AND resolved_at IS NULL LIMIT 1`,
+    [tenantId, kind],
+  )
+  return open.rows.length > 0
+}
+
 /** Alerte au super_admin, sans doublon tant qu'une alerte du même type reste ouverte. */
 async function alertOnce(client: PoolClient, tenantId: string, kind: string, message: string): Promise<number> {
-  const r = await client.query(
-    `INSERT INTO platform.billing_alerts (tenant_id, kind, message)
-     SELECT $1, $2, $3
-      WHERE NOT EXISTS (SELECT 1 FROM platform.billing_alerts WHERE tenant_id = $1 AND kind = $2 AND resolved_at IS NULL)`,
+  if (await alertOpen(client, tenantId, kind)) return 0
+  await client.query(
+    `INSERT INTO platform.billing_alerts (tenant_id, kind, message) VALUES ($1, $2, $3)`,
     [tenantId, kind, message],
   )
-  return r.rowCount ?? 0
+  return 1
 }
 
 interface TenantOutcome { issued: number; reminders: number; locked: number; alerts: number; mails: PendingMail[] }
@@ -305,11 +317,7 @@ async function processTenant(
   /** Émission avec alerte de prix manquant dédoublonnée et trace d'audit. */
   const issue = async (input: Omit<IssueInput, 'tenantId' | 'employeesCounted' | 'today'>): Promise<IssueResult> => {
     if (input.amountFcfa === null) {
-      const open = await client.query(
-        `SELECT 1 FROM platform.billing_alerts WHERE tenant_id = $1 AND kind = $2 AND resolved_at IS NULL LIMIT 1`,
-        [tenantId, 'missing_price'],
-      )
-      if (open.rows.length > 0) return { status: 'skipped', reason: 'no_price' }
+      if (await alertOpen(client, tenantId, 'missing_price')) return { status: 'skipped', reason: 'no_price' }
       o.alerts += 1
     }
     const res = await issueInvoice(client, { ...input, tenantId, employeesCounted: employees, today })
@@ -413,15 +421,29 @@ async function processTenant(
 
     const periodStart = sub.period_start as string
 
+    // Modalité de la PÉRIODE EN COURS : celle de sa facture d'ouverture (`first` ou
+    // `renewal`), pas `subscriptions.cycle` — le super_admin peut changer la
+    // modalité à tout moment, elle ne vaut qu'à partir du renouvellement. Sans
+    // cela, un client annuel passé en trimestriel en cours d'année recevrait des
+    // trimestrialités en plus de l'année déjà facturée.
+    const opening = (await client.query<{ installment_no: number }>(
+      `SELECT installment_no FROM platform.invoices
+        WHERE tenant_id = $1 AND kind = 'invoice' AND reason IN ('first', 'renewal') AND period_start = $2 AND status <> 'cancelled'
+        ORDER BY installment_no DESC LIMIT 1`,
+      [tenantId, periodStart],
+    )).rows[0]
+    const periodQuarterly = opening?.installment_no === 1
+
     // ── 4. Dépassement de tranche : complément au prorata ──
+    // Prix négocié : reclassement automatique suspendu (spec, offre Entreprise).
     const current = currentTier(sub, grid)
-    if (current !== null && periodStart <= today && today < periodEnd) {
+    if (current !== null && sub.negotiated_price_fcfa === null && periodStart <= today && today < periodEnd) {
       const target = resolveTier(employees, grid, current.planType, sub.negotiated_price_fcfa)
       if (isUpgrade(current, target)) {
         let amount: number | null = null
         let upEnd = periodEnd
         if (current.annualPriceFcfa !== null && target.annualPriceFcfa !== null) {
-          if (quarterly) {
+          if (periodQuarterly) {
             const starts = quarterStarts(periodStart)
             let q = 0
             for (let k = 0; k < 4; k++) if ((starts[k] as string) <= today) q = k
@@ -460,7 +482,7 @@ async function processTenant(
 
     // ── 5. Trimestriel : échéances n° 2 à 4 de la période en cours ──
     const plan = currentTier(sub, grid)
-    if (quarterly && plan !== null) {
+    if (periodQuarterly && plan !== null) {
       const starts = quarterStarts(periodStart)
       for (let n = 2; n <= 4; n++) {
         const qStart = starts[n - 1] as string
