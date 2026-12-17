@@ -144,6 +144,11 @@ describe('PainCards — contenu', () => {
 
 describe('PainCards — animation', () => {
   const cards = (c: HTMLElement): HTMLElement[] => Array.from(c.querySelectorAll<HTMLElement>('.pnc-card'))
+  const card = (c: HTMLElement, i: number): HTMLElement => {
+    const el = cards(c)[i]
+    if (!el) throw new Error(`carte ${i} absente`)
+    return el
+  }
   const flipped = (c: HTMLElement): number[] =>
     cards(c).flatMap((el, i) => (el.classList.contains('flip') ? [i] : []))
 
@@ -163,13 +168,12 @@ describe('PainCards — animation', () => {
     vi.useFakeTimers()
     const { container } = render(<PainCards />)
     setIntersecting(true)
-    const el = cards(container)
-    fireEvent.mouseEnter(el[3])
+    fireEvent.mouseEnter(card(container, 3))
     expect(flipped(container)).toEqual([3])
     act(() => { vi.advanceTimersByTime(20000) })
     expect(flipped(container)).toEqual([3])
-    fireEvent.mouseLeave(el[3])
-    fireEvent.focus(el[4])
+    fireEvent.mouseLeave(card(container, 3))
+    fireEvent.focus(card(container, 4))
     expect(flipped(container)).toEqual([4])
     act(() => { vi.advanceTimersByTime(20000) })
     expect(flipped(container)).toEqual([4])
@@ -182,9 +186,9 @@ describe('PainCards — animation', () => {
     setIntersecting(true)
     act(() => { vi.advanceTimersByTime(30000) })
     expect(flipped(container)).toEqual([])
-    fireEvent.click(cards(container)[2])
+    fireEvent.click(card(container, 2))
     expect(flipped(container)).toEqual([2])
-    fireEvent.click(cards(container)[2])
+    fireEvent.click(card(container, 2))
     expect(flipped(container)).toEqual([])
   })
 })
