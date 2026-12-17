@@ -202,6 +202,7 @@ function invoiceMail(
   notice: 'issued' | NoticeKind,
   inv: DueInvoiceRow,
   lockDate: string,
+  today: string,
 ): { subject: string; html: string } {
   const amount = fcfa(inv.amount_fcfa)
   const due = frDate(inv.due_date)
@@ -227,7 +228,9 @@ function invoiceMail(
     .join('')
   const link = billingLink()
   const lockWarning = notice === 'issued' || notice === 'before' ? ''
-    : `<p>Sans règlement, votre compte passera en lecture seule le ${esc(frDate(lockDate))} : vos données restent consultables et exportables, mais plus modifiables.</p>`
+    : lockDate <= today
+      ? `<p>Votre compte est en lecture seule depuis le ${esc(frDate(lockDate))} : vos données restent consultables et exportables, mais plus modifiables jusqu’au règlement.</p>`
+      : `<p>Sans règlement, votre compte passera en lecture seule le ${esc(frDate(lockDate))} : vos données restent consultables et exportables, mais plus modifiables.</p>`
   const html = [
     '<p>Bonjour,</p>',
     `<p>${esc(intro[notice])}</p>`,
@@ -314,13 +317,30 @@ async function processTenant(
 
   const quarterly = sub.cycle === 'quarterly'
 
-  /** Émission avec alerte de prix manquant dédoublonnée et trace d'audit. */
+  /**
+   * Émission avec alertes dédoublonnées et trace d'audit. Un prix absent ou un
+   * montant nul n'émet rien et le signale (anti-objectif de la spec : jamais en
+   * silence) — sauf le complément à montant nul, qui n'est qu'une absence de
+   * différence à facturer.
+   */
   const issue = async (input: Omit<IssueInput, 'tenantId' | 'employeesCounted' | 'today'>): Promise<IssueResult> => {
     if (input.amountFcfa === null) {
+      // Facture déjà émise pour cette clé (prix effacé depuis) : rien à signaler.
+      const existing = (await client.query<{ id: string }>(
+        `SELECT id FROM platform.invoices WHERE tenant_id = $1 AND reason = $2 AND period_start = $3 AND installment_no = $4
+            AND kind = 'invoice' AND status <> 'cancelled' LIMIT 1`,
+        [tenantId, input.reason, input.periodStart, input.installmentNo],
+      )).rows[0]
+      if (existing) return { status: 'exists', invoiceId: existing.id }
       if (await alertOpen(client, tenantId, 'missing_price')) return { status: 'skipped', reason: 'no_price' }
       o.alerts += 1
     }
     const res = await issueInvoice(client, { ...input, tenantId, employeesCounted: employees, today })
+    if (res.status === 'skipped' && res.reason === 'zero_amount' && input.reason !== 'upgrade') {
+      const added = await alertOnce(client, tenantId, 'zero_amount',
+        `Montant nul pour l'offre ${planLabel(input)} (${input.reason}, période du ${input.periodStart}) : aucune facture émise.`)
+      o.alerts += added
+    }
     if (res.status === 'issued') {
       o.issued += 1
       await audit(client, 'billing.invoice.issue', 'invoice', res.invoiceId, {
@@ -363,10 +383,12 @@ async function processTenant(
       const end = addYears(start, 1)
       const amount = tier.annualPriceFcfa === null ? null
         : quarterly ? quarterlyInstallments(tier.annualPriceFcfa, st.quarterlySurchargePct)[0] : tier.annualPriceFcfa
+      // Trimestriel : la facture couvre son trimestre, l'abonnement couvre l'année.
+      const invoiceEnd = quarterly ? quarterStarts(start)[1] : end
       const res = await issue({
-        reason: 'first', installmentNo: quarterly ? 1 : 0, periodStart: start, periodEnd: end, dueDate: start,
+        reason: 'first', installmentNo: quarterly ? 1 : 0, periodStart: start, periodEnd: invoiceEnd, dueDate: start,
         amountFcfa: amount, planType: tier.planType, tierIndex: tier.tierIndex,
-        label: `Abonnement NexusRH ${planLabel(tier)} — du ${start} au ${end}${quarterly ? ' — trimestre 1/4' : ''}`,
+        label: `Abonnement NexusRH ${planLabel(tier)} — du ${start} au ${invoiceEnd}${quarterly ? ' — trimestre 1/4' : ''}`,
       })
       if (res.status === 'issued' || res.status === 'exists') {
         await setPlan(tier, start, end)
@@ -388,10 +410,11 @@ async function processTenant(
       const nextEnd = addYears(periodEnd, 1)
       const amount = tier.annualPriceFcfa === null ? null
         : quarterly ? quarterlyInstallments(tier.annualPriceFcfa, st.quarterlySurchargePct)[0] : tier.annualPriceFcfa
+      const invoiceEnd = quarterly ? quarterStarts(periodEnd)[1] : nextEnd
       await issue({
-        reason: 'renewal', installmentNo: quarterly ? 1 : 0, periodStart: periodEnd, periodEnd: nextEnd, dueDate: periodEnd,
+        reason: 'renewal', installmentNo: quarterly ? 1 : 0, periodStart: periodEnd, periodEnd: invoiceEnd, dueDate: periodEnd,
         amountFcfa: amount, planType: tier.planType, tierIndex: tier.tierIndex,
-        label: `Abonnement NexusRH ${planLabel(tier)} — du ${periodEnd} au ${nextEnd}${quarterly ? ' — trimestre 1/4' : ''}`,
+        label: `Abonnement NexusRH ${planLabel(tier)} — du ${periodEnd} au ${invoiceEnd}${quarterly ? ' — trimestre 1/4' : ''}`,
       })
     }
 
@@ -403,14 +426,23 @@ async function processTenant(
           LIMIT 1`,
         [tenantId, periodEnd],
       )).rows[0]
-      // Sans facture de renouvellement (prix absent…), la période ne bascule pas :
-      // le renouvellement est retenté chaque jour, l'alerte reste ouverte.
-      if (!renewal) break
-      const snap = (typeof renewal.snapshot === 'object' && renewal.snapshot !== null ? renewal.snapshot : {}) as { planType?: unknown; tierIndex?: unknown }
+      let next: { planType: PlanOfferType; tierIndex: number | null }
+      if (renewal) {
+        const snap = (typeof renewal.snapshot === 'object' && renewal.snapshot !== null ? renewal.snapshot : {}) as { planType?: unknown; tierIndex?: unknown }
+        next = isPlanType(snap.planType)
+          ? { planType: snap.planType, tierIndex: typeof snap.tierIndex === 'number' ? snap.tierIndex : null }
+          : { planType: (isPlanType(sub.plan_type) ? sub.plan_type : 'starter') as PlanOfferType, tierIndex: sub.tier_index }
+      } else {
+        // Pas de facture de renouvellement. Offre à prix nul (alerte `zero_amount`
+        // ouverte) : la période avance quand même, sans quoi dépassements et
+        // échéances s'arrêteraient pour toujours. Prix absent : la période ne
+        // bascule pas, le renouvellement est retenté chaque jour (alerte
+        // `missing_price` ouverte) et part dès que le prix est saisi.
+        const tier = resolveTier(employees, grid, isPlanType(sub.plan_type) ? sub.plan_type : null, sub.negotiated_price_fcfa)
+        if (tier.annualPriceFcfa !== 0) break
+        next = { planType: tier.planType, tierIndex: tier.tierIndex }
+      }
       const from = { planType: sub.plan_type, tierIndex: sub.tier_index }
-      const next = isPlanType(snap.planType)
-        ? { planType: snap.planType, tierIndex: typeof snap.tierIndex === 'number' ? snap.tierIndex : null }
-        : { planType: (isPlanType(sub.plan_type) ? sub.plan_type : 'starter') as PlanOfferType, tierIndex: sub.tier_index }
       const newEnd = addYears(periodEnd, 1)
       await setPlan(next, periodEnd, newEnd)
       if (from.planType !== next.planType || from.tierIndex !== next.tierIndex) {
@@ -449,9 +481,26 @@ async function processTenant(
             for (let k = 0; k < 4; k++) if ((starts[k] as string) <= today) q = k
             const qStart = starts[q] as string
             upEnd = q < 3 ? starts[q + 1] as string : periodEnd
-            const oldQ = quarterlyInstallments(current.annualPriceFcfa, st.quarterlySurchargePct)[q] ?? 0
-            const newQ = quarterlyInstallments(target.annualPriceFcfa, st.quarterlySurchargePct)[q] ?? 0
-            amount = prorateFcfa(oldQ, newQ, daysBetween(today, upEnd), daysBetween(qStart, upEnd))
+            const oldQs = quarterlyInstallments(current.annualPriceFcfa, st.quarterlySurchargePct)
+            const newQs = quarterlyInstallments(target.annualPriceFcfa, st.quarterlySurchargePct)
+            amount = prorateFcfa(oldQs[q] ?? 0, newQs[q] ?? 0, daysBetween(today, upEnd), daysBetween(qStart, upEnd))
+            // Trimestrialités suivantes DÉJÀ émises (fenêtre d'émission anticipée) à
+            // l'ancien prix : leur différence pleine entre dans ce complément, pour
+            // que « les trimestres suivants » soient bien facturés au nouveau prix.
+            // Base = prix de l'offre en cours, celui auquel elles ont été émises (ou
+            // déjà complétées par un dépassement précédent).
+            const later = (await client.query<{ n: number }>(
+              `SELECT installment_no AS n FROM platform.invoices
+                WHERE tenant_id = $1 AND kind = 'invoice' AND reason = 'installment'
+                  AND period_start > $2 AND period_start < $3 AND status <> 'cancelled'`,
+              [tenantId, today, periodEnd],
+            )).rows
+            for (const { n } of later) {
+              if (n < 2 || n > 4) continue
+              amount += Math.max(0, (newQs[n - 1] ?? 0) - (oldQs[n - 1] ?? 0))
+              const coveredEnd = n < 4 ? starts[n] as string : periodEnd
+              if (coveredEnd > upEnd) upEnd = coveredEnd
+            }
           } else {
             amount = prorateFcfa(current.annualPriceFcfa, target.annualPriceFcfa, daysBetween(today, periodEnd), daysBetween(periodStart, periodEnd))
           }
@@ -535,7 +584,7 @@ async function processTenant(
       [inv.id, notice],
     )
     if (ins.rows.length === 0) continue
-    o.mails.push({ invoiceId: inv.id, notice, number: inv.number, to: recipient, ...invoiceMail(notice, inv, lockDate) })
+    o.mails.push({ invoiceId: inv.id, notice, number: inv.number, to: recipient, ...invoiceMail(notice, inv, lockDate, today) })
   }
 
   if (mustLock && sub.state !== 'locked') {
@@ -697,5 +746,7 @@ export async function processBillingDailyJob(_job: Job): Promise<void> {
     logger.info({ today, ...report }, 'billing-daily: exécution terminée')
   } finally {
     await file.close().catch(() => { /* fermeture best-effort */ })
+    // Un client Redis par exécution : le fermer, sinon une connexion fuit chaque jour.
+    await connection.quit().catch(() => { /* fermeture best-effort */ })
   }
 }

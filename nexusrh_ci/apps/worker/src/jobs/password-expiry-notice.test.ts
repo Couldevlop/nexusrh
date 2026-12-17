@@ -14,14 +14,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { Job } from 'bullmq'
 
 const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }))
-const { addMock, closeMock } = vi.hoisted(() => ({ addMock: vi.fn(), closeMock: vi.fn() }))
+const { addMock, closeMock, quitMock } = vi.hoisted(() => ({ addMock: vi.fn(), closeMock: vi.fn(), quitMock: vi.fn(async () => 'OK') }))
 const { loggerMock } = vi.hoisted(() => ({
   loggerMock: { info: vi.fn(), error: vi.fn(), warn: vi.fn() },
 }))
 
 vi.mock('pg', () => ({ Pool: vi.fn(function () { return { query: queryMock, end: vi.fn() } }) }))
 vi.mock('../logger.js', () => ({ logger: loggerMock }))
-vi.mock('../redis.js', () => ({ createClient: () => ({}) }))
+vi.mock('../redis.js', () => ({ createClient: () => ({ quit: quitMock }) }))
 vi.mock('bullmq', () => ({
   Queue: vi.fn(function () { return { add: addMock, close: closeMock } }),
 }))
@@ -245,6 +245,13 @@ describe('processPasswordExpiryNoticeJob', () => {
     expect(addMock).toHaveBeenCalledTimes(3)
     const destinataires = addMock.mock.calls.map((c) => (c[1] as { to: string }).to)
     expect(destinataires).toEqual(['sept@b.ci', 'deux@b.ci', 'un@b.ci'])
+  })
+
+  it('ferme son client Redis après l envoi (sinon une connexion fuit à chaque exécution)', async () => {
+    quitMock.mockClear()
+    brancher({ comptes: [[{ id: 'u7', email: 'sept@b.ci', first_name: 'Sept', jours: 7 }], []] })
+    await processPasswordExpiryNoticeJob(job())
+    expect(quitMock).toHaveBeenCalledTimes(1)
   })
 
   it('ne prévient pas un compte déjà expiré : l API impose déjà le changement', async () => {
