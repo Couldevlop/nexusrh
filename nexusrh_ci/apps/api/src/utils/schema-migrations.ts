@@ -970,6 +970,19 @@ export async function ensurePlatformSchema(): Promise<void> {
       created_at  timestamptz NOT NULL DEFAULT now()
     )`,
     `CREATE INDEX IF NOT EXISTS platform_mbc_user_idx ON platform.mfa_backup_codes(user_id)`,
+    // ── Offres commerciales publiques (page d'accueil) — prix éditables par le super_admin ──
+    `CREATE TABLE IF NOT EXISTS platform.plan_offers (
+      plan_type    varchar(20) PRIMARY KEY CHECK (plan_type IN ('starter','business','enterprise','public_sector')),
+      price_fcfa   integer NULL CHECK (price_fcfa IS NULL OR price_fcfa >= 0),
+      price_unit   varchar(24) NOT NULL DEFAULT 'per_month' CHECK (price_unit IN ('per_month','per_employee_month')),
+      is_published boolean NOT NULL DEFAULT true,
+      is_featured  boolean NOT NULL DEFAULT false,
+      updated_at   timestamptz,
+      updated_by   uuid
+    )`,
+    `INSERT INTO platform.plan_offers (plan_type, is_featured) VALUES
+      ('starter', false), ('business', true), ('enterprise', false), ('public_sector', false)
+      ON CONFLICT (plan_type) DO NOTHING`,
 
     // ── Politique de sécurité paramétrable (super_admin) ──────────────────────
     // La table platform_settings peut déjà exister (créée en lazy par les routes
