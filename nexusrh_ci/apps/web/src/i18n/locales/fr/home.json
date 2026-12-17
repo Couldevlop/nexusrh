@@ -1177,6 +1177,7 @@
     },
     "price": {
       "onRequest": "Sur devis",
+      "from": "à partir de",
       "perMonth": "{{price}} FCFA par mois",
       "perEmployeeMonth": "{{price}} FCFA par salarié et par mois"
     },
