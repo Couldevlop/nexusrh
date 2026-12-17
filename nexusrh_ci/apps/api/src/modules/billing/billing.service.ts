@@ -6,7 +6,7 @@
  * (jamais d'interpolation d'une valeur non contrôlée — OWASP A03).
  */
 import type { Pool } from 'pg'
-import { lockOn, type PriceGrid } from '@nexusrhci/shared/billing'
+import type { PriceGrid } from '@nexusrhci/shared/billing'
 import type { Queryable } from '@nexusrhci/shared/billing-store'
 import { listEnterpriseTiers, listPlanOffers } from '../platform/plan-offers.service.js'
 
@@ -95,18 +95,4 @@ export async function loadBillingSettings(client: Queryable): Promise<BillingSet
     reminderAfterDays: r?.billing_reminder_after_days ?? 7,
     lockGraceDays: r?.billing_lock_grace_days ?? 15,
   }
-}
-
-/**
- * Date à partir de laquelle une facture due verrouille le tenant.
- * Grâce applicable : 0 pour la facture `first` née d'une fin d'essai — reconnue
- * à son échéance égale au début de période (l'activation hors essai, elle, fixe
- * l'échéance à aujourd'hui + grâce) — sinon `billing_lock_grace_days`.
- */
-export function invoiceLockDate(
-  inv: { reason: string; period_start: string; due_date: string },
-  lockGraceDays: number,
-): string {
-  const trialFirst = inv.reason === 'first' && inv.due_date === inv.period_start
-  return lockOn(inv.due_date, trialFirst ? 0 : lockGraceDays)
 }

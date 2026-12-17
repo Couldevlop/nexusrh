@@ -10,14 +10,14 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
-import { addDays, addYears, quarterlyInstallments, resolveTier } from '@nexusrhci/shared/billing'
+import { addDays, addYears, lockGraceFor, lockOn, quarterlyInstallments, quarterStarts, resolveTier, type ResolvedTier } from '@nexusrhci/shared/billing'
 import { issueCreditNote, issueInvoice } from '@nexusrhci/shared/billing-store'
 import { PLAN_OFFER_TYPES, type PlanOfferType } from '@nexusrhci/shared/plan-offers'
 import { pool } from '../../db/pool.js'
 import { auditPlatform } from '../../utils/audit-log.js'
 import { ensurePlatformSchema } from '../../utils/schema-migrations.js'
 import { invalidateBillingLockCache } from '../../services/billing-lock.service.js'
-import { countActiveEmployees, invoiceLockDate, loadBillingSettings, loadPriceGrid } from './billing.service.js'
+import { countActiveEmployees, loadBillingSettings, loadPriceGrid } from './billing.service.js'
 
 const INT4_MAX = 2_147_483_647
 
@@ -30,6 +30,30 @@ const PLAN_LABELS: Record<PlanOfferType, string> = {
 
 function isPlanOfferType(v: unknown): v is PlanOfferType {
   return typeof v === 'string' && (PLAN_OFFER_TYPES as readonly string[]).includes(v)
+}
+
+/**
+ * Plan courant servant au classement. Celui de l'abonnement fait foi ; s'il est
+ * absent (tenants migrés : `subscriptions.plan_type` NULL), un tenant créé en
+ * secteur public le reste — il n'est JAMAIS reclassé au comptage des salariés.
+ */
+function currentPlanOf(subPlan: string | null, tenantPlan: string | null): PlanOfferType | null {
+  if (isPlanOfferType(subPlan)) return subPlan
+  return tenantPlan === 'public_sector' ? 'public_sector' : null
+}
+
+function planLabelOf(tier: ResolvedTier): string {
+  return `${PLAN_LABELS[tier.planType]}${tier.tierIndex !== null ? ` (palier ${tier.tierIndex + 1})` : ''}`
+}
+
+/** Relit une facture tout juste émise (ou existante) ; son absence est une incohérence → 500. */
+async function readInvoice(client: PoolClient, id: string): Promise<{ id: string; number: string; amountFcfa: number; dueDate: string }> {
+  const row = (await client.query<{ id: string; number: string; amount_fcfa: number; due_date: string }>(
+    `SELECT id, number, amount_fcfa, due_date::text AS due_date FROM platform.invoices WHERE id = $1`,
+    [id],
+  )).rows[0]
+  if (!row) throw new Error('invoice_missing')
+  return { id: row.id, number: row.number, amountFcfa: row.amount_fcfa, dueDate: row.due_date }
 }
 
 /** Date du jour (UTC = heure d'Abidjan), `AAAA-MM-JJ`. */
@@ -82,7 +106,10 @@ async function releaseLockIfCleared(client: PoolClient, tenantId: string, today:
        FROM platform.invoices WHERE tenant_id = $1 AND kind = 'invoice' AND status = 'due'`,
     [tenantId],
   )
-  if (due.rows.some(inv => invoiceLockDate(inv, settings.lockGraceDays) <= today)) return false
+  // Règle de grâce partagée avec le worker (billing-daily) : @nexusrhci/shared/billing.
+  const reached = due.rows.some(inv =>
+    lockOn(inv.due_date, lockGraceFor(inv.reason, inv.due_date, inv.period_start, settings.lockGraceDays)) <= today)
+  if (reached) return false
   const upd = await client.query(
     `UPDATE platform.subscriptions SET state = 'active', locked_at = NULL, updated_at = now()
       WHERE tenant_id = $1 AND state = 'locked' RETURNING tenant_id`,
@@ -110,7 +137,8 @@ const settingsSchema = z.object({
   rib: optText(64),
   iban: optText(64),
   swift: optText(20),
-  taxMention: optText(500),
+  // La mention fiscale n'est jamais vide sur une facture : défaut « TVA non applicable ».
+  taxMention: optText(500).transform(v => v ?? 'TVA non applicable'),
   certificationNote: optText(1000),
   quarterlySurchargePct: z.number().int().min(0).max(50),
   issueDaysBefore: delay,
@@ -143,6 +171,7 @@ const paymentSchema = z.object({
 interface SubscriptionListRow {
   tenant_id: string
   tenant_name: string
+  tenant_plan_type: string | null
   billing_enabled: boolean | null
   plan_type: string | null
   tier_index: number | null
@@ -239,7 +268,7 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
         await ensurePlatformSchema()
         // LEFT JOIN : un tenant sans ligne d'abonnement apparaît « pending », facturation désactivée.
         const { rows } = await pool.query<SubscriptionListRow>(
-          `SELECT t.id AS tenant_id, t.name AS tenant_name, s.billing_enabled, s.plan_type, s.tier_index,
+          `SELECT t.id AS tenant_id, t.name AS tenant_name, t.plan_type AS tenant_plan_type, s.billing_enabled, s.plan_type, s.tier_index,
                   s.negotiated_price_fcfa, s.cycle, s.period_start::text AS period_start,
                   s.period_end::text AS period_end, s.state, s.employees_counted, s.billing_email,
                   (SELECT COALESCE(SUM(GREATEST(0, i.amount_fcfa - COALESCE(
@@ -255,6 +284,7 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.send(rows.map(r => ({
           tenantId: r.tenant_id,
           tenantName: r.tenant_name,
+          tenantPlanType: r.tenant_plan_type,
           billingEnabled: r.billing_enabled ?? false,
           planType: r.plan_type,
           tierIndex: r.tier_index,
@@ -324,8 +354,8 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
       const { tenantId } = params.data
       try {
         await ensurePlatformSchema()
-        const tenant = (await pool.query<{ id: string; name: string; schema_name: string; trial_end: string | null }>(
-          `SELECT id, name, schema_name,
+        const tenant = (await pool.query<{ id: string; name: string; schema_name: string; plan_type: string | null; trial_end: string | null }>(
+          `SELECT id, name, schema_name, plan_type,
                   to_char(trial_ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS trial_end
              FROM platform.tenants WHERE id = $1`,
           [tenantId],
@@ -337,7 +367,7 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
         const today = todayIso()
 
         const outcome = await inTransaction(async (client) => {
-                    await client.query(
+          await client.query(
             `INSERT INTO platform.subscriptions (tenant_id, billing_enabled) VALUES ($1, true)
              ON CONFLICT (tenant_id) DO NOTHING`,
             [tenantId],
@@ -352,9 +382,7 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
 
           const grid = await loadPriceGrid(client)
           const settings = await loadBillingSettings(client)
-          // Seul le plan de l'abonnement compte : la case « Secteur public » (PUT) fait foi.
-          const currentPlan = isPlanOfferType(sub.plan_type) ? sub.plan_type : null
-          const tier = resolveTier(employees, grid, currentPlan, sub.negotiated_price_fcfa)
+          const tier = resolveTier(employees, grid, currentPlanOf(sub.plan_type, tenant.plan_type), sub.negotiated_price_fcfa)
 
           const trialAhead = tenant.trial_end !== null && tenant.trial_end > today
           const periodStart = trialAhead && tenant.trial_end !== null ? tenant.trial_end : today
@@ -364,15 +392,17 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
           const amount = tier.annualPriceFcfa === null ? null
             : quarterly ? quarterlyInstallments(tier.annualPriceFcfa, settings.quarterlySurchargePct)[0]
               : tier.annualPriceFcfa
-          const planLabel = `${PLAN_LABELS[tier.planType]}${tier.tierIndex !== null ? ` (palier ${tier.tierIndex + 1})` : ''}`
-          const label = `Abonnement NexusRH ${planLabel} — du ${periodStart} au ${periodEnd}${quarterly ? ' — trimestre 1/4' : ''}`
+          // Période COUVERTE par la facture : l'année en annuel, le 1er trimestre en
+          // trimestriel (l'abonnement, lui, court toujours sur un an).
+          const invoiceEnd = quarterly ? quarterStarts(periodStart)[1] : periodEnd
+          const label = `Abonnement NexusRH ${planLabelOf(tier)} — du ${periodStart} au ${invoiceEnd}${quarterly ? ' — trimestre 1/4' : ''}`
 
           const issued = await issueInvoice(client, {
             tenantId,
             reason: 'first',
             installmentNo: quarterly ? 1 : 0,
             periodStart,
-            periodEnd,
+            periodEnd: invoiceEnd,
             dueDate,
             amountFcfa: amount,
             planType: tier.planType,
@@ -384,10 +414,7 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
           // Prix absent : l'alerte écrite par issueInvoice doit survivre → COMMIT, pas d'activation.
           if (issued.status === 'skipped') return { kind: 'skipped' as const, reason: issued.reason }
 
-          const inv = (await client.query<{ id: string; number: string; amount_fcfa: number; due_date: string }>(
-            `SELECT id, number, amount_fcfa, due_date::text AS due_date FROM platform.invoices WHERE id = $1`,
-            [issued.invoiceId],
-          )).rows[0]
+          const invoice = await readInvoice(client, issued.invoiceId)
           await client.query(
             `UPDATE platform.subscriptions
                 SET billing_enabled = true, plan_type = $2, tier_index = $3, period_start = $4, period_end = $5,
@@ -397,12 +424,7 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
           )
           return {
             kind: 'issued' as const,
-            invoice: {
-              id: issued.invoiceId,
-              number: inv?.number ?? (issued.status === 'issued' ? issued.number : ''),
-              amountFcfa: inv?.amount_fcfa ?? amount ?? 0,
-              dueDate: inv?.due_date ?? dueDate,
-            },
+            invoice,
             planType: tier.planType,
             tierIndex: tier.tierIndex,
             employees,
@@ -429,6 +451,136 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
         if (refused) return refused
         request.log.error({ err }, 'billing: activation impossible')
         return reply.status(500).send({ error: "Activation de l'abonnement impossible." })
+      }
+    },
+  })
+
+  fastify.post('/subscriptions/:tenantId/reissue', {
+    preHandler: [fastify.authorize('super_admin')],
+    schema: { tags: ['platform'], summary: 'Réémet la facture annulée par avoir de la période en cours' },
+    handler: async (request, reply) => {
+      const params = tenantParams.safeParse(request.params)
+      if (!params.success) return reply.status(400).send({ error: 'Identifiant de tenant invalide.' })
+      const { tenantId } = params.data
+      try {
+        await ensurePlatformSchema()
+        const tenant = (await pool.query<{ schema_name: string; plan_type: string | null }>(
+          `SELECT schema_name, plan_type FROM platform.tenants WHERE id = $1`, [tenantId],
+        )).rows[0]
+        if (!tenant) return reply.status(404).send({ error: 'Tenant introuvable.' })
+        const employees = await countActiveEmployees(pool, tenant.schema_name)
+        const today = todayIso()
+
+        const outcome = await inTransaction(async (client) => {
+          const sub = (await client.query<{
+            plan_type: string | null; negotiated_price_fcfa: number | null; cycle: string; state: string
+            period_start: string | null; period_end: string | null
+          }>(
+            `SELECT plan_type, negotiated_price_fcfa, cycle, state,
+                    period_start::text AS period_start, period_end::text AS period_end
+               FROM platform.subscriptions WHERE tenant_id = $1 FOR UPDATE`,
+            [tenantId],
+          )).rows[0]
+          if (!sub || sub.state === 'pending' || sub.period_start === null || sub.period_end === null) {
+            throw new BillingRefusal(409, { error: "Abonnement non actif : utilisez l'activation.", reason: 'not_active' })
+          }
+          // Facture de la période en cours annulée par avoir et pas encore remplacée :
+          // aucune facture non annulée de même motif et même début de période. Une
+          // seconde réémission ne trouve donc plus rien (pas de doublon) ; l'index
+          // unique d'idempotence exclut les factures annulées, la clé
+          // (tenant, motif, début, n°) est libre pour la remplaçante.
+          const cancelled = (await client.query<{
+            id: string; number: string; reason: string; installment_no: number
+            period_start: string; period_end: string; due_date: string
+          }>(
+            `SELECT c.id, c.number, c.reason, c.installment_no, c.period_start::text AS period_start,
+                    c.period_end::text AS period_end, c.due_date::text AS due_date
+               FROM platform.invoices c
+              WHERE c.tenant_id = $1 AND c.kind = 'invoice' AND c.status = 'cancelled'
+                AND c.period_start >= $2::date AND c.period_start < $3::date
+                AND NOT EXISTS (
+                  SELECT 1 FROM platform.invoices o
+                   WHERE o.tenant_id = c.tenant_id AND o.kind = 'invoice' AND o.status <> 'cancelled'
+                     AND o.reason = c.reason AND o.period_start = c.period_start)
+              ORDER BY c.issued_at DESC
+              LIMIT 1`,
+            [tenantId, sub.period_start, sub.period_end],
+          )).rows[0]
+          if (!cancelled) {
+            throw new BillingRefusal(409, { error: 'Aucune facture annulée à réémettre pour la période en cours.', reason: 'nothing_to_reissue' })
+          }
+          if (cancelled.reason === 'upgrade') {
+            throw new BillingRefusal(409, { error: 'Un complément annulé ne se réémet pas : il sera recalculé au prochain passage.', reason: 'not_reissuable' })
+          }
+
+          const grid = await loadPriceGrid(client)
+          const settings = await loadBillingSettings(client)
+          const tier = resolveTier(employees, grid, currentPlanOf(sub.plan_type, tenant.plan_type), sub.negotiated_price_fcfa)
+
+          // Facture d'ouverture (first/renewal) : modalité ACTUELLE de l'abonnement.
+          // Trimestrialité n° 2 à 4 : même numéro et même période que l'annulée.
+          const opening = cancelled.reason === 'first' || cancelled.reason === 'renewal'
+          const quarterly = opening ? sub.cycle === 'quarterly' : true
+          const installmentNo = opening ? (quarterly ? 1 : 0) : cancelled.installment_no
+          const periodStart = cancelled.period_start
+          const periodEnd = opening
+            ? (quarterly ? quarterStarts(periodStart)[1] : sub.period_end)
+            : cancelled.period_end
+          const amount = tier.annualPriceFcfa === null ? null
+            : quarterly ? (quarterlyInstallments(tier.annualPriceFcfa, settings.quarterlySurchargePct)[installmentNo - 1] ?? null)
+              : tier.annualPriceFcfa
+          // Le client reçoit le temps de payer la facture corrigée.
+          const minDue = addDays(today, settings.lockGraceDays)
+          const dueDate = cancelled.due_date > minDue ? cancelled.due_date : minDue
+          const quarterTag = quarterly ? ` — trimestre ${installmentNo}/4` : ''
+          const label = `Abonnement NexusRH ${planLabelOf(tier)} — du ${periodStart} au ${periodEnd}${quarterTag} (remplace ${cancelled.number})`
+
+          const issued = await issueInvoice(client, {
+            tenantId,
+            reason: cancelled.reason === 'renewal' ? 'renewal' : cancelled.reason === 'first' ? 'first' : 'installment',
+            installmentNo,
+            periodStart,
+            periodEnd,
+            dueDate,
+            amountFcfa: amount,
+            planType: tier.planType,
+            tierIndex: tier.tierIndex,
+            employeesCounted: employees,
+            label,
+            today,
+          })
+          if (issued.status === 'skipped') return { kind: 'skipped' as const, reason: issued.reason }
+          const invoice = await readInvoice(client, issued.invoiceId)
+          if (opening) {
+            await client.query(
+              `UPDATE platform.subscriptions SET plan_type = $2, tier_index = $3, employees_counted = $4, updated_at = now()
+                WHERE tenant_id = $1`,
+              [tenantId, tier.planType, tier.tierIndex, employees],
+            )
+          }
+          return { kind: 'issued' as const, invoice, replaces: cancelled.id, replacesNumber: cancelled.number }
+        })
+
+        if (outcome.kind === 'skipped') {
+          const msg = outcome.reason === 'no_price'
+            ? 'Prix non renseigné pour cette offre : aucune facture émise (alerte créée).'
+            : 'Montant nul : aucune facture émise.'
+          return reply.status(409).send({ error: msg, reason: outcome.reason })
+        }
+        auditPlatform({
+          userId: request.user.sub,
+          action: 'billing.reissue',
+          entity: 'invoice',
+          entityId: outcome.invoice.id,
+          changes: { invoice: outcome.invoice, replaces: outcome.replaces, replacesNumber: outcome.replacesNumber, tenantId },
+          ip: request.ip,
+        })
+        return reply.send({ invoice: outcome.invoice })
+      } catch (err) {
+        const refused = sendRefusal(reply, err)
+        if (refused) return refused
+        request.log.error({ err }, 'billing: réémission impossible')
+        return reply.status(500).send({ error: 'Réémission de la facture impossible.' })
       }
     },
   })

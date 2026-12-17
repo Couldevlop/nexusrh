@@ -55,16 +55,22 @@ const TODAY = '2027-03-01'
 interface Inv {
   id: string; kind: 'invoice' | 'credit_note'; status: string; tenant_id: string; reason: string
   installment_no: number; period_start: string; period_end: string; due_date: string; amount_fcfa: number
+  number?: string; label?: string
 }
 interface State {
   invoices: Inv[]
   payments: Array<{ invoice_id: string; amount_fcfa: number }>
   alerts: Array<{ kind: string; message: string }>
-  sub: { tenant_id: string; billing_enabled: boolean; plan_type: string | null; tier_index: number | null; negotiated_price_fcfa: number | null; cycle: string; state: string }
+  sub: {
+    tenant_id: string; billing_enabled: boolean; plan_type: string | null; tier_index: number | null
+    negotiated_price_fcfa: number | null; cycle: string; state: string; period_start: string | null; period_end: string | null
+  }
+  tenantPlan: string
   prices: Record<string, number | null>
   employees: number
   trialEnd: string | null
   sql: string[]
+  params: unknown[][]
 }
 let st: State
 
@@ -73,11 +79,13 @@ function freshState(): State {
     invoices: [],
     payments: [],
     alerts: [],
-    sub: { tenant_id: TENANT, billing_enabled: true, plan_type: null, tier_index: null, negotiated_price_fcfa: null, cycle: 'annual', state: 'pending' },
+    sub: { tenant_id: TENANT, billing_enabled: true, plan_type: null, tier_index: null, negotiated_price_fcfa: null, cycle: 'annual', state: 'pending', period_start: null, period_end: null },
+    tenantPlan: 'starter',
     prices: { starter: null, business: null, enterprise: null, public_sector: null },
     employees: 12,
     trialEnd: null,
     sql: [],
+    params: [],
   }
 }
 
@@ -95,6 +103,7 @@ const res = (rows: unknown[], rowCount: number | null = rows.length) => ({ rows,
 async function route(sql: string, params: unknown[] = []): Promise<{ rows: unknown[]; rowCount: number | null }> {
   const s = sql.replace(/\s+/g, ' ').trim()
   st.sql.push(s)
+  st.params.push(params)
   if (/^(BEGIN|COMMIT|ROLLBACK)$/.test(s)) return res([])
   if (/pg_advisory_xact_lock/.test(s)) return res([{}])
   if (/INSERT INTO platform\.billing_alerts/.test(s)) {
@@ -111,8 +120,25 @@ async function route(sql: string, params: unknown[] = []): Promise<{ rows: unkno
   }
   if (/FROM platform\.platform_settings/.test(s)) return res([SETTINGS_ROW])
   if (/\.employees WHERE status = 'active'/.test(s)) return res([{ n: st.employees }])
+  if (/FROM platform\.tenants t LEFT JOIN platform\.subscriptions s/.test(s)) {
+    return res([{
+      tenant_id: TENANT, tenant_name: 'SOTRA', tenant_plan_type: st.tenantPlan, billing_enabled: st.sub.billing_enabled,
+      plan_type: st.sub.plan_type, tier_index: null, negotiated_price_fcfa: null, cycle: st.sub.cycle,
+      period_start: st.sub.period_start, period_end: st.sub.period_end, state: st.sub.state, employees_counted: null,
+      billing_email: null, balance_due_fcfa: '0', next_due_date: null,
+    }])
+  }
   if (/FROM platform\.tenants/.test(s) && !/JOIN/.test(s)) {
-    return res([{ id: TENANT, name: 'SOTRA', city: 'Abidjan', schema_name: 'tenant_sotra', status: 'active', plan_type: 'starter', trial_end: st.trialEnd }])
+    return res([{ id: TENANT, name: 'SOTRA', city: 'Abidjan', schema_name: 'tenant_sotra', status: 'active', plan_type: st.tenantPlan, trial_end: st.trialEnd }])
+  }
+  // Facture annulée de la période en cours, pas encore remplacée (réémission).
+  if (/status = 'cancelled'/.test(s) && /NOT EXISTS/.test(s)) {
+    const [tenantId, from, to] = params as [string, string, string]
+    const c = st.invoices.filter(i => i.tenant_id === tenantId && i.kind === 'invoice' && i.status === 'cancelled'
+      && i.period_start >= from && i.period_start < to
+      && !st.invoices.some(o => o.kind === 'invoice' && o.status !== 'cancelled' && o.reason === i.reason && o.period_start === i.period_start))
+      .reverse()[0]
+    return res(c ? [{ ...c, number: c.number ?? 'NX-2027-0001' }] : [])
   }
   if (/INSERT INTO platform\.subscriptions/.test(s)) return res([], 0)
   if (/FROM platform\.subscriptions WHERE tenant_id = \$1 FOR UPDATE/.test(s)) return res([{ ...st.sub }])
@@ -129,12 +155,19 @@ async function route(sql: string, params: unknown[] = []): Promise<{ rows: unkno
   if (/SELECT id FROM platform\.invoices WHERE tenant_id = \$1 AND reason = \$2/.test(s)) return res([])
   if (/INSERT INTO platform\.invoices/.test(s)) {
     const id = '44444444-4444-4444-8444-444444444444'
+    const isCredit = s.includes("'credit_note'")
+    const snapshot = isCredit ? {} : JSON.parse(String(params[8])) as { label?: string }
     st.invoices.push({
-      id, kind: s.includes("'credit_note'") ? 'credit_note' : 'invoice', status: 'due', tenant_id: TENANT,
+      id, kind: isCredit ? 'credit_note' : 'invoice', status: 'due', tenant_id: TENANT,
       reason: String(params[2]), installment_no: Number(params[3]), period_start: String(params[4]),
       period_end: String(params[5]), due_date: String(params[6]), amount_fcfa: Number(params[7]),
+      number: String(params[0]), label: snapshot.label,
     })
     return res([{ id }])
+  }
+  if (/SELECT id, number, amount_fcfa, due_date::text AS due_date FROM platform\.invoices WHERE id = \$1$/.test(s)) {
+    const inv = st.invoices.find(i => i.id === params[0])
+    return res(inv ? [{ id: inv.id, number: inv.number, amount_fcfa: inv.amount_fcfa, due_date: inv.due_date }] : [])
   }
   if (/FROM platform\.invoices WHERE id = \$1 FOR UPDATE/.test(s)) {
     const inv = st.invoices.find(i => i.id === params[0])
@@ -203,6 +236,7 @@ describe('RBAC', () => {
       ['POST', `/platform/billing/subscriptions/${TENANT}/activate`],
       ['POST', `/platform/billing/invoices/${INV}/payments`],
       ['GET', '/platform/billing/alerts'],
+      ['POST', `/platform/billing/subscriptions/${TENANT}/reissue`],
     ] as const) {
       const r = await app.inject({ method, url, headers: h('admin'), payload: method === 'POST' ? {} : undefined })
       expect(r.statusCode, `${method} ${url}`).toBe(403)
@@ -242,7 +276,20 @@ describe('POST /subscriptions/:tenantId/activate', () => {
     expect(r.statusCode).toBe(200)
     // 300 000 × 1,05 = 315 000 → 78 750 par trimestre
     expect(JSON.parse(r.body).invoice).toMatchObject({ amountFcfa: 78_750, dueDate: '2027-03-20' })
-    expect(st.invoices[0]).toMatchObject({ reason: 'first', installment_no: 1, period_start: '2027-03-20', due_date: '2027-03-20' })
+    // Période couverte par la facture = 1er trimestre ; l'abonnement, lui, court sur un an.
+    expect(st.invoices[0]).toMatchObject({ reason: 'first', installment_no: 1, period_start: '2027-03-20', period_end: '2027-06-20', due_date: '2027-03-20' })
+    expect(st.invoices[0]?.label).toContain('du 2027-03-20 au 2027-06-20 — trimestre 1/4')
+    const subUpdate = st.sql.findIndex(q => /UPDATE platform\.subscriptions SET billing_enabled = true/.test(q))
+    expect(st.params[subUpdate]?.slice(3, 5)).toEqual(['2027-03-20', '2028-03-20'])
+  })
+
+  it('tenant migré secteur public (abonnement sans plan) : jamais reclassé au comptage', async () => {
+    st.prices.starter = 300_000
+    st.prices.public_sector = 500_000
+    st.tenantPlan = 'public_sector'
+    const r = await app.inject({ method: 'POST', url: `/platform/billing/subscriptions/${TENANT}/activate`, headers: h('super_admin') })
+    expect(r.statusCode).toBe(200)
+    expect(JSON.parse(r.body).invoice).toMatchObject({ amountFcfa: 500_000 })
   })
 
   it('abonnement déjà actif → 409 already_active, aucune facture', async () => {
@@ -358,7 +405,86 @@ describe('POST /invoices/:id/credit-note', () => {
   })
 })
 
+describe('POST /subscriptions/:tenantId/reissue', () => {
+  const reissue = () => app.inject({ method: 'POST', url: `/platform/billing/subscriptions/${TENANT}/reissue`, headers: h('super_admin') })
+  function activeSub(): void {
+    st.sub = { ...st.sub, state: 'active', plan_type: 'starter', period_start: '2027-02-01', period_end: '2028-02-01' }
+  }
+
+  it('facture first annulée par avoir → facture de remplacement, même période, prix courant', async () => {
+    activeSub()
+    st.prices.starter = 300_000
+    st.invoices.push(overdueInvoice({ status: 'cancelled', reason: 'first', period_start: '2027-02-01', period_end: '2028-02-01', due_date: '2027-02-16', amount_fcfa: 250_000, number: 'NX-2027-0003' }))
+    const r = await reissue()
+    expect(r.statusCode).toBe(200)
+    expect(JSON.parse(r.body).invoice).toMatchObject({ number: 'NX-2027-0007', amountFcfa: 300_000 })
+    const repl = st.invoices.find(i => i.status === 'due')
+    expect(repl).toMatchObject({ reason: 'first', installment_no: 0, period_start: '2027-02-01', period_end: '2028-02-01' })
+    // Échéance laissée au client : jamais antérieure à aujourd'hui + grâce.
+    expect(repl?.due_date).toBe('2027-03-16')
+    expect(repl?.label).toContain('NX-2027-0003')
+    expect(auditMock).toHaveBeenCalledWith(expect.objectContaining({ action: 'billing.reissue', changes: expect.objectContaining({ replaces: INV }) }))
+  })
+
+  it('trimestriel : la trimestrialité annulée est réémise avec son numéro et sa période', async () => {
+    activeSub()
+    st.sub.cycle = 'quarterly'
+    st.prices.starter = 300_000
+    st.invoices.push(overdueInvoice({ status: 'cancelled', reason: 'installment', installment_no: 2, period_start: '2027-05-01', period_end: '2027-08-01', due_date: '2027-05-01', amount_fcfa: 78_750 }))
+    const r = await reissue()
+    expect(r.statusCode).toBe(200)
+    expect(st.invoices.find(i => i.status === 'due')).toMatchObject({ reason: 'installment', installment_no: 2, period_start: '2027-05-01', period_end: '2027-08-01', amount_fcfa: 78_750 })
+  })
+
+  it('aucune facture annulée à remplacer → 409', async () => {
+    activeSub()
+    st.prices.starter = 300_000
+    const r = await reissue()
+    expect(r.statusCode).toBe(409)
+    expect(JSON.parse(r.body)).toMatchObject({ reason: 'nothing_to_reissue' })
+  })
+
+  it('facture annulée déjà remplacée → 409 (pas de doublon)', async () => {
+    activeSub()
+    st.prices.starter = 300_000
+    st.invoices.push(overdueInvoice({ status: 'cancelled', reason: 'first', period_start: '2027-02-01' }))
+    st.invoices.push(overdueInvoice({ id: '66666666-6666-4666-8666-666666666666', reason: 'first', period_start: '2027-02-01' }))
+    const r = await reissue()
+    expect(r.statusCode).toBe(409)
+    expect(st.invoices).toHaveLength(2)
+  })
+
+  it('abonnement non actif → 409', async () => {
+    const r = await reissue()
+    expect(r.statusCode).toBe(409)
+    expect(JSON.parse(r.body)).toMatchObject({ reason: 'not_active' })
+  })
+})
+
 describe('Paramètres et divers', () => {
+  it('GET /subscriptions expose le plan du tenant (écart secteur public visible)', async () => {
+    st.tenantPlan = 'public_sector'
+    const r = await app.inject({ method: 'GET', url: '/platform/billing/subscriptions', headers: h('super_admin') })
+    expect(r.statusCode).toBe(200)
+    expect(JSON.parse(r.body)[0]).toMatchObject({ tenantId: TENANT, tenantPlanType: 'public_sector', planType: null })
+  })
+
+  it('PUT /settings : mention fiscale vide → « TVA non applicable »', async () => {
+    const payload = {
+      rccm: null, ncc: null, bankName: null, accountHolder: null, rib: null, iban: null, swift: null,
+      taxMention: '  ', certificationNote: null, quarterlySurchargePct: 5, issueDaysBefore: 30,
+      trialIssueDaysBefore: 15, reminderBeforeDays: 7, reminderAfterDays: 7, lockGraceDays: 15,
+    }
+    const r = await app.inject({ method: 'PUT', url: '/platform/billing/settings', headers: h('super_admin'), payload })
+    expect(r.statusCode).toBe(200)
+    const at = st.sql.findIndex(q => /UPDATE platform\.platform_settings/.test(q))
+    expect(st.params[at]?.[7]).toBe('TVA non applicable')
+    const r2 = await app.inject({ method: 'PUT', url: '/platform/billing/settings', headers: h('super_admin'), payload: { ...payload, taxMention: null } })
+    expect(r2.statusCode).toBe(200)
+    const at2 = st.sql.map(q => /UPDATE platform\.platform_settings/.test(q)).lastIndexOf(true)
+    expect(st.params[at2]?.[7]).toBe('TVA non applicable')
+  })
+
   it('GET /settings → champs billing_* en camelCase', async () => {
     const r = await app.inject({ method: 'GET', url: '/platform/billing/settings', headers: h('super_admin') })
     expect(r.statusCode).toBe(200)
