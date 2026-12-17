@@ -156,15 +156,18 @@ export default function HomePage() {
     { key: 'cycle', href: `#${HOME_ANCHORS.cycle}` },
   ] as const
 
+  // Largeur d'écran à partir de laquelle chaque lien tient dans la barre sans
+  // passer à la ligne (FR, le plus long) ; les autres restent dans le menu replié.
+  const NAV_SHOW = { lg: '', xl: 'hidden xl:inline', '2xl': 'hidden 2xl:inline' } as const
   const navLinks = [
-    { href: '#produit', label: 'nav.product', wide: false },
-    { href: '#conformite', label: 'nav.compliance', wide: false },
-    { href: `#${HOME_ANCHORS.problems}`, label: 'nav.problems', wide: true },
-    { href: `#${HOME_ANCHORS.reasons}`, label: 'nav.reasons', wide: true },
-    { href: `#${HOME_ANCHORS.offers}`, label: 'nav.offers', wide: false },
-    { href: `#${HOME_ANCHORS.deploy}`, label: 'nav.deploy', wide: false },
-    { href: '#securite', label: 'nav.security', wide: false },
-    { href: `#${HOME_ANCHORS.faq}`, label: 'nav.faq', wide: false },
+    { href: '#produit', label: 'nav.product', show: NAV_SHOW.lg },
+    { href: '#conformite', label: 'nav.compliance', show: NAV_SHOW.xl },
+    { href: `#${HOME_ANCHORS.problems}`, label: 'nav.problems', show: NAV_SHOW['2xl'] },
+    { href: `#${HOME_ANCHORS.reasons}`, label: 'nav.reasons', show: NAV_SHOW['2xl'] },
+    { href: `#${HOME_ANCHORS.offers}`, label: 'nav.offers', show: NAV_SHOW.lg },
+    { href: `#${HOME_ANCHORS.deploy}`, label: 'nav.deploy', show: NAV_SHOW.xl },
+    { href: '#securite', label: 'nav.security', show: NAV_SHOW.xl },
+    { href: `#${HOME_ANCHORS.faq}`, label: 'nav.faq', show: NAV_SHOW.lg },
   ]
 
   const audience   = ['sme', 'group', 'public', 'agency'] as const
@@ -202,16 +205,16 @@ export default function HomePage() {
 
       {/* ── Barre ─────────────────────────────────────────────────────── */}
       <header className="sticky top-0 z-40 bg-white/90 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-6 py-3">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-6 py-3 xl:max-w-7xl 2xl:max-w-[1400px]">
           {/* Le logo de l'éditeur ouvre l'en-tête, en pleine taille. */}
-          <a href="#contenu" className="flex items-center gap-3 sm:gap-4">
+          <a href="#contenu" className="flex shrink-0 items-center gap-3 sm:gap-4">
             <img src="/openlab.png" alt="OpenLab Consulting" className="h-9 w-auto sm:h-11" />
             <span className="h-8 w-px bg-[#E4E8EB]" />
             <span className="text-[15px] font-bold tracking-tight sm:text-[17px]">NexusRH</span>
           </a>
-          <nav className="hidden items-center gap-7 text-sm font-medium text-[#5A6672] lg:flex">
+          <nav className="hidden items-center gap-5 whitespace-nowrap text-sm font-medium text-[#5A6672] lg:flex">
             {navLinks.slice(0, 2).map(l => (
-              <a key={l.href} href={l.href} className="transition-colors hover:text-[#0F1214]">{t(l.label)}</a>
+              <a key={l.href} href={l.href} className={`transition-colors hover:text-[#0F1214] ${l.show}`}>{t(l.label)}</a>
             ))}
             {/* Menu « Modules » (disclosure) : le bouton bascule au clic, le survol l'ouvre,
                 Échap le referme ; la souris qui quitte le menu ne le ferme pas si le focus clavier y est. */}
@@ -243,10 +246,10 @@ export default function HomePage() {
               </div>
             </div>
             {navLinks.slice(2).map(l => (
-              <a key={l.href} href={l.href} className={`transition-colors hover:text-[#0F1214] ${l.wide ? 'hidden xl:inline' : ''}`}>{t(l.label)}</a>
+              <a key={l.href} href={l.href} className={`transition-colors hover:text-[#0F1214] ${l.show}`}>{t(l.label)}</a>
             ))}
           </nav>
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-3 whitespace-nowrap">
             {/* Sous lg, le menu se replie : <details> reste utilisable sans JavaScript (prérendu). */}
             <details className="group relative lg:hidden">
               <summary className="cursor-pointer list-none rounded-lg border-2 border-[#0F1214] px-3 py-1.5 text-sm font-bold [&::-webkit-details-marker]:hidden">

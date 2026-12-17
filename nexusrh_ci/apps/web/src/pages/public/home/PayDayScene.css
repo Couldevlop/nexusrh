@@ -68,3 +68,5 @@
 .pds .pds-notifs{display:none}
 .pds .pds-calmview{grid-template-columns:1fr;overflow:auto}
 }
+/* Titres en gras : la remise à zéro de Tailwind ramène h2–h5 à la graisse du texte. */
+.pds h2,.pds h3,.pds h4,.pds h5{font-weight:700}

@@ -66,3 +66,5 @@
 .mt .mt-scene{position:static;opacity:1;transform:none;pointer-events:auto;border:2px solid var(--ink);border-radius:14px;box-shadow:6px 6px 0 0 var(--brand2);background:#fff}
 .mt .mt-nav{display:none}
 }
+/* Titres en gras : la remise à zéro de Tailwind ramène h2–h5 à la graisse du texte. */
+.mt h2,.mt h3,.mt h4,.mt h5{font-weight:700}

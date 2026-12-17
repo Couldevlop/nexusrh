@@ -26,3 +26,5 @@
 @media (prefers-reduced-motion:reduce){.pnc.pnc-anim .pnc-card:not(.flip) .pnc-viz{animation:none}}
 @media (max-width:899px){.pnc .pnc-grid{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){.pnc .pnc-inner{transition:none}}
+/* Titres en gras : la remise à zéro de Tailwind ramène h2–h5 à la graisse du texte. */
+.pnc h2,.pnc h3,.pnc h4,.pnc h5{font-weight:700}

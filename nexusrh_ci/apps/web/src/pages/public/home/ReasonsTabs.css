@@ -56,3 +56,5 @@
 .rt .rt-grid{grid-template-columns:1fr;gap:24px}
 .rt .rt-stage{min-height:480px}
 }
+/* Titres en gras : la remise à zéro de Tailwind ramène h2–h5 à la graisse du texte. */
+.rt h2,.rt h3,.rt h4,.rt h5{font-weight:700}
