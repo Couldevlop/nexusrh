@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>NexusRH — cycle de vie RH (v2)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{--ink:#0F1214;--muted:#5A6672;--soft:#6B7785;--line:#E4E8EB;--bg2:#F7F8F9;--brand:#C43C08;--brand2:#F04E10;--teal:#0E7490;--ok:#15803D}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:#fff}
+  .mono{font-family:ui-monospace,"JetBrains Mono",Consolas,monospace}
+  .note{background:#0F1214;color:#fff;padding:14px 24px;font-size:13px}
+  .note b{color:#F9A27A}
+  .wrap{max-width:1180px;margin:0 auto;padding:56px 24px}
+  .eyebrow{display:flex;gap:12px;align-items:center;font-size:11px;letter-spacing:.24em;text-transform:uppercase;color:var(--brand)}
+  .eyebrow:before{content:"";width:32px;height:3px;background:var(--brand2)}
+  h2{font-size:34px;line-height:1.1;letter-spacing:-.03em;margin:10px 0 8px;text-wrap:balance}
+  .lead{color:var(--muted);font-size:16px;max-width:820px;line-height:1.5;margin:0}
+
+  .layout{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,.75fr);gap:40px;align-items:center;margin-top:16px}
+
+  .orbit{position:relative;width:100%;max-width:640px;aspect-ratio:1;margin:0 auto}
+  .orbit svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+  .ring-in{fill:none;stroke:#D5DCE1;stroke-width:2}
+  .ring-in-progress{fill:none;stroke:var(--brand2);stroke-width:4;stroke-linecap:round;transition:stroke-dashoffset .9s cubic-bezier(.2,.7,.2,1)}
+  .ring-out{fill:none;stroke:#E4E8EB;stroke-width:1.5;stroke-dasharray:3 7}
+  .spoke{stroke:var(--brand2);stroke-width:2;stroke-dasharray:4 6;opacity:0;transition:opacity .4s;animation:dash 1s linear infinite}
+  .spoke.on{opacity:.9}
+  @keyframes dash{to{stroke-dashoffset:-20}}
+
+  .hub{position:absolute;left:50%;top:50%;width:26%;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;background:var(--ink);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;box-shadow:0 0 0 10px #fff,0 0 0 12px var(--ink),10px 10px 0 12px var(--brand2);z-index:4}
+  .hub b{font-size:clamp(16px,2.2vw,24px);letter-spacing:-.02em}
+  .hub b span{color:var(--brand2)}
+  .hub small{font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:#9AA5AF;margin-top:6px}
+  .hub .pulse{position:absolute;inset:0;border-radius:50%;border:2px solid var(--brand2);animation:ripple 2.6s ease-out infinite}
+  .hub .pulse.d{animation-delay:1.3s}
+  @keyframes ripple{from{transform:scale(1);opacity:.7}to{transform:scale(1.7);opacity:0}}
+
+  .stage{position:absolute;transform:translate(-50%,-50%);z-index:5;display:flex;flex-direction:column;align-items:center;gap:6px;cursor:pointer}
+  .stage .ic{width:52px;height:52px;border-radius:14px;background:#fff;border:2px solid var(--ink);display:flex;align-items:center;justify-content:center;font-size:22px;transition:transform .35s cubic-bezier(.3,1.6,.5,1),background .3s,box-shadow .3s}
+  .stage .lb{font-size:11px;font-weight:700;background:#fff;padding:2px 7px;border-radius:999px;white-space:nowrap;transition:color .3s}
+  .stage.done .ic{background:#FFF3EE}
+  .stage.on .ic{transform:scale(1.22);background:var(--brand2);box-shadow:6px 6px 0 0 var(--ink)}
+  .stage.on .lb{color:var(--brand)}
+
+  .walker{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;background:#fff;border:2px solid var(--brand2);display:flex;align-items:center;justify-content:center;font-size:15px;z-index:6;box-shadow:0 0 0 6px rgba(240,78,16,.18)}
+
+  .spin{position:absolute;inset:0;animation:rot 60s linear infinite;z-index:3}
+  .orbit:hover .spin,.orbit:hover .mod{animation-play-state:paused}
+  @keyframes rot{to{transform:rotate(360deg)}}
+  .mod{position:absolute;transform:translate(-50%,-50%);animation:counter 60s linear infinite}
+  @keyframes counter{from{transform:translate(-50%,-50%) rotate(0)}to{transform:translate(-50%,-50%) rotate(-360deg)}}
+  .mod span{display:inline-flex;gap:6px;align-items:center;font-size:11px;font-weight:600;padding:5px 10px;border-radius:999px;background:#fff;border:1.5px solid var(--line);white-space:nowrap;transition:border-color .3s,color .3s,box-shadow .3s}
+  .mod.lit span{border-color:var(--teal);color:var(--teal);box-shadow:0 6px 16px -8px rgba(14,116,144,.6)}
+
+  .card{border:2px solid var(--ink);border-radius:14px;padding:24px;box-shadow:10px 10px 0 0 var(--brand2);background:#fff}
+  .step-n{font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--soft)}
+  .card h3{font-size:26px;letter-spacing:-.02em;margin:8px 0 8px}
+  .card p{color:var(--muted);line-height:1.6;margin:0}
+  .card ul{margin:16px 0 0;padding:0}
+  .card li{list-style:none;padding:6px 0 6px 24px;position:relative;font-size:14px;opacity:0;transform:translateX(-8px);animation:in .4s ease forwards}
+  .card li:before{content:"✓";position:absolute;left:0;color:var(--ok);font-weight:800}
+  .card .uses{margin-top:16px;display:flex;flex-wrap:wrap;gap:6px}
+  .card .uses span{font-size:11px;font-weight:700;color:var(--teal);background:#ECFEFF;border-radius:999px;padding:4px 9px}
+  .swap{animation:in .45s ease}
+  @keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  .progress{display:flex;gap:4px;margin-top:20px}
+  .progress i{flex:1;height:4px;border-radius:2px;background:var(--line);overflow:hidden;position:relative}
+  .progress i.done{background:var(--brand2)}
+  .progress i.on:after{content:"";position:absolute;inset:0;background:var(--brand2);transform-origin:left;animation:grow 4.2s linear forwards}
+  @keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+  .ctrl{display:flex;gap:8px;margin-top:16px}
+  .ctrl button{border:2px solid var(--ink);background:#fff;border-radius:8px;padding:7px 12px;font-weight:700;font-size:12px;cursor:pointer}
+
+  .counters{display:grid;grid-template-columns:repeat(3,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin-top:28px}
+  .counters div{background:#fff;padding:20px}
+  .counters b{font-size:28px;color:var(--teal)}
+  .counters span{display:block;font-size:10px;letter-spacing:.18em;text-transform:uppercase;color:var(--brand);font-weight:700;margin-top:4px}
+
+  @media (max-width:900px){.layout{grid-template-columns:1fr}.stage .lb{display:none}}
+  @media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="note">
+  <b>Maquette v2 — « Toute la vie RH ».</b> Elle se placerait juste sous le haut de page. Les sections de la v1 restent dans <span class="mono">animations-v1.html</span>.
+  Survolez l'orbite pour la mettre en pause ; cliquez sur une étape pour y sauter.
+</div>
+
+<div class="wrap">
+  <span class="eyebrow mono">De l'embauche au départ</span>
+  <h2>Toute la vie RH de votre entreprise, dans un seul logiciel.</h2>
+  <p class="lead">De l'embauche au départ, chaque étape s'appuie sur les modules qui l'entourent.</p>
+
+  <div class="layout">
+    <div class="orbit" id="orbit">
+      <svg id="svg" viewBox="0 0 640 640"></svg>
+      <div class="spin" id="spin"></div>
+      <div class="hub"><i class="pulse"></i><i class="pulse d"></i><b>Nexus<span>RH</span></b><small>Un seul dossier</small></div>
+      <div class="walker" id="walker">🧑🏾‍💼</div>
+    </div>
+
+    <div class="card">
+      <div class="swap" id="swap"></div>
+      <div class="progress" id="progress"></div>
+      <div class="ctrl"><button id="prev">← Précédent</button><button id="play">❚❚ Pause</button><button id="next">Suivant →</button></div>
+    </div>
+  </div>
+
+  <div class="counters">
+    <div><b class="mono" data-to="9">0</b><span>étapes du cycle couvertes</span></div>
+    <div><b class="mono" data-to="29">0</b><span>modules activables</span></div>
+    <div><b class="mono">CI</b><span>Code du travail ivoirien intégré</span></div>
+  </div>
+</div>
+
+<script>
+const STAGES = [
+  { k:'Recrutement', i:'🔎', t:'Attirer et choisir', d:'Les offres partent sur votre page carrière ; le pré-tri lit les CV selon vos critères.', pts:['Page carrière publique','Pré-tri des CV','Tableau de suivi des candidats'], uses:['IA','Marque employeur'] },
+  { k:'Intégration', i:'🤝', t:'Bien accueillir', d:"Une checklist d'arrivée partagée entre RH, manager et nouvel arrivant.", pts:["Parcours d'intégration",'Tâches assignées','Documents remis'], uses:['Organigramme','Signature'] },
+  { k:'Contrat', i:'📝', t:'Contractualiser', d:'Contrat conforme au droit OHADA, proposé puis signé électroniquement.', pts:['Modèles OHADA','Signature électronique','Dossier salarié complet'], uses:['Signature','Classification'] },
+  { k:'Paie', i:'💰', t:'Payer juste', d:'CNPS à double plafond, ITS 2024, CMU : le bulletin se calcule seul.', pts:['Bulletins PDF','Déclarations CNPS','Versement Mobile Money'], uses:['CNPS & DISA','Mobile Money','Badgeuse'] },
+  { k:'Congés', i:'🌴', t:'Gérer le temps', d:'2,2 jours ouvrables par mois, fériés ivoiriens exclus, validation par le manager.', pts:['Demande sur mobile','Soldes à jour','Impact paie automatique'], uses:['Badgeuse','Notes de frais'] },
+  { k:'Formation', i:'🎓', t:'Faire grandir', d:'Plan de formation, inscriptions et suivi de la contribution FDFP.', pts:['Catalogue et sessions','Inscriptions en ligne','Suivi FDFP'], uses:['Compétences','Reporting'] },
+  { k:'Évaluation', i:'📈', t:'Évaluer et retenir', d:'Entretiens, compétences, calibrage 9-box et plans de succession.', pts:['Entretiens annuels','Calibrage','Postes clés couverts'], uses:['Compétences','Succession','Climat social'] },
+  { k:'Mobilité', i:'🔁', t:'Faire évoluer', d:"Offres internes, écarts de compétences et décision de la DRH.", pts:['Offres internes ciblées',"Analyse d'écart",'Workflow de décision'], uses:['Compétences','IA'] },
+  { k:'Départ', i:'🚪', t:'Accompagner la sortie', d:'Solde de tout compte selon le Code du travail, checklist de restitution.', pts:['Préavis et indemnités','Solde de tout compte','Certificat de travail'], uses:['Disciplinaire','Signature','Reporting'] },
+];
+const MODS = ['CNPS & DISA','Mobile Money','IA','Signature','Badgeuse','Notes de frais','Climat social','Organigramme','Reporting','Compétences','Succession','Disciplinaire','Classification','Marque employeur','Habilitations'];
+
+const svg=document.getElementById('svg'), spin=document.getElementById('spin'), orbit=document.getElementById('orbit');
+const C=320, R_IN=205, R_OUT=298, NS='http://www.w3.org/2000/svg';
+function el(n,a){ const e=document.createElementNS(NS,n); for(const k in a) e.setAttribute(k,a[k]); svg.appendChild(e); return e; }
+el('circle',{cx:C,cy:C,r:R_OUT,class:'ring-out'});
+el('circle',{cx:C,cy:C,r:R_IN,class:'ring-in'});
+const CIRC=2*Math.PI*R_IN;
+const prog=el('circle',{cx:C,cy:C,r:R_IN,class:'ring-in-progress',transform:`rotate(-90 ${C} ${C})`,'stroke-dasharray':CIRC,'stroke-dashoffset':CIRC});
+
+const ang=i=>(-90+i*360/STAGES.length)*Math.PI/180;
+const pct=v=>(v/640*100)+'%';
+const stageEls=STAGES.map((s,i)=>{
+  const x=C+R_IN*Math.cos(ang(i)), y=C+R_IN*Math.sin(ang(i));
+  const sp=el('line',{x1:C,y1:C,x2:x,y2:y,class:'spoke'});
+  const d=document.createElement('div'); d.className='stage'; d.style.left=pct(x); d.style.top=pct(y);
+  d.innerHTML=`<div class="ic">${s.i}</div><div class="lb">${s.k}</div>`;
+  d.onclick=()=>go(i); orbit.appendChild(d);
+  return {d,sp};
+});
+const modEls=MODS.map((m,i)=>{
+  const a=(-90+i*360/MODS.length)*Math.PI/180, x=C+R_OUT*Math.cos(a), y=C+R_OUT*Math.sin(a);
+  const d=document.createElement('div'); d.className='mod'; d.style.left=pct(x); d.style.top=pct(y);
+  d.innerHTML=`<span>${m}</span>`; spin.appendChild(d); return {m,d};
+});
+
+const walker=document.getElementById('walker'), swap=document.getElementById('swap'), progress=document.getElementById('progress');
+progress.innerHTML=STAGES.map(()=>'<i></i>').join('');
+const bars=[...progress.children];
+let cur=0, timer, playing=true, walkAngle=ang(0);
+
+function placeWalker(a){ walker.style.left=pct(C+R_IN*Math.cos(a)); walker.style.top=pct(C+R_IN*Math.sin(a)); }
+function animateWalker(to){
+  const from=walkAngle; let target=to; if(target<from) target+=2*Math.PI;
+  const t0=performance.now(), D=900;
+  (function f(n){ const t=Math.min(1,(n-t0)/D), e=1-Math.pow(1-t,3); placeWalker(from+(target-from)*e); if(t<1) requestAnimationFrame(f); else walkAngle=to; })(t0);
+}
+function go(i){
+  cur=i; const s=STAGES[i];
+  stageEls.forEach((o,k)=>{ o.d.classList.toggle('on',k===i); o.d.classList.toggle('done',k<i); o.sp.classList.toggle('on',k===i); });
+  modEls.forEach(o=>o.d.classList.toggle('lit',s.uses.includes(o.m)));
+  prog.setAttribute('stroke-dashoffset',CIRC*(1-(i+1)/STAGES.length));
+  bars.forEach((b,k)=>{ b.className=k<i?'done':''; });
+  void progress.offsetWidth; if(playing) bars[i].className='on';
+  animateWalker(ang(i));
+  swap.classList.remove('swap'); void swap.offsetWidth; swap.classList.add('swap');
+  swap.innerHTML=`<div class="step-n mono">Étape ${i+1} / ${STAGES.length} · ${s.k}</div><h3>${s.i} ${s.t}</h3><p>${s.d}</p><ul>${s.pts.map((p,k)=>`<li style="animation-delay:${.15+k*.15}s">${p}</li>`).join('')}</ul><div class="uses">${s.uses.map(u=>`<span>${u}</span>`).join('')}</div>`;
+  clearTimeout(timer); if(playing) timer=setTimeout(()=>go((cur+1)%STAGES.length),4200);
+}
+document.getElementById('next').onclick=()=>go((cur+1)%STAGES.length);
+document.getElementById('prev').onclick=()=>go((cur-1+STAGES.length)%STAGES.length);
+const playBtn=document.getElementById('play');
+playBtn.onclick=()=>{ playing=!playing; playBtn.textContent=playing?'❚❚ Pause':'▶ Lecture'; go(cur); };
+placeWalker(walkAngle); go(0);
+
+const io=new IntersectionObserver(es=>es.forEach(e=>{ if(!e.isIntersecting) return; const b=e.target, to=+b.dataset.to, t0=performance.now();
+  (function f(n){ const t=Math.min(1,(n-t0)/1200); b.textContent=Math.round(to*(1-Math.pow(1-t,3))); if(t<1) requestAnimationFrame(f); })(t0); io.unobserve(b); }),{threshold:.6});
+document.querySelectorAll('[data-to]').forEach(b=>io.observe(b));
+</script>
+</body>
+</html>
