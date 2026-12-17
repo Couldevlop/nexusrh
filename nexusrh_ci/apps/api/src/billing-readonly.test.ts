@@ -72,6 +72,29 @@ describe('Lecture seule (402) pour un tenant verrouillé', () => {
     expect(r.statusCode).not.toBe(503)
   })
 
+  it('exports (DISA, déclaration CNPS, RNS) et bulletin PDF : routes GET → jamais 402', async () => {
+    for (const [pattern, url] of [
+      ['/cnps/disa/:year/export', '/cnps/disa/2026/export'],
+      ['/cnps/declarations/:id/export', `/cnps/declarations/${UUID}/export`],
+      ['/cnps/rns/:year/pdf', '/cnps/rns/2026/pdf'],
+      ['/payroll/my-payslips/:id/pdf', `/payroll/my-payslips/${UUID}/pdf`],
+    ] as const) {
+      // La route existe bien en GET (un 404 du handler = « aucune donnée » simulée).
+      expect(app.hasRoute({ method: 'GET', url: pattern }), pattern).toBe(true)
+      const r = await app.inject({ method: 'GET', url, headers: h('admin') })
+      expect(r.statusCode, url).not.toBe(402)
+    }
+  })
+
+  it('session cabinet scopée sur le tenant verrouillé → peut quitter la session (/agency/*)', async () => {
+    const token = app.jwt.sign({
+      sub: UUID, jti: UUID, tenantId: UUID, schemaName: 'tenant_sotra', role: 'agency_owner',
+      actorType: 'agency', agencyId: UUID, email: 'owner@cabinet.ci', firstName: 'A', lastName: 'B', employeeId: null,
+    })
+    const r = await app.inject({ method: 'POST', url: '/agency/sessions/deactivate', headers: { authorization: `Bearer ${token}` }, payload: {} })
+    expect(r.statusCode).not.toBe(402)
+  })
+
   it('POST /employees → 402 billingLocked avec le message nommant la facture', async () => {
     const r = await app.inject({ method: 'POST', url: '/employees', headers: h('admin'), payload: {} })
     expect(r.statusCode).toBe(402)

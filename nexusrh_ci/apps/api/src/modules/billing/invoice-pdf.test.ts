@@ -41,6 +41,53 @@ describe('formatFcfa', () => {
   })
 })
 
+/** Texte de la page 1 et nombre de pages (extraction réelle, flux décompressés). */
+async function extract(buf: Buffer): Promise<{ pages: number; text: string }> {
+  const { getDocumentProxy } = await import('unpdf')
+  const pdf = await getDocumentProxy(new Uint8Array(buf))
+  const page = await pdf.getPage(1)
+  const tc = await page.getTextContent()
+  const items = tc.items as Array<{ str?: string }>
+  const text = items.map(i => i.str ?? '').join('\n')
+  return { pages: pdf.numPages, text }
+}
+
+describe('renderInvoicePdf — mentions obligatoires (spec § 4)', () => {
+  it('numéro, date, échéance, période, offre, salariés, montant, mention fiscale, banque, consigne de référence', async () => {
+    const buf = await renderInvoicePdf(SNAPSHOT, 'NX-2027-0004', 'invoice', { issuedOn: '2026-12-16' })
+    const { pages, text } = await extract(buf)
+    expect(pages).toBe(1)
+    for (const s of [
+      'OpenLab Consulting', 'RCCM : CI-ABJ-2020-B-1234', 'Compte contribuable (NCC) : 2012345A',
+      'N° NX-2027-0004', 'Date : 16/12/2026', 'Échéance : 15/01/2027',
+      'Période du 15/01/2027 au 15/01/2028', 'Offre : Business', 'Salariés actifs décomptés : 84',
+      '1 234 567 FCFA', 'TVA non applicable', 'Banque : Banque Atlantique',
+      'Indiquez la référence NX-2027-0004 dans le libellé de votre virement.',
+    ]) expect(text, s).toContain(s)
+    expect(text).not.toMatch(/Mobile Money|Wave|Orange Money|MTN/)
+    expect(text).not.toContain('null')
+  })
+
+  it('champs à leur longueur maximale → toujours une seule page, rien de perdu', async () => {
+    const long = (n: number, w: string) => Array.from({ length: Math.ceil(n / (w.length + 1)) }, () => w).join(' ').slice(0, n)
+    const snap: InvoiceSnapshot = {
+      ...SNAPSHOT,
+      seller: {
+        ...SNAPSHOT.seller,
+        legalAddress: long(300, 'adresse'),
+        taxMention: long(500, 'mention'),
+        certificationNote: `${long(990, 'certification')} FIN-NOTE`,
+      },
+      buyer: { name: long(200, 'Raison sociale du client'), address: long(200, 'Adresse client') },
+      label: long(200, 'Abonnement'),
+    }
+    const { pages, text } = await extract(await renderInvoicePdf(snap, 'NX-2027-0004', 'invoice', { issuedOn: '2026-12-16' }))
+    expect(pages).toBe(1)
+    expect(text).toContain('FIN-NOTE')
+    expect(text).toContain('Indiquez la référence NX-2027-0004')
+  })
+})
+
 describe('renderInvoicePdf', () => {
   it('facture → document PDF (commence par %PDF)', async () => {
     const buf = await renderInvoicePdf(SNAPSHOT, 'NX-2027-0004', 'invoice')

@@ -104,6 +104,7 @@ interface InvoicePdfRow {
   snapshot: unknown
   pdf: Buffer | null
   credit_of_number: string | null
+  issued_on: string | null
 }
 
 function isSnapshot(v: unknown): v is InvoiceSnapshot {
@@ -127,7 +128,8 @@ export async function loadInvoicePdf(
   tenantId: string | null,
   onStoreError?: (err: unknown) => void,
 ): Promise<{ number: string; pdf: Buffer } | null> {
-  const base = `SELECT i.number, i.kind, i.snapshot, i.pdf, o.number AS credit_of_number
+  const base = `SELECT i.number, i.kind, i.snapshot, i.pdf, o.number AS credit_of_number,
+            (i.issued_at AT TIME ZONE 'UTC')::date::text AS issued_on
        FROM platform.invoices i LEFT JOIN platform.invoices o ON o.id = i.credit_of
       WHERE i.id = $1`
   const { rows } = tenantId === null
@@ -137,7 +139,10 @@ export async function loadInvoicePdf(
   if (!row) return null
   if (row.pdf && row.pdf.length > 0) return { number: row.number, pdf: Buffer.from(row.pdf) }
   if (!isSnapshot(row.snapshot)) throw new Error('invalid_snapshot')
-  const pdf = await renderInvoicePdf(row.snapshot, row.number, row.kind, { creditOfNumber: row.credit_of_number })
+  const pdf = await renderInvoicePdf(row.snapshot, row.number, row.kind, {
+    creditOfNumber: row.credit_of_number,
+    issuedOn: row.issued_on,
+  })
   try {
     await client.query(`UPDATE platform.invoices SET pdf = $2 WHERE id = $1 AND pdf IS NULL`, [invoiceId, pdf])
   } catch (err) {

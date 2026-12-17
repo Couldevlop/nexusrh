@@ -58,6 +58,21 @@ const present = (v: string | null | undefined): v is string => typeof v === 'str
 export interface InvoicePdfOptions {
   /** Numéro de la facture annulée par cet avoir (affiché sur l'avoir). */
   creditOfNumber?: string | null
+  /** Date d'émission `AAAA-MM-JJ` (immuable, `invoices.issued_at`). */
+  issuedOn?: string | null
+}
+
+const PLAN_LABELS: Record<string, string> = {
+  starter: 'Starter',
+  business: 'Business',
+  enterprise: 'Entreprise',
+  public_sector: 'Secteur public',
+}
+
+/** Libellé de l'offre figée dans l'instantané : `Entreprise (palier 2)`. */
+function offerLabel(planType: string, tierIndex: number | null): string {
+  const base = PLAN_LABELS[planType] ?? planType
+  return tierIndex !== null ? `${base} (palier ${tierIndex + 1})` : base
 }
 
 /** Rend le PDF d'une facture (`invoice`) ou d'un avoir (`credit_note`) depuis son instantané. */
@@ -95,20 +110,23 @@ export function renderInvoicePdf(
       doc.rect(0, 0, doc.page.width, 6).fill(ACCENT)
       const top = 40
       doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(16)
-        .text(text(seller.legalName ?? 'NexusRH'), left, top, { width: half })
+        .text(text(seller.legalName ?? 'NexusRH'), left, top, { width: half - 10 })
       doc.font('Helvetica').fontSize(9).fillColor(SLATE)
       const sellerLines = [
         seller.legalAddress,
         present(seller.rccm) ? `RCCM : ${seller.rccm}` : null,
-        present(seller.ncc) ? `NCC : ${seller.ncc}` : null,
+        present(seller.ncc) ? `Compte contribuable (NCC) : ${seller.ncc}` : null,
       ].filter(present)
-      for (const l of sellerLines) doc.text(text(l), { width: half })
+      for (const l of sellerLines) doc.text(text(l), left, doc.y, { width: half - 10 })
       const sellerBottom = doc.y
 
       doc.fillColor(ACCENT).font('Helvetica-Bold').fontSize(20)
         .text(isCredit ? 'AVOIR' : 'FACTURE', left + half, top, { width: half, align: 'right' })
       doc.fillColor(NAVY).font('Helvetica').fontSize(10)
         .text(text(`N° ${number}`), left + half, doc.y + 2, { width: half, align: 'right' })
+      if (present(options.issuedOn)) {
+        doc.text(text(`Date : ${frDate(options.issuedOn)}`), left + half, doc.y, { width: half, align: 'right' })
+      }
       if (isCredit && present(options.creditOfNumber)) {
         doc.text(text(`Annule la facture ${options.creditOfNumber}`), left + half, doc.y, { width: half, align: 'right' })
       }
@@ -116,17 +134,23 @@ export function renderInvoicePdf(
         doc.text(text(`Échéance : ${frDate(snapshot.dueDate)}`), left + half, doc.y, { width: half, align: 'right' })
       }
 
-      // ── Client ───────────────────────────────────────────────────────────
-      let y = Math.max(doc.y, sellerBottom, 120) + 20
-      doc.rect(left, y, width, 58).fill(LIGHT)
-      doc.fillColor(SLATE).font('Helvetica').fontSize(8).text('FACTURÉ À', left + 12, y + 10)
-      doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(12).text(text(buyer.name), left + 12, y + 22, { width: width - 24 })
+      // ── Client : hauteur du cadre calculée sur le texte (noms longs) ──────
+      const inner = width - 24
+      const boxTop = Math.max(doc.y, sellerBottom, 120) + 20
+      doc.font('Helvetica-Bold').fontSize(12)
+      const nameH = doc.heightOfString(text(buyer.name), { width: inner })
+      doc.font('Helvetica').fontSize(9)
+      const addrH = present(buyer.address) ? doc.heightOfString(text(buyer.address), { width: inner }) + 1 : 0
+      const boxH = 22 + nameH + addrH + 12
+      doc.rect(left, boxTop, width, boxH).fill(LIGHT)
+      doc.fillColor(SLATE).font('Helvetica').fontSize(8).text('FACTURÉ À', left + 12, boxTop + 10, { width: inner })
+      doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(12).text(text(buyer.name), left + 12, boxTop + 22, { width: inner })
       if (present(buyer.address)) {
-        doc.font('Helvetica').fontSize(9).fillColor(SLATE).text(text(buyer.address), left + 12, doc.y + 1, { width: width - 24 })
+        doc.font('Helvetica').fontSize(9).fillColor(SLATE).text(text(buyer.address), left + 12, doc.y + 1, { width: inner })
       }
 
       // ── Ligne d'abonnement ───────────────────────────────────────────────
-      y += 80
+      let y = boxTop + boxH + 22
       const colAmount = 130
       const descWidth = width - colAmount - 20
       doc.rect(left, y, width, 22).fill(NAVY)
@@ -136,7 +160,8 @@ export function renderInvoicePdf(
       y += 30
       doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(10).text(text(snapshot.label), left + 10, y, { width: descWidth })
       doc.font('Helvetica').fontSize(9).fillColor(SLATE)
-      doc.text(text(`Période du ${frDate(snapshot.periodStart)} au ${frDate(snapshot.periodEnd)}`), left + 10, doc.y + 2, { width: descWidth })
+      doc.text(text(`Offre : ${offerLabel(snapshot.planType, snapshot.tierIndex)}`), left + 10, doc.y + 2, { width: descWidth })
+      doc.text(text(`Période du ${frDate(snapshot.periodStart)} au ${frDate(snapshot.periodEnd)}`), left + 10, doc.y + 1, { width: descWidth })
       doc.text(text(`Salariés actifs décomptés : ${snapshot.employeesCounted}`), left + 10, doc.y + 1, { width: descWidth })
       const lineBottom = doc.y
       doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(10)
@@ -166,21 +191,24 @@ export function renderInvoicePdf(
         ].filter(present)
         if (bankLines.length === 0) bankLines.push('Coordonnées bancaires communiquées sur demande.')
         for (const l of bankLines) doc.text(text(l), left, doc.y + 2, { width })
-        doc.text(text(`Merci d'indiquer la référence ${number} dans le libellé du virement.`), left, doc.y + 6, { width })
+        doc.fillColor(NAVY).font('Helvetica-Bold')
+          .text(text(`Indiquez la référence ${number} dans le libellé de votre virement.`), left, doc.y + 6, { width })
       }
 
-      // ── Pied de page ─────────────────────────────────────────────────────
+      // ── Pied de page : ancré en bas, repoussé sous le contenu si besoin ──
       const footer = [
         present(seller.certificationNote) ? seller.certificationNote : null,
         `${seller.legalName ?? 'NexusRH'} - document généré par NexusRH`,
-      ].filter(present)
+      ].filter(present).map(text)
       doc.font('Helvetica').fontSize(7.5).fillColor(SLATE)
+      const footerH = footer.reduce((h, l) => h + doc.heightOfString(l, { width, align: 'center' }) + 2, 0)
+      const contentBottom = doc.y + 16
       // Écrire dans la marge basse sans que PDFKit ajoute une page.
       doc.page.margins.bottom = 0
-      let fy =doc.page.height - 50 - footer.length * 11
+      let fy = Math.max(doc.page.height - 30 - footerH, contentBottom)
       for (const l of footer) {
-        doc.text(text(l), left, fy, { width, align: 'center', lineBreak: false })
-        fy += 11
+        doc.text(l, left, fy, { width, align: 'center' })
+        fy = doc.y + 2
       }
 
       doc.end()

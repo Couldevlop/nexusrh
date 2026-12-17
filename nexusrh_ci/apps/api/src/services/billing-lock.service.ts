@@ -120,7 +120,10 @@ export function billingReadonlyHook(pool: Pool) {
       url.startsWith('/platform/') ||
       url.startsWith('/public/') ||
       url.startsWith('/docs') ||
-      url.startsWith('/billing/')
+      url.startsWith('/billing/') ||
+      // Espace cabinet (tables platform.agency_*) : une session cabinet scopée
+      // sur un tenant verrouillé doit pouvoir en sortir (/agency/sessions/deactivate).
+      url.startsWith('/agency/')
     ) return
     if (request.method === 'POST' && isReadonlyAllowedPost(url)) return
 
