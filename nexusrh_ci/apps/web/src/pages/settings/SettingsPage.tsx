@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useInRouterContext, useLocation } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
 import type {  } from 'i18next'
 import { api } from '@/lib/api'
@@ -14,6 +15,7 @@ import {
 import MfaSettingsPage from './MfaSettingsPage'
 import ConnectivityTab from './ConnectivityTab'
 import MobileMoneyTab from './MobileMoneyTab'
+import BillingTab from './BillingTab'
 import PayslipBuilder from './PayslipBuilder'
 import EmployeeFieldsTab from './EmployeeFieldsTab'
 import TerminationRulesCard from './TerminationRulesCard'
@@ -118,6 +120,7 @@ const TABS = [
   { id: 'connectivity',  labelKey: 'tabs.connectivity',  icon: Plug },
   { id: 'mobile-money',  labelKey: 'tabs.mobileMoney',    icon: Smartphone },
   { id: 'interview-sim', labelKey: 'tabs.interviewSim',  icon: Mic },
+  { id: 'billing',       labelKey: 'tabs.billing',        icon: Receipt },
 ] as const
 type TabId = typeof TABS[number]['id']
 
@@ -132,12 +135,30 @@ const TAB_MODULE: Partial<Record<TabId, ModuleKey>> = {
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
+/**
+ * Suit `?tab=` APRÈS le montage : un lien vers `/settings?tab=billing` (bandeau
+ * de facturation) depuis `/settings` ne remonte pas la page, il change seulement
+ * l'URL. Rendu uniquement sous un routeur (les tests unitaires rendent la page
+ * seule) ; `location.key` change à chaque navigation, même vers la même URL.
+ */
+function TabFromLocation({ onTab }: { onTab: (tab: string | null) => void }) {
+  const { search, key } = useLocation()
+  const onTabRef = useRef(onTab)
+  useEffect(() => { onTabRef.current = onTab })
+  useEffect(() => {
+    onTabRef.current(new URLSearchParams(search).get('tab'))
+  }, [search, key])
+  return null
+}
+
 export default function SettingsPage() {
   const { t } = useTranslation('settings')
   const qc = useQueryClient()
-  const { tenantConfig } = useAuthStore()
+  const { tenantConfig, user } = useAuthStore()
   // Onglets réellement accessibles à ce tenant (modules désactivés retirés).
   const visibleTabs = TABS.filter(({ id }) => {
+    // Abonnement et factures : admin du tenant seulement (l'API répond 403 sinon).
+    if (id === 'billing' && user?.role !== 'admin') return false
     const moduleKey = TAB_MODULE[id]
     return !moduleKey || isModuleEnabled(tenantConfig, moduleKey)
   })
@@ -149,12 +170,17 @@ export default function SettingsPage() {
     return visibleTabs.some(x => x.id === t) ? (t as TabId) : 'general'
   })()
   const [tabState, setTab] = useState<TabId>(initialTab)
+  const inRouter = useInRouterContext()
+  const selectTabFromUrl = (t: string | null): void => {
+    if (visibleTabs.some(x => x.id === t)) setTab(t as TabId)
+  }
   // Un module peut être désactivé pendant la session (rafraîchissement du
   // tenantConfig) alors que son onglet est ouvert → repli immédiat.
   const tab = visibleTabs.some(x => x.id === tabState) ? tabState : 'general'
 
   return (
     <div className="p-6 space-y-6">
+      {inRouter && <TabFromLocation onTab={selectTabFromUrl} />}
       <div>
         <h1 className="text-2xl font-bold">{t('title')}</h1>
         <p className="text-sm text-muted-foreground mt-1">{tenantConfig?.name}</p>
@@ -187,6 +213,7 @@ export default function SettingsPage() {
       {tab === 'ai'            && <AiTab qc={qc} />}
       {tab === 'connectivity'  && <ConnectivityTab />}
       {tab === 'mobile-money'  && <MobileMoneyTab qc={qc} />}
+      {tab === 'billing'       && <BillingTab />}
       {tab === 'interview-sim' && <InterviewSimTab qc={qc} />}
     </div>
   )

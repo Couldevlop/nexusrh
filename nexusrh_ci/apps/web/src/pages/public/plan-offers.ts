@@ -7,7 +7,7 @@ export const PLAN_OFFER_TYPES = ['starter', 'business', 'enterprise', 'public_se
 
 export type PlanOfferType = typeof PLAN_OFFER_TYPES[number]
 
-export type PlanPriceUnit = 'per_month' | 'per_employee_month'
+export type PlanPriceUnit = 'per_year'
 
 export const PLAN_OFFER_LIMITS: Record<PlanOfferType, { maxUsers: number; maxEmployees: number }> = {
   starter:       { maxUsers: 30,   maxEmployees: 30 },
@@ -21,6 +21,7 @@ export interface PublicPlan {
   planType: PlanOfferType
   priceFcfa: number | null
   priceUnit: PlanPriceUnit
+  fromPrice?: boolean
   featured: boolean
   maxUsers: number
   maxEmployees: number
@@ -43,4 +44,11 @@ export interface PlanOfferUpdate {
   priceUnit: PlanPriceUnit
   isPublished: boolean
   isFeatured: boolean
+}
+
+/** Palier de l'offre Entreprise — miroir de EnterpriseTier (packages/shared/src/billing.ts). */
+export interface EnterpriseTier {
+  minEmployees: number
+  maxEmployees: number | null
+  priceFcfa: number | null
 }

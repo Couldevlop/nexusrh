@@ -84,5 +84,7 @@ describe('Invariant — le paquet partagé n’expose rien que personne n’appe
       + '\n\nLes supprimer. Un paquet partagé est le pire endroit où laisser du code mort :\n'
       + 'il a l’air utilisé parce qu’il est « partagé », et personne ne va vérifier.',
     ).toEqual([])
-  })
+    // Délai explicite : le parcours lit toutes les sources de l'API et du worker ;
+    // le défaut de 5 s est dépassé sur une machine chargée (CI comprise).
+  }, 30_000)
 })

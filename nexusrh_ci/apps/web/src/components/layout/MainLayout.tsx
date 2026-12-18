@@ -11,6 +11,7 @@ import { isModuleEnabled } from '@/lib/modules'
 import ApprovalAlerts from '@/components/approvals/ApprovalAlerts'
 import IncompleteProfileBanner from './IncompleteProfileBanner'
 import PasswordExpiryBanner from './PasswordExpiryBanner'
+import BillingBanner from './BillingBanner'
 
 /** Route → clé du namespace `nav` (libellés traduits FR/EN). */
 const ROUTE_LABEL_KEYS: Record<string, string> = {
@@ -90,6 +91,7 @@ export default function MainLayout() {
 
           {/* Admin dont la fiche employé auto-créée n'a pas encore de salaire */}
           <PasswordExpiryBanner />
+          <BillingBanner />
           <IncompleteProfileBanner />
 
           <main className="flex-1 overflow-auto bg-background">

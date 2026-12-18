@@ -18,7 +18,8 @@
     "connectivity": "Connectivité",
     "mobileMoney": "Mobile Money",
     "interviewSim": "Simulations d'entretien",
-    "employeeFields": "Champs personnalisés"
+    "employeeFields": "Champs personnalisés",
+    "billing": "Abonnement et factures"
   },
   "roles": {
     "admin": "Administrateur",
@@ -941,6 +942,45 @@
       "label": "Chaque catégorie doit avoir un libellé.",
       "key": "Clé invalide : minuscules, chiffres et _, commençant par une lettre.",
       "duplicate": "Deux catégories ont la même clé."
+    }
+  },
+  "billing": {
+    "loading": "Chargement…",
+    "loadFailed": "Chargement impossible.",
+    "disabled": "La facturation n'est pas activée pour votre compte.",
+    "offer": "Offre",
+    "period": "Période",
+    "employeesCounted": "Salariés comptés",
+    "nextDue": "Prochaine échéance",
+    "balance": "Solde dû",
+    "tier": "palier {{n}}",
+    "plan": {
+      "trial": "Essai",
+      "starter": "Starter",
+      "business": "Business",
+      "enterprise": "Entreprise",
+      "public_sector": "Secteur public"
+    },
+    "bankTitle": "Coordonnées bancaires (paiement par virement)",
+    "bankName": "Banque",
+    "accountHolder": "Titulaire",
+    "referenceHint": "Indiquez le numéro de facture ({{reference}}) en libellé de votre virement.",
+    "invoicesTitle": "Factures",
+    "empty": "Aucune facture.",
+    "pdf": "PDF",
+    "pdfFailed": "Téléchargement du PDF impossible.",
+    "col": {
+      "number": "Numéro",
+      "period": "Période",
+      "dueDate": "Échéance",
+      "amount": "Montant",
+      "paid": "Payé",
+      "status": "Statut"
+    },
+    "status": {
+      "due": "À payer",
+      "paid": "Payée",
+      "cancelled": "Annulée"
     }
   }
 }

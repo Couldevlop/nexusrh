@@ -100,6 +100,14 @@ api.interceptors.response.use(
       }
     }
 
+    // Lecture seule pour impayé : le serveur refuse l'écriture (402). On l'annonce
+    // (événement + message) sans JAMAIS déconnecter — l'admin doit pouvoir régler.
+    if (error.response?.status === 402 && error.response?.data?.billingLocked) {
+      const message: string = typeof error.response.data.error === 'string'
+        ? error.response.data.error : ''
+      window.dispatchEvent(new CustomEvent('nexusrh:billing-locked', { detail: { message } }))
+    }
+
     if (error.response?.status === 401) {
       // Ne pas intercepter les routes /auth/* — le composant gère l'erreur lui-même
       const url: string = error.config?.url ?? ''

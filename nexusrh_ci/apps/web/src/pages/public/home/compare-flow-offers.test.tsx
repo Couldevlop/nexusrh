@@ -207,7 +207,7 @@ describe('LiveFlow', () => {
 describe('PlanOffers', () => {
   const cards = (c: HTMLElement): HTMLElement[] => Array.from(c.querySelectorAll<HTMLElement>('[data-plan]'))
   const plan = (p: Partial<PublicPlan> & Pick<PublicPlan, 'planType'>): PublicPlan => ({
-    priceFcfa: null, priceUnit: 'per_month', featured: false,
+    priceFcfa: null, priceUnit: 'per_year', featured: false,
     ...PLAN_OFFER_LIMITS[p.planType], ...p,
   })
 
@@ -227,18 +227,25 @@ describe('PlanOffers', () => {
     expect(html).toContain('200 utilisateurs · 500 salariés')
   })
 
-  it('starter à 65 000 per_month : « à partir de 65 000 FCFA par mois »', async () => {
-    getMock.mockResolvedValue({ data: [plan({ planType: 'starter', priceFcfa: 65_000 }), plan({ planType: 'business' })] })
+  it('starter à 300 000 : « 300 000 FCFA / an » sans « à partir de »', async () => {
+    getMock.mockResolvedValue({ data: [plan({ planType: 'starter', priceFcfa: 300_000 }), plan({ planType: 'business' })] })
     const { container } = render(<PlanOffers onPick={vi.fn()} />)
-    await waitFor(() => expect(norm(container.textContent ?? '')).toContain('65 000 FCFA par mois'))
-    expect(norm(container.textContent ?? '')).toContain('à partir de')
+    await waitFor(() => expect(norm(container.textContent ?? '')).toContain('300 000 FCFA / an'))
+    expect(norm(container.textContent ?? '')).not.toContain('à partir de')
     expect(getMock).toHaveBeenCalledWith('/public/plans')
   })
 
-  it('business à 10 000 per_employee_month : « par salarié et par mois »', async () => {
-    getMock.mockResolvedValue({ data: [plan({ planType: 'business', priceFcfa: 10_000, priceUnit: 'per_employee_month' })] })
+  it('enterprise fromPrice : « à partir de 2 000 000 FCFA / an » ; prix nul → « Sur devis »', async () => {
+    getMock.mockResolvedValue({ data: [
+      plan({ planType: 'starter', priceFcfa: 300_000 }),
+      plan({ planType: 'enterprise', priceFcfa: 2_000_000, fromPrice: true }),
+      plan({ planType: 'business', priceFcfa: null }),
+    ] })
     const { container } = render(<PlanOffers onPick={vi.fn()} />)
-    await waitFor(() => expect(norm(container.textContent ?? '')).toContain('10 000 FCFA par salarié et par mois'))
+    await waitFor(() => expect(norm(container.textContent ?? '')).toContain('à partir de 2 000 000 FCFA / an'))
+    expect(norm(container.querySelector('[data-plan="enterprise"]')?.textContent ?? '')).toContain('à partir de 2 000 000 FCFA / an')
+    expect(norm(container.querySelector('[data-plan="starter"]')?.textContent ?? '')).toContain('300 000 FCFA / an')
+    expect(container.querySelector('[data-plan="business"]')?.textContent).toContain('Sur devis')
   })
 
   it('appel en échec : « Sur devis » partout, aucun message d’erreur', async () => {

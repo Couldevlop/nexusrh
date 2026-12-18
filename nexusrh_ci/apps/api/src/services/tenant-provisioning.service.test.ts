@@ -194,3 +194,30 @@ describe('createTenantWithSchema — fiche employé « à compléter » de l\'ad
     expect(sendWelcomeMock).not.toHaveBeenCalled()
   })
 })
+
+describe('createTenantWithSchema — abonnement de facturation', () => {
+  function routedPool() {
+    const query = vi.fn(async (sql: string, _params?: unknown[]) => {
+      if (sql.includes('FROM platform.tenants WHERE slug')) return { rows: [] }
+      if (sql.includes('INSERT INTO platform.tenants')) return { rows: [{ id: 'tenant-uuid-4' }] }
+      return { rows: [] }
+    })
+    return { pool: { query } as never, query }
+  }
+  const subCall = (query: ReturnType<typeof vi.fn>) =>
+    query.mock.calls.find(c => String(c[0]).includes('INSERT INTO platform.subscriptions'))
+
+  it('création super_admin : abonnement avec billing_enabled = true', async () => {
+    const { pool, query } = routedPool()
+    await createTenantWithSchema(pool, baseInput)
+    const call = subCall(query)
+    expect(call).toBeDefined()
+    expect(call![1]).toEqual(['tenant-uuid-4', true, 'business'])
+  })
+
+  it('création par un cabinet : abonnement avec billing_enabled = false', async () => {
+    const { pool, query } = routedPool()
+    await createTenantWithSchema(pool, baseInput, { billingEnabled: false })
+    expect(subCall(query)![1]).toEqual(['tenant-uuid-4', false, 'business'])
+  })
+})

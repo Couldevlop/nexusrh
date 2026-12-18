@@ -61,5 +61,13 @@
     "inDays_one": "Your password expires in {{count}} day.",
     "cta": "Change my password",
     "expired": "Your password has expired. Change it now: your next sign-in will be refused otherwise."
+  },
+  "billing": {
+    "dueSoon": "Invoice {{number}} to be paid before {{date}}.",
+    "overdue": "Invoice {{number}} overdue: due date {{date}} has passed.",
+    "locked": "Account in read-only mode — invoice {{number}} unpaid.",
+    "lockedNoInvoice": "Account in read-only mode — subscription unpaid.",
+    "cta": "View my invoices",
+    "readOnlyToast": "Account is read-only: changes are not possible."
   }
 }

@@ -322,6 +322,8 @@ export async function processPasswordExpiryNoticeJob(_job: Job): Promise<void> {
     }
   } finally {
     await file.close().catch(() => { /* fermeture best-effort */ })
+    // Un client Redis par exécution : le fermer, sinon une connexion fuit chaque jour.
+    await connection.quit().catch(() => { /* fermeture best-effort */ })
   }
 
   logger.info({ candidats: comptes.length, envoyes, dejaFaits, echecs },

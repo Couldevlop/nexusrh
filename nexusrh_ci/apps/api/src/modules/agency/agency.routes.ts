@@ -386,7 +386,7 @@ const agencyRoutes: FastifyPluginAsync = async (fastify) => {
       let created
       try {
         created = await createTenantWithSchema(pool, { ...body, defaultCountryCode: 'CIV' }, {
-          sender, logoUrl: body.logoUrl || null, logger: fastify.log,
+          sender, logoUrl: body.logoUrl || null, logger: fastify.log, billingEnabled: false,
         })
       } catch (err) {
         if (err instanceof TenantSlugConflictError) return reply.status(409).send({ error: err.message })

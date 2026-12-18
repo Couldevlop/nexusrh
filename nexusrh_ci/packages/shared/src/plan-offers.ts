@@ -9,7 +9,7 @@ export const PLAN_OFFER_TYPES = ['starter', 'business', 'enterprise', 'public_se
 
 export type PlanOfferType = typeof PLAN_OFFER_TYPES[number]
 
-export type PlanPriceUnit = 'per_month' | 'per_employee_month'
+export type PlanPriceUnit = 'per_year'
 
 /**
  * Plafonds de chaque offre. Doivent rester égaux à `PLAN_DEFAULTS` de l'API
@@ -27,6 +27,8 @@ export interface PublicPlan {
   planType: PlanOfferType
   priceFcfa: number | null
   priceUnit: PlanPriceUnit
+  /** Vrai quand le prix est un « à partir de » (offre Entreprise : premier palier). */
+  fromPrice?: boolean
   featured: boolean
   maxUsers: number
   maxEmployees: number

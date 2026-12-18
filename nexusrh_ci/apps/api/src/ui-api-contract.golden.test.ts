@@ -28,6 +28,8 @@ const PREFIX: Record<string, string> = {
   'auth/auth-mfa.routes.ts': '/auth',
   'platform/platform.routes.ts': '/platform',
   'platform/plan-offers.routes.ts': '/platform/plan-offers',
+  'billing/billing-admin.routes.ts': '/platform/billing',
+  'billing/billing-tenant.routes.ts': '/billing',
   'platform/legal-watch.routes.ts': '/platform/legal-watch',
   'employees/employees.routes.ts': '/employees',
   'absences/absences.routes.ts': '/absences',

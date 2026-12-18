@@ -193,6 +193,51 @@ describe('GET /platform/tenants/:id', () => {
   })
 })
 
+// ─── DELETE /platform/tenants/:id ─────────────────────────────────────────────
+describe('DELETE /platform/tenants/:id', () => {
+  const TENANT = { schema_name: 'tenant_newco', slug: 'newco', name: 'NewCo' }
+  const sqlCalls = () => queryMock.mock.calls.map(c => String(c[0]))
+  const isDrop = (q: string) => /^DROP SCHEMA/.test(q)
+  const isRowDelete = (q: string) => q.startsWith('DELETE FROM platform.tenants')
+
+  it('tenant avec factures → 409, schéma et ligne conservés', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [TENANT] })            // tenant
+      .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] }) // une facture
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    expect(res.statusCode).toBe(409)
+    expect(JSON.parse(res.body).reason).toBe('has_invoices')
+    expect(sqlCalls().some(isDrop)).toBe(false)
+    expect(sqlCalls().some(isRowDelete)).toBe(false)
+  })
+  it('tenant sans facture → contrôle des factures AVANT la suppression du schéma → 200', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [TENANT] })
+      .mockResolvedValueOnce({ rows: [] })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    expect(res.statusCode).toBe(200)
+    const calls = sqlCalls()
+    const check = calls.findIndex(q => q.includes('FROM platform.invoices'))
+    const drop = calls.findIndex(isDrop)
+    expect(check).toBeGreaterThan(-1)
+    expect(drop).toBeGreaterThan(check)
+    expect(calls.some(isRowDelete)).toBe(true)
+  })
+  it('table des factures absente (42P01) → suppression permise', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [TENANT] })
+      .mockRejectedValueOnce(Object.assign(new Error('relation does not exist'), { code: '42P01' }))
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    expect(res.statusCode).toBe(200)
+  })
+  it('confirmation absente → 400 sans lecture des factures', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [TENANT] })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: {} })
+    expect(res.statusCode).toBe(400)
+    expect(sqlCalls().some(q => q.includes('platform.invoices'))).toBe(false)
+  })
+})
+
 // ─── POST /platform/tenants ──────────────────────────────────────────────────
 describe('POST /platform/tenants', () => {
   const VALID = { name: 'NewCo', slug: 'newco', adminEmail: 'admin@newco.ci' }
@@ -710,9 +755,9 @@ describe('GET /platform/dashboard', () => {
     expect(data.activeCount).toBe(3)
     expect(data.totalCount).toBe(4)
   })
-  it('estimatedMrr vaut null quand aucune offre n’a de prix', async () => {
+  it('estimatedMrr vaut null quand aucun abonnement n’est facturé', async () => {
     queryMock.mockImplementation(async (sql: string) => {
-      if (/FROM platform\.plan_offers/i.test(sql)) return { rows: [{ plan_type: 'starter', price_fcfa: null, price_unit: 'per_month', is_published: true, is_featured: false, updated_at: null }] }
+      if (/FROM platform\.plan_offers/i.test(sql)) return { rows: [{ plan_type: 'starter', price_fcfa: null, price_unit: 'per_year', is_published: true, is_featured: false, updated_at: null }] }
       if (/count\(\*\) FILTER/i.test(sql)) return { rows: [{ active_count: '1', trial_count: '0', suspended_count: '0', total_count: '1' }] }
       return { rows: [] }
     })
@@ -720,15 +765,20 @@ describe('GET /platform/dashboard', () => {
     expect(res.statusCode).toBe(200)
     expect(JSON.parse(res.body).data.estimatedMrr).toBeNull()
   })
-  it('estimatedMrr lit le prix saisi', async () => {
+  it('estimatedMrr = prix annuels des abonnements facturés ÷ 12', async () => {
     queryMock.mockImplementation(async (sql: string) => {
-      if (/FROM platform\.plan_offers/i.test(sql)) return { rows: [{ plan_type: 'starter', price_fcfa: 65000, price_unit: 'per_month', is_published: true, is_featured: false, updated_at: null }] }
+      if (/FROM platform\.plan_offers/i.test(sql)) return { rows: [{ plan_type: 'starter', price_fcfa: 300000, price_unit: 'per_year', is_published: true, is_featured: false, updated_at: null }] }
       if (/count\(\*\) FILTER/i.test(sql)) return { rows: [{ active_count: '2', trial_count: '0', suspended_count: '0', total_count: '2' }] }
-      if (/plan_type, status, max_employees/i.test(sql)) return { rows: [{ plan_type: 'starter', status: 'active', max_employees: 30 }, { plan_type: 'starter', status: 'active', max_employees: 30 }] }
+      if (/FROM platform\.enterprise_tiers/i.test(sql)) return { rows: [{ min_employees: 151, max_employees: null, price_fcfa: 2400000 }] }
+      if (/FROM platform\.subscriptions/i.test(sql)) {
+        expect(sql).toMatch(/billing_enabled/)
+        expect(sql).toMatch(/state <> 'pending'/)
+        return { rows: [{ plan_type: 'starter', tier_index: null, negotiated_price_fcfa: null }, { plan_type: 'enterprise', tier_index: 0, negotiated_price_fcfa: null }] }
+      }
       return { rows: [] }
     })
     const res = await app.inject({ method: 'GET', url: '/platform/dashboard', headers: hSuper() })
-    expect(JSON.parse(res.body).data.estimatedMrr).toBe(130000)
+    expect(JSON.parse(res.body).data.estimatedMrr).toBe(225000)
   })
 })
 

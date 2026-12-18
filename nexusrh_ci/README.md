@@ -32,7 +32,8 @@ Propulsé par **Claude AI** (Anthropic)
 ## Modules
 
 29 modules activables **par tenant** (`platform.tenants.enabled_modules`). Tous actifs par
-défaut sauf la **vue DG 360°**, opt-in par le super_admin. Un module désactivé renvoie
+défaut sauf trois, opt-in par le super_admin : la **vue DG 360°** (`dg_view`), la **badgeuse**
+(`attendance`) et les **simulations d'entretien** (`interview_sim`). Un module désactivé renvoie
 `403 { moduleDisabled: true }` côté API et disparaît de la sidebar.
 Source de vérité : `apps/api/src/services/tenant-modules.service.ts`.
 
@@ -76,7 +77,7 @@ pnpm run dev
 
 ## Comptes de démo
 
-> Tous les comptes ci-dessous sont créés par `pnpm --filter @nexusrhci/api run db:seed` (idempotent, DO UPDATE password_hash à chaque run).
+> Tous les comptes ci-dessous sont créés par `pnpm --filter @nexusrhci/api run db:seed`. Le seed **préserve** les mots de passe déjà modifiés : il capture les identifiants existants avant de recréer les schémas puis les restaure (`captureExistingCredentials` / `restorePreservedCredentials`, `apps/api/src/db/seed-credentials.ts`), et le super_admin est inséré en `ON CONFLICT DO NOTHING`. Les mots de passe par défaut ne valent donc que sur une base neuve.
 > En cas de login 401 après un déploiement, voir [`docs/MAINTENANCE.md`](docs/MAINTENANCE.md) → procédure « Reset des passwords démo ».
 >
 > **Mots de passe et secret TOTP → `.credentials-local.md`** (fichier LOCAL, non versionné). Les valeurs sont pilotées par les variables d'env `SEED_SUPERADMIN_PASSWORD` / `SEED_DEMO_PASSWORD` / `SEED_OPENLAB_PASSWORD` / `SEED_MFA_TOTP_SECRET`. Aucun mot de passe n'est écrit en clair dans le dépôt.
@@ -113,6 +114,18 @@ pnpm run dev
 | ------------------- | ----- | ------------- |
 | `coulwao@gmail.com` | admin | `/dashboard`  |
 
+### WOYAA SARL — scénario de paie joué en vrai (congé maternité, accident du travail)
+
+| Email               | Rôle     | Redirige vers |
+| ------------------- | -------- | ------------- |
+| `admin@woyaa.ci`    | admin    | `/dashboard`  |
+| `sec.self@woyaa.ci` | employee | `/mon-espace` |
+
+> Chaque salarié WOYAA dispose aussi d'un compte self-service `<clé>.self@woyaa.ci`
+> (`apps/api/src/scripts/scenario-woyaa.ts`) ; `sec.self@` est celui de la secrétaire en congé
+> maternité. Mots de passe : voir `.credentials-local.md`. Les quatre tenants seedés sont SOTRA, Cabinet
+> Expertise CI, OpenLab Consulting et WOYAA (`TENANT_SCHEMAS` dans `apps/api/src/db/seed.ts`).
+
 ### Cabinet Talents CI — cabinet de recrutement (gère SOTRA + Cabinet Expertise)
 
 | Email                          | Rôle          | Redirige vers         |
@@ -140,7 +153,7 @@ pnpm run dev
 
 | Domaine | Couverture |
 | ------- | ---------- |
-| **Tests automatisés** | **426 fichiers de test** (Vitest) — 328 API, 71 web, 20 worker, 7 shared. Couvrent paie, recrutement, absences, contrats, employés, frais, reporting, formation, carrières, mobile money, assistant IA, CNPS, paramétrage, référentiels, veille réglementaire, authentification (plugin + routes + MFA TOTP + mot de passe oublié/réinitialisé + expiration), cookie httpOnly + CSRF, **cabinet de recrutement**, **connectivité** (webhooks / clés API / connecteurs + SSRF), **garde de cloisonnement contexte-plateforme**, habilitations RH, packs législatifs, workflows, en-têtes de sécurité, golden fixtures paie. Le compte exact de cas est donné par `pnpm test` — il n'est pas recopié ici pour ne pas dériver. |
+| **Tests automatisés** | **449 fichiers de test** (Vitest, `*.test.ts` et `*.test.tsx` hors `node_modules`, compte du 18/12/2026) — 336 API, 83 web, 21 worker, 9 shared. Couvrent paie, recrutement, absences, contrats, employés, frais, reporting, formation, carrières, mobile money, assistant IA, CNPS, paramétrage, référentiels, veille réglementaire, authentification (plugin + routes + MFA TOTP + mot de passe oublié/réinitialisé + expiration), cookie httpOnly + CSRF, **cabinet de recrutement**, **connectivité** (webhooks / clés API / connecteurs + SSRF), **garde de cloisonnement contexte-plateforme**, habilitations RH, packs législatifs, workflows, en-têtes de sécurité, golden fixtures paie. Le compte exact de cas est donné par `pnpm test` — il n'est pas recopié ici pour ne pas dériver. |
 | **Transparence paie** | 4 axes livrés côté API : (1) bulletin explicable ligne-par-ligne (formule humaine + référence Code Travail/CNPS/DGI) via `GET /payroll/payslips/:id/transparency`, (2) **simulation what-if** via `POST /payroll/simulate` — calcul sans persistance, RBAC IDOR strict (employee = soi, manager = équipe), (3) diff mois-à-mois automatique (3 mois précédents dans la réponse transparency), (4) audit log de consultation. UI : `PaySlipTransparentModal.tsx` branché côté employé (`/mon-espace/bulletins`) et RH (`/payroll/payslips`) |
 | **Golden fixtures paie** | **41 cas type** figés au franc CFA près (célibataire, marié + enfants, haut salaire, primes transport/ancienneté/rendement/ICP, congé maternité complet/partiel, maladie maintien 50%/75%/100%, AT avec jour J inclus/hors mois/1j sans IJSS, heures supp, avance, SMIG exact (cas limite), haut salaire 3 enfants, cumul prime+heures supp, tranche ITS intermédiaire pure, **cumul maximal 6 variableElements**, **plafond CNPS retraite exact 3 375 000 FCFA** — fixture 41 ; la fixture 22 conserve l'ANCIEN plafond 1 647 315, périmé depuis le 01/01/2023, pour prouver la non-régression) |
 | **Non-régression bloquante** | Toute modification du moteur `calculatePayrollCI` qui fait varier un montant déclenche un échec CI explicite |
@@ -182,14 +195,14 @@ pnpm --filter @nexusrhci/api run payroll:fixtures:approve <fixture-id> --reason 
 | **Auth — cookie httpOnly + CSRF (mode SPA)** | ✓ Login pose un cookie `nexusrh_token` (httpOnly + secure prod + sameSite=lax + path=/ + maxAge=7j) ET retourne le JWT en JSON (backward-compat clients API) ; logout `clearCookie` + blacklist Redis ; `/auth/csrf-token` GET émet un JWT court (1h, aud='csrf', sub=user.sub) | ✓ **CSRF double-submit pattern** : hook global `preHandler` exige header `X-CSRF-Token` sur toutes mutations (POST/PATCH/PUT/DELETE) authentifiées par cookie ; bypass si auth via `Authorization: Bearer` (clients API, le header n'est pas auto-injecté par le navigateur cross-site) ; bypass `/auth/*` et `/mobile-money/webhooks/*` (HMAC signé) ; vérification `csrf.aud === 'csrf'` ET `csrf.sub === cookie.sub` (anti-replay cross-user) | n/a (réutilise les rate-limits par endpoint) | n/a (l'audit est côté handler métier) |
 | **CNPS (déclarations légales)** | ✓ (admin/hr_manager sur écritures, hr_officer/readonly en lecture, employee bloqué — données confidentielles tous salaires) | ✓ + Zod strict (`generateDeclarationSchema`, `disaGenerateSchema`, `cessationEventSchema` .strict()) + `parseYearParam` (regex `^\d{4}$` + plage 2000–courant+1) sur `/summary`, `/validate/:year/:quarter`, `/rns/:year/pdf+export`, `/disa/:year/export` + UUID validation sur `/declarations/:id/neva` et `employeeId` query du PDF RNS + **cap anti-fraude DISA 2 000 employés** (413 sinon, A04) + masquage erreur génération PDF en 500 générique (OWASP A10, pas de leak template path) | ✓ HEAVY_EXPORT_RATE_LIMIT 10/min sur NEVA + RNS PDF/CSV + DISA CSV + `/audit-conformite` (7 queries lourdes) | `cnps.declaration_generated`, `cnps.declaration_submitted`, `cnps.declaration_neva_exported`, `cnps.disa_generated`, `cnps.disa_csv_exported`, `cnps.rns_pdf_exported`, `cnps.rns_csv_exported`, `cnps.cessation` — artefacts transmis à la CNPS/DGI, traçabilité obligatoire (loi 99-477 DISA + délais e-CNPS) |
 | **Settings (paramétrage tenant)** | ✓ (admin uniquement sur écritures sensibles — PATCH /tenant, /legal-entities, /payroll-rules, hr_manager sur /import) | ✓ + Zod strict (`patchTenantSchema`, `createLegalEntitySchema`, `patchLegalEntitySchema`, `createPayrollRuleSchema`, `patchPayrollRuleSchema`, `importBodySchema` toutes `.strict()`) + regex hex `^#[A-Fa-f0-9]{6}$` sur couleurs + regex CNPS/DGI/RCCM + URL logo http(s) ou data:image uniquement + **bornes anti-fraude AT 0.02-0.05** (refus 400 sinon, A04) + cap import CSV 50 colonnes × 10 000 lignes (413 sinon, anti-DoS memory) + UUID validation sur PATCH/:id + whitelist types import (employees/departments/absences uniquement) | ✓ 20/min sur écritures sensibles (`/tenant`, `/legal-entities`, `/payroll-rules`) + 10/h sur `/import/:type` | `settings.tenant_updated` (modifiedFields + changes), `settings.legal_entity_created/updated` (cnps/dgi/at trace fraude), `settings.payroll_rule_created/updated` (modif rate = impact direct cotisations), `settings.import_completed` (type + counts) — modifs numéro CNPS/DGI/AT = vecteurs fraude, traçabilité 100% obligatoire |
-| **Référentiels (recherche légale)** | ✓ (search ouvert tous rôles, /stats admin+hr_manager, /seed + /reindex admin+super_admin uniquement) | ✓ Fastify JSON schema strict sur query/params (refus champs inconnus, bornes longueurs) + masquage messages d'erreur Elasticsearch/PostgreSQL en générique (OWASP A10, plus de leak path DB/ES sur /seed et /reindex) | ✓ 3/5min sur /seed + /reindex (opérations destructives qui reset/reconstruisent l'index) | `referentiels.seeded` (action destructive — reset base référentielle), `referentiels.reindexed` (parcours complet PG → ES, traçabilité super_admin obligatoire) |
+| **Référentiels (recherche légale)** | ✓ (search ouvert tous rôles, /stats admin+hr_manager, /seed + /reindex admin+super_admin uniquement) | ✓ Fastify JSON schema strict sur query/params (refus champs inconnus, bornes longueurs) + masquage messages d'erreur Meilisearch/PostgreSQL en générique (OWASP A10, aucune fuite de chemin DB ou d'index sur /seed et /reindex) | ✓ 3/5min sur /seed + /reindex (opérations destructives qui reset/reconstruisent l'index) | `referentiels.seeded` (action destructive — reset base référentielle), `referentiels.reindexed` (parcours complet PostgreSQL → Meilisearch, traçabilité super_admin obligatoire). Recherche servie par **Meilisearch**, avec repli plein texte PostgreSQL si l'index est indisponible ; Elasticsearch a été supprimé du code |
 | **Legal-watch (veille réglementaire)** | ✓ (super_admin uniquement sur tous les endpoints — admin/hr_manager bloqués) | ✓ + Zod .strict() (analyzeSchema + reviewSchema + sourcesCatalogQuerySchema) avec regex sur article_id, source_code, country_code ISO alpha-3 + UUID validation stricte sur :id (approve/reject/proposals/:id) + **vérification existence article_id avant INSERT proposition** (anti-pollution A04) + country whitelist contre catalogue (404 si pays non supporté) + ID nouvel article via `randomUUID()` (au lieu de Date.now() qui peut collisionner) | ✓ analyze 20/h (LLM Claude coûteux), approve/reject 60/h (actions destructives), proposals GET 200/h | `legal_watch.approve` (actor + proposal_id + article_id + checksum sha256), `legal_watch.reject` (actor + notes + ip — conformité loi 2013-450 CI traçabilité 12 mois) + masquage erreurs Anthropic en 500 générique (OWASP A10, plus de leak clé API / model / prompt) |
 | **Cabinet de recrutement (agency)** | ✓ Acteur multi-tenant : login cabinet (contexte plateforme) puis **activation de session scopée** sur un tenant client via un **point de contrôle unique** (`assertAgencyCanActOnTenant` : membre ∈ cabinet ∧ tenant rattaché ∧ tenant actif ∧ **CI** ∧ schéma valide) ; super_admin only sur le CRUD cabinets ; endpoints owner scopés à l'`agencyId` du token (jamais du body) | ✓ + Zod strict + garde-fou CI serveur (422 hors CI) | ✓ 10/h création + 30/min activation | `auth.login.success{scope:agency}`, `agency.session.activated`, `agency.activate.denied`, `agency.created/updated/suspended/tenant.attached/detached`, `agency.client_tenant.created` |
 | **Connectivité (intégrations)** | ✓ admin tenant only sur le CRUD ; API publique `/integrations/v1/*` authentifiée par **clé API à portées** (scopes), hachée (sha256), révocable | ✓ + Zod strict (whitelist events/scopes) ; secrets chiffrés **AES-256**, **HMAC SHA-256** sur webhooks (en-têtes NexusRH non écrasables) | ✓ 30/h CRUD + 20/min test + 120/min API publique | `integration.webhook.created/updated/deleted`, `integration.apikey.created/updated/deleted`, `integration.connector.*` |
 | **Anti-SSRF (A10) — appels sortants** | n/a | **Garde SSRF** sur webhooks + connecteurs : http(s) only, pas d'identifiants dans l'URL, **blocage IP privées/loopback/link-local/metadata** avec **résolution DNS**, `redirect: 'error'` (pas de suivi de redirection) | n/a | (refus tracés `integration.*` côté handler) |
 | **Cloisonnement contexte-plateforme (A01)** | **Garde central** : un acteur en contexte plateforme (super_admin, ou cabinet hors session scopée — `schemaName='platform'`) atteignant une route tenant reçoit **403** (au lieu d'un 500) ; les sessions cabinet scopées (`schemaName=tenant_x`) ne sont pas affectées | n/a | n/a | golden dédié `platform-context-guard.golden.test.ts` |
 | **Transverse (security headers)** | n/a | n/a | **rate-limit global 200/min/IP** (OWASP A07 brute-force) | n/a — headers HTTP appliqués globalement |
-| **Frontend (SPA React)** | ✓ RoleGuard + TenantGuard + PlatformGuard sur toutes routes sensibles + **queryClient.clear() au logout** (cleanup cache TanStack via event bus `nexusrh:logout`) + purge explicite localStorage `nexusrhci-auth` | ✓ + **sanitization stricte highlight Elasticsearch** sur `<em>` whitelist uniquement (anti-XSS sur `dangerouslySetInnerHTML` ReferentielsPage, contenu source potentiellement contrôlé via /seed) + Zod sur formulaires login/change-password (email regex, password 12+ chars) | ✓ rate-limit appliqué côté API (frontend ne peut pas spam le backend) | n/a — l'auditabilité est côté API (`auth.login.success/failed/logout`, `auth.password.changed`) |
+| **Frontend (SPA React)** | ✓ RoleGuard + TenantGuard + PlatformGuard sur toutes routes sensibles + **queryClient.clear() au logout** (cleanup cache TanStack via event bus `nexusrh:logout`) + purge explicite localStorage `nexusrhci-auth` | ✓ + **sanitization stricte du surlignage de recherche (Meilisearch)** sur `<em>` whitelist uniquement (anti-XSS sur `dangerouslySetInnerHTML` ReferentielsPage, contenu source potentiellement contrôlé via /seed) + Zod sur formulaires login/change-password (email regex, password 12+ chars) | ✓ rate-limit appliqué côté API (frontend ne peut pas spam le backend) | n/a — l'auditabilité est côté API (`auth.login.success/failed/logout`, `auth.password.changed`) |
 | **Worker BullMQ (jobs asynchrones)** | ✓ Validation systématique `tenantId` UUID + `schemaName` regex `^[a-z][a-z0-9_]{0,62}$` sur **chaque** handler (payroll, cnps, ai-scoring, email, legal-watch) avant exécution — un job rogue avec un schemaName injecté est rejeté | ✓ Module `schemas.ts` avec validators stricts (UUID, regex, énums, bornes longueurs/plages) sans dépendance externe : `parsePayrollPayload`, `parseCnpsPayload`, `parseAiScoringPayload`, `parseEmailPayload`, `parseLegalWatchPayload` — payloads invalides loggés + skip (ne pas crasher le worker) + protocole http(s) obligatoire sur legal-watch sourceUrl (anti-SSRF file://, gopher://) | ✓ concurrency 5/worker, removeOnComplete 100 derniers + removeOnFail 1000 derniers (anti-saturation Redis), cap LEGAL_WATCH_MAX_SOURCES=100 (anti config rogue qui définirait 10000 sources cron) | log structurel Pino sur completed/failed (sans body HTML email / sans stack PII) — l'audit_log persistant relève des handlers métier (à câbler quand les stubs seront implémentés). |
 
 #### Sécurité connexions Worker (OWASP A02 + A05)
@@ -222,7 +235,7 @@ Content-Security-Policy:
 
 `index.html` embarque une **meta CSP fallback** (pour dev local sans nginx) + `<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">` car les données RH sensibles ne doivent jamais être indexées par les moteurs de recherche.
 
-**Reste roadmap (Sprint sécurité +1)** : migration JWT localStorage → cookie httpOnly + endpoint `/auth/refresh` avec rotation (gros chantier, demande refactor auth backend + CSRF token). En l'état, le JWT en localStorage est mitigé par : CSP strict (script-src 'self' bloque toute injection externe), sanitization Elasticsearch, cleanup logout complet.
+**Authentification du navigateur** : le JWT est posé dans un cookie httpOnly `nexusrh_token`, les mutations authentifiées par cookie exigent un jeton CSRF (double-submit, hook `preHandler` de `apps/api/src/app.ts`), et `/auth/refresh` émet un nouveau refresh token à chaque appel (rotation). Le refresh token n'est jamais persisté dans `localStorage` (`partialize` de `apps/web/src/stores/authStore.ts`). **Reste ouvert** : le store `nexusrhci-auth` conserve encore une copie du JWT court dans `localStorage` ; cette copie est mitigée par la CSP stricte (`script-src 'self'`), la sanitization du surlignage de recherche et la purge complète au logout.
 
 #### Security headers HTTP appliqués globalement (OWASP A05)
 
@@ -302,6 +315,26 @@ Menu **Paramètres → Connectivité** (admin tenant) pour interfacer NexusRH à
 
 ---
 
+## Facturation des abonnements
+
+La plateforme facture elle-même les entreprises clientes : le super_admin ne fait qu'un geste, **pointer le virement reçu**.
+
+| Acteur | Écran | Ce qu'il fait |
+| --- | --- | --- |
+| **super_admin** | **Facturation** (`/platform/billing`) | Active la facturation par client, fixe offre / cycle / prix négocié, pointe les virements, émet les avoirs, traite les alertes, règle identité, banque et délais. Prix des offres et paliers : **Paramètres → Offres publiques**. |
+| **admin du tenant** | **Paramètres → Abonnement et factures** | Voit son offre, sa période, ses salariés comptés, son solde, les coordonnées bancaires et télécharge ses factures PDF. |
+| Tous les utilisateurs | Bandeau | Échéance proche ou dépassée (admin seul), compte **en lecture seule** (tous). |
+
+- Tarif **annuel, payé d'avance** (facture émise avant la période, échéance = premier jour de la période) par offre (Starter ≤ 30, Business ≤ 150, Entreprise par paliers, Secteur public), ou **trimestriel** majoré ; prix **vides par défaut** (« Sur devis ») : aucune facture tant qu'un prix manque.
+- **FCFA entiers, sans TVA** (mention paramétrable), **virement uniquement**, référence `NX-AAAA-NNNN` en libellé.
+- Job worker `billing-daily` (06:00 Abidjan, `BILLING_DAILY_CRON`) : émission 30 j avant l'échéance, rappels J-7 / J / J+7, **lecture seule** à J+15 (`402 { billingLocked: true }` sur les écritures, consultation, exports, DISA et e-CNPS toujours permis).
+- Tenants existants et tenants créés par un cabinet : **non facturés** par défaut.
+- **Vitrine publique** : la page d'accueil (sans connexion) affiche les offres lues par `GET /public/plans` — prix **annuels, payés d'avance**, « Sur devis » tant qu'un prix est vide — et le formulaire « Demander une démo » (`POST /public/demo/request`, protégé par `GET /public/demo/captcha`) transmet l'offre choisie.
+
+Mode opératoire → [`docs/GUIDE-FACTURATION.md`](docs/GUIDE-FACTURATION.md) · règles → `docs/reference/specs-fonctionnelles.md` § Facturation.
+
+---
+
 ## Sourcing IA — pays automatique selon le tenant
 
 Le sourcing IA (recrutement) adapte le choix des pays au tenant : un tenant **mono-pays** ne voit **aucun sélecteur** (le pays du tenant est utilisé) ; un tenant **multi-pays** (filiales/multi_country) conserve la sélection. La règle est **imposée côté serveur** (OWASP A01 — `resolveSourcingCountries`) : un tenant mono-pays ne peut pas sourcer hors de son pays même via une requête forgée.
@@ -338,6 +371,7 @@ ensuite en fonction des recommandations, chercher à corriger
 📍 Cocody, Rivièra Faya Lauriers 8, Abidjan
 📧 waopron@openlabconsulting.com
 📱 +225 07 09 33 42 38
+Support NexusRH : WhatsApp +225 07 49 43 92 03 (wa.me/2250749439203) · lun.–ven. 7 h 30–18 h 00 (Abidjan)
 🌐 www.openlabconsulting.com
 
 ---

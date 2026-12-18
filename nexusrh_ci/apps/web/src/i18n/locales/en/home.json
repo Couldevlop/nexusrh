@@ -1179,9 +1179,8 @@
     },
     "price": {
       "onRequest": "On quote",
-      "from": "from",
-      "perMonth": "FCFA {{price}} monthly",
-      "perEmployeeMonth": "FCFA {{price}} monthly, per employee"
+      "perYear": "FCFA {{price}} / year",
+      "fromPerYear": "from FCFA {{price}} / year"
     },
     "cta": {
       "quote": "Get a quote",

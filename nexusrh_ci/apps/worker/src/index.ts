@@ -14,6 +14,7 @@ import { processInterviewSimConsentPurgeJob } from './jobs/interview-sim-consent
 import { processHabilitationsDailyJob } from './jobs/habilitations-daily.js'
 import { processPasswordExpiryNoticeJob } from './jobs/password-expiry-notice.js'
 import { processPlatformReportJob } from './jobs/platform-report.js'
+import { processBillingDailyJob } from './jobs/billing-daily.js'
 
 type AnyJob = Job<unknown, void>
 type JobHandler = (job: AnyJob) => Promise<void>
@@ -156,6 +157,21 @@ async function schedulePasswordExpiryCron(): Promise<void> {
   logger.info({ pattern }, 'password-expiry-notice: cron quotidien programmé')
 }
 
+// Facturation des abonnements : émission des factures (essai, renouvellement,
+// trimestres, dépassement de tranche), rappels J-7 / J / J+7, verrouillage des
+// impayés, récapitulatif des alertes au super_admin. Tôt le matin, heure
+// d'Abidjan, avant les rappels de mot de passe.
+async function scheduleBillingDailyCron(): Promise<void> {
+  const pattern = process.env['BILLING_DAILY_CRON'] ?? '0 6 * * *'
+  const q = new Queue('billing-daily', { connection })
+  await q.upsertJobScheduler(
+    'billing-daily',
+    { pattern, tz: 'Africa/Abidjan' },
+    { name: 'billing-daily', data: {} },
+  )
+  logger.info({ pattern }, 'billing-daily: cron quotidien programmé')
+}
+
 // Balayage quotidien des habilitations RH : il ne coupe AUCUN droit (le moteur
 // filtre les dates à chaque requête), il trace les échéances que le passage du
 // temps produit — sans quoi la piste d'audit montre des droits qui
@@ -213,6 +229,7 @@ async function registerSchedulers(): Promise<void> {
   await scheduleInterviewSimConsentPurgeCron()
   await scheduleHabilitationsDailyCron()
   await schedulePasswordExpiryCron()
+  await scheduleBillingDailyCron()
   await schedulePlatformReportCrons()
 }
 
@@ -250,6 +267,7 @@ async function start(): Promise<void> {
   workers.push(createWorker('habilitations-daily', processHabilitationsDailyJob as JobHandler))
   workers.push(createWorker('password-expiry-notice', processPasswordExpiryNoticeJob as JobHandler))
   workers.push(createWorker('platform-report', processPlatformReportJob as JobHandler))
+  workers.push(createWorker('billing-daily', processBillingDailyJob as JobHandler))
 
   await registerSchedulers()
   schedulersRegistered = true
@@ -260,7 +278,7 @@ async function start(): Promise<void> {
         'email', 'payroll-ci', 'cnps-declaration', 'ai-scoring-ci',
         'legal-watch', 'legislation-watch', 'attendance-poll', 'attendance-evaluate',
         'attendance-cron', 'interview-sim-consent-purge', 'habilitations-daily',
-        'platform-report',
+        'platform-report', 'billing-daily',
       ],
     },
     'Workers started',
