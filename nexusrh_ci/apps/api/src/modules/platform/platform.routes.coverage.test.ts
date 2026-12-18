@@ -11,8 +11,10 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 
-const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }))
-vi.mock('pg', () => ({ Pool: vi.fn(function () { return { query: queryMock, end: vi.fn() } }) }))
+const { queryMock, clientQueryMock, releaseMock } = vi.hoisted(() => ({ queryMock: vi.fn(), clientQueryMock: vi.fn(), releaseMock: vi.fn() }))
+vi.mock('pg', () => ({ Pool: vi.fn(function () {
+  return { query: queryMock, end: vi.fn(), connect: vi.fn(async () => ({ query: clientQueryMock, release: releaseMock })) }
+}) }))
 
 vi.mock('../../services/redis.js', () => ({
   blacklistToken: vi.fn().mockResolvedValue(undefined),
@@ -204,7 +206,7 @@ describe('DELETE /platform/tenants/:id', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [TENANT] })            // tenant
       .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] }) // une facture
-    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco', exportConfirmed: true } })
     expect(res.statusCode).toBe(409)
     expect(JSON.parse(res.body).reason).toBe('has_invoices')
     expect(sqlCalls().some(isDrop)).toBe(false)
@@ -214,7 +216,7 @@ describe('DELETE /platform/tenants/:id', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [TENANT] })
       .mockResolvedValueOnce({ rows: [] })
-    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco', exportConfirmed: true } })
     expect(res.statusCode).toBe(200)
     const calls = sqlCalls()
     const check = calls.findIndex(q => q.includes('FROM platform.invoices'))
@@ -227,8 +229,26 @@ describe('DELETE /platform/tenants/:id', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [TENANT] })
       .mockRejectedValueOnce(Object.assign(new Error('relation does not exist'), { code: '42P01' }))
-    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco', exportConfirmed: true } })
     expect(res.statusCode).toBe(200)
+  })
+  it('export non confirmé → 400 APRÈS le contrôle des factures, rien n\'est détruit', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [TENANT] })
+      .mockResolvedValueOnce({ rows: [] })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    expect(res.statusCode).toBe(400)
+    expect(JSON.parse(res.body).reason).toBe('export_not_confirmed')
+    expect(sqlCalls().some(q => q.includes('platform.invoices'))).toBe(true)
+    expect(sqlCalls().some(isDrop)).toBe(false)
+    expect(sqlCalls().some(isRowDelete)).toBe(false)
+  })
+  it('factures ET export non confirmé → 409 (la conservation comptable prime)', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [TENANT] })
+      .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    expect(res.statusCode).toBe(409)
   })
   it('confirmation absente → 400 sans lecture des factures', async () => {
     queryMock.mockResolvedValueOnce({ rows: [TENANT] })
@@ -962,5 +982,54 @@ describe('Sourcing IA — /platform/sourcing/settings', () => {
     const res = await app.inject({ method: 'PATCH', url: '/platform/sourcing/settings', headers: hSuper(),
       payload: { max_profiles_min: 2 } })
     expect(res.statusCode).toBe(500)
+  })
+})
+
+// ─── GET /platform/tenants/:id/export (archive de restitution) ────────────────
+describe('GET /platform/tenants/:id/export', () => {
+  const TENANT = { id: TID, schema_name: 'tenant_newco', slug: 'newco', name: 'NewCo', claude_api_key_enc: 'zz' }
+  beforeEach(() => { clientQueryMock.mockReset(); releaseMock.mockReset() })
+
+  it('admin de tenant → 403', async () => {
+    const res = await app.inject({ method: 'GET', url: `/platform/tenants/${TID}/export`, headers: hAdmin() })
+    expect(res.statusCode).toBe(403)
+  })
+  it('id invalide → 400 ; tenant inconnu → 404', async () => {
+    expect((await app.inject({ method: 'GET', url: '/platform/tenants/abc/export', headers: hSuper() })).statusCode).toBe(400)
+    queryMock.mockResolvedValueOnce({ rows: [] })
+    expect((await app.inject({ method: 'GET', url: `/platform/tenants/${TID}/export`, headers: hSuper() })).statusCode).toBe(404)
+  })
+  it('archive JSON en pièce jointe, no-store, sans secret, connexion rendue, audit', async () => {
+    queryMock.mockResolvedValue({ rows: [] })
+    queryMock.mockResolvedValueOnce({ rows: [TENANT] })
+    let fetched = false
+    clientQueryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('information_schema.columns')) return { rows: [{ table_name: 'employees', column_name: 'id', data_type: 'uuid' }] }
+      if (sql.startsWith('FETCH')) { if (fetched) return { rows: [] }; fetched = true; return { rows: [{ id: 'e1' }] } }
+      return { rows: [] }
+    })
+    const res = await app.inject({ method: 'GET', url: `/platform/tenants/${TID}/export`, headers: hSuper() })
+    expect(res.statusCode).toBe(200)
+    expect(String(res.headers['content-disposition'])).toMatch(/attachment; filename="restitution-newco-.*\.json"/)
+    expect(String(res.headers['cache-control'])).toContain('no-store')
+    const doc = JSON.parse(res.body)
+    expect(doc.complete).toBe(true)
+    expect(doc.tables.employees.rows).toEqual([{ id: 'e1' }])
+    expect(doc.tenant.claude_api_key_enc).toBeUndefined()
+    expect(releaseMock).toHaveBeenCalled()
+    const audit = queryMock.mock.calls.find(c => String(c[0]).includes('audit') && JSON.stringify(c[1] ?? []).includes('tenant.export'))
+    expect(audit).toBeDefined()
+  })
+  it('includeFiles=true → octets embarqués (base64) demandés', async () => {
+    queryMock.mockResolvedValue({ rows: [] })
+    queryMock.mockResolvedValueOnce({ rows: [TENANT] })
+    clientQueryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('information_schema.columns')) return { rows: [{ table_name: 'employee_documents', column_name: 'bytes', data_type: 'bytea' }] }
+      return { rows: [] }
+    })
+    const res = await app.inject({ method: 'GET', url: `/platform/tenants/${TID}/export?includeFiles=true`, headers: hSuper() })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(res.body).filesIncluded).toBe(true)
+    expect(clientQueryMock.mock.calls.some(c => String(c[0]).includes("encode(\"bytes\", 'base64')"))).toBe(true)
   })
 })

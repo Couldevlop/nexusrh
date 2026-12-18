@@ -26,6 +26,9 @@ import { pool } from '../../db/pool.js'
 import { estimateMrr, listBilledSubscriptions, listEnterpriseTiers, listPlanOffers } from './plan-offers.service.js'
 import { auditPlatform } from '../../utils/audit-log.js'
 import { verifierAdresseModele } from '../../services/ai-credentials.service.js'
+import { Readable } from 'node:stream'
+import type { PoolClient } from 'pg'
+import { streamTenantExport, type ExportClient } from './tenant-export.js'
 
 // Codes pays ISO-2 de platform.country_configs → ISO-3 des packs de législation.
 const ISO2_TO_ISO3: Record<string, string> = {
@@ -718,32 +721,6 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
     },
   })
 
-  // ── GET /platform/tenants/:id/export (export RGPD — JSON) ──────────────────
-  fastify.get('/tenants/:id/export', {
-    preHandler: [fastify.authorize('super_admin')],
-    schema: { tags: ['platform'], summary: 'Export RGPD des données d\'un tenant (JSON)' },
-    handler: async (request, reply) => {
-      const { id } = request.params as { id: string }
-      const res = await pool.query(`SELECT * FROM platform.tenants WHERE id = $1 LIMIT 1`, [id])
-      const t = res.rows[0]
-      if (!t) return reply.status(404).send({ error: 'Tenant introuvable' })
-      const sc = t.schema_name as string
-      let employees: unknown[] = [], users: unknown[] = []
-      if (sc && /^[a-z][a-z0-9_]{0,62}$/.test(sc)) {
-        employees = (await pool.query(`SELECT id, employee_number, first_name, last_name, email, job_title, hire_date FROM "${sc}".employees`).catch(() => ({ rows: [] }))).rows
-        users     = (await pool.query(`SELECT id, email, first_name, last_name, role, is_active, created_at FROM "${sc}".users`).catch(() => ({ rows: [] }))).rows
-      }
-      auditLogPlatform((request.user as { sub: string }).sub, 'tenant.export', 'tenant', id, { slug: t.slug }, request.ip ?? null)
-      reply.header('Content-Disposition', `attachment; filename="export-rgpd-${t.slug}.json"`)
-      return reply.send({
-        exportedAt: new Date().toISOString(),
-        tenant: { id: t.id, slug: t.slug, name: t.name, plan_type: t.plan_type, city: t.city, sector: t.sector, created_at: t.created_at },
-        counts: { users: users.length, employees: employees.length },
-        users, employees,
-      })
-    },
-  })
-
   // ── DELETE /platform/tenants/:id (suppression définitive — onglet Données) ──
   // Destructif : DROP du schéma + suppression de la ligne. Exige la confirmation
   // du slug dans le body (confirmSlug) pour éviter toute suppression accidentelle.
@@ -753,7 +730,7 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
     handler: async (request, reply) => {
       const { id } = request.params as { id: string }
       if (!UUID_RE.test(id)) return reply.status(400).send({ error: 'id invalide (UUID requis)' })
-      const body = (request.body ?? {}) as { confirmSlug?: string }
+      const body = (request.body ?? {}) as { confirmSlug?: string; exportConfirmed?: boolean }
       const res = await pool.query<{ schema_name: string; slug: string; name: string }>(
         `SELECT schema_name, slug, name FROM platform.tenants WHERE id = $1 LIMIT 1`, [id],
       )
@@ -777,14 +754,67 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
           reason: 'has_invoices',
         })
       }
+      // Restitution (loi CI 2013-450) : les données appartiennent au client.
+      // La suppression exige d'avoir confirmé leur export (GET .../export),
+      // contrôlé APRÈS les factures pour que le 409 comptable reste prioritaire.
+      if (body.exportConfirmed !== true) {
+        return reply.status(400).send({
+          error: 'Exportez d\'abord les données du tenant (archive de restitution), puis confirmez l\'export avec exportConfirmed=true.',
+          reason: 'export_not_confirmed',
+        })
+      }
       const sc = t.schema_name
       if (sc && /^[a-z][a-z0-9_]{0,62}$/.test(sc)) {
         await pool.query(`DROP SCHEMA IF EXISTS "${sc}" CASCADE`)
       }
       await pool.query(`DELETE FROM platform.tenants WHERE id = $1`, [id])
       invalidateOfflineStatusCache()
-      auditLogPlatform((request.user as { sub: string }).sub, 'tenant.delete', 'tenant', id, { slug: t.slug, name: t.name }, request.ip ?? null)
+      auditLogPlatform((request.user as { sub: string }).sub, 'tenant.delete', 'tenant', id, { slug: t.slug, name: t.name, exportConfirmed: true }, request.ip ?? null)
       return reply.send({ message: `Tenant "${t.name}" supprimé définitivement.` })
+    },
+  })
+
+  // ── GET /platform/tenants/:id/export (archive de restitution) ─────────────
+  // Loi CI 2013-450 : en fin de contrat, le client (responsable du traitement)
+  // récupère ses données. JSON en flux, toutes tables du schéma, un instantané ;
+  // secrets exclus, valeurs chiffrées en clair, fichiers en taille + SHA-256
+  // (ou base64 avec ?includeFiles=true). Détail des choix : tenant-export.ts.
+  fastify.get('/tenants/:id/export', {
+    preHandler: [fastify.authorize('super_admin')],
+    schema: { tags: ['platform'], summary: 'Archive de restitution des données d\'un tenant (JSON)' },
+    handler: async (request, reply) => {
+      const { id } = request.params as { id: string }
+      if (!UUID_RE.test(id)) return reply.status(400).send({ error: 'id invalide (UUID requis)' })
+      const includeFiles = (request.query as { includeFiles?: string }).includeFiles === 'true'
+      const res = await pool.query<Record<string, unknown>>(`SELECT * FROM platform.tenants WHERE id = $1 LIMIT 1`, [id])
+      const t = res.rows[0]
+      if (!t) return reply.status(404).send({ error: 'Tenant introuvable' })
+      const sc = typeof t['schema_name'] === 'string' ? t['schema_name'] : ''
+      const slug = typeof t['slug'] === 'string' ? t['slug'] : 'tenant'
+      if (!/^[a-z][a-z0-9_]{0,62}$/.test(sc)) return reply.status(409).send({ error: 'Schéma du tenant invalide : export impossible.' })
+      let client: PoolClient
+      try {
+        client = await pool.connect()
+      } catch (err) {
+        request.log.error(err)
+        return reply.status(503).send({ error: 'Base de données indisponible, réessayez.' })
+      }
+      auditLogPlatform((request.user as { sub: string }).sub, 'tenant.export', 'tenant', id, { slug, includeFiles }, request.ip ?? null)
+      const conn = client
+      async function* guarded(): AsyncGenerator<string> {
+        try {
+          yield* streamTenantExport(conn as unknown as ExportClient, sc, { tenant: t ?? {}, includeFiles })
+        } finally {
+          conn.release()
+        }
+      }
+      const stream = Readable.from(guarded())
+      stream.on('error', (err) => { request.log.error(err, 'export tenant interrompu') })
+      return reply
+        .header('Content-Type', 'application/json; charset=utf-8')
+        .header('Content-Disposition', `attachment; filename="restitution-${slug}-${new Date().toISOString().slice(0, 10)}.json"`)
+        .header('Cache-Control', 'no-store, no-cache, must-revalidate, private')
+        .send(stream)
     },
   })
 
