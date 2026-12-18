@@ -1,9 +1,50 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { api, formatFCFA, formatDate, formatMonth } from '@/lib/api'
 import { useAuthStore } from '@/stores/authStore'
-import { Calendar, FileText, ShieldCheck, BookOpen } from 'lucide-react'
+import { Calendar, FileText, ShieldCheck, BookOpen, Download } from 'lucide-react'
 import { Link } from 'react-router-dom'
+
+/**
+ * Droit d'accès / portabilité (loi CI 2013-450, art. 29 et 38) : télécharge le
+ * JSON de GET /me/data-export. L'identité vient du jeton côté API.
+ */
+function DataExportButton() {
+  const { t } = useTranslation('monEspace')
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const download = async () => {
+    setBusy(true)
+    setFailed(false)
+    try {
+      const res = await api.get('/me/data-export', { responseType: 'blob' })
+      const url = URL.createObjectURL(res.data as Blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `mes-donnees-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      <button
+        type="button" onClick={() => { void download() }} disabled={busy}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-accent disabled:opacity-50">
+        <Download className="h-3.5 w-3.5" /> {busy ? t('dashboard.dataExportBusy') : t('dashboard.dataExport')}
+      </button>
+      <span className="text-[11px] text-muted-foreground">{t('dashboard.dataExportHint')}</span>
+      {failed && <span className="text-[11px] text-red-600">{t('dashboard.dataExportError')}</span>}
+    </div>
+  )
+}
 
 interface AbsenceBalance {
   absence_type_id: string; label: string; code: string; color: string
@@ -215,6 +256,7 @@ export default function MonEspace() {
         <p className="text-xs text-muted-foreground mb-3">
           {t('dashboard.accessLogIntro')}
         </p>
+        <DataExportButton />
         {accessLogs.length > 0 ? (
           <div className="space-y-1.5">
             {accessLogs.slice(0, 5).map(log => (

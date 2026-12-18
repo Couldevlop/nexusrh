@@ -19,6 +19,7 @@ vi.mock('../../utils/schema-migrations.js', () => ({ ensureTenantSchema: vi.fn()
 
 import authPlugin from '../../plugins/auth.js'
 import signatureRoutes from './signature.routes.js'
+import { documentDescriptorSha256 } from './signature.service.js'
 
 const SCHEMA = 'tenant_sotra'
 function token(app: FastifyInstance, role: string, employeeId: string | null = null) {
@@ -96,15 +97,37 @@ describe('Workflow envoi / annulation', () => {
     const res = await app.inject({ method: 'POST', url: `/signature/requests/${ID}/send`, headers: { authorization: `Bearer ${token(app, 'hr_manager')}` } })
     expect(res.statusCode).toBe(400)
   })
-  it('envoi d\'un brouillon avec signataire → 200 pending', async () => {
+  it('envoi d\'un brouillon avec signataire → 200 pending, empreinte SHA-256 figée', async () => {
     queryMock
-      .mockResolvedValueOnce({ rows: [{ status: 'draft' }] })
+      .mockResolvedValueOnce({ rows: [{ id: ID, status: 'draft', title: 'CDI', document_type: 'contract', document_id: null, document_url: null, message: null }] })
       .mockResolvedValueOnce({ rows: [{ n: 2 }] })
       .mockResolvedValueOnce({ rows: [] }) // UPDATE
       .mockResolvedValueOnce({ rows: [] }) // audit
     const res = await app.inject({ method: 'POST', url: `/signature/requests/${ID}/send`, headers: { authorization: `Bearer ${token(app, 'hr_manager')}` } })
     expect(res.statusCode).toBe(200)
-    expect(JSON.parse(res.body).data.status).toBe('pending')
+    const body = JSON.parse(res.body).data
+    expect(body.status).toBe('pending')
+    expect(body.documentHashSource).toBe('descriptor')
+    expect(body.documentSha256).toBe(documentDescriptorSha256({ id: ID, title: 'CDI', document_type: 'contract', document_id: null, document_url: null, message: null }))
+    const update = queryMock.mock.calls.find((c) => String(c[0]).includes("SET status = 'pending'"))
+    expect(String(update?.[0])).toContain('document_sha256')
+    expect(update?.[1]).toContain(body.documentSha256)
+  })
+  it('envoi d\'un document du dossier salarié : empreinte = SHA-256 des octets du fichier', async () => {
+    const DOC = '22222222-2222-2222-2222-222222222222'
+    const fileHash = 'f'.repeat(64)
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: ID, status: 'draft', title: 'CDI', document_type: 'contract', document_id: DOC, document_url: null, message: null }] })
+      .mockResolvedValueOnce({ rows: [{ n: 1 }] })
+      .mockResolvedValueOnce({ rows: [{ sha256: fileHash }] }) // SELECT sha256(bytes)
+      .mockResolvedValueOnce({ rows: [] }) // UPDATE
+      .mockResolvedValueOnce({ rows: [] }) // audit
+    const res = await app.inject({ method: 'POST', url: `/signature/requests/${ID}/send`, headers: { authorization: `Bearer ${token(app, 'hr_manager')}` } })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(res.body).data.documentSha256).toBe(fileHash)
+    expect(JSON.parse(res.body).data.documentHashSource).toBe('file')
+    const hashQuery = queryMock.mock.calls.find((c) => String(c[0]).includes('sha256(bytes)'))
+    expect(hashQuery?.[1]).toEqual([DOC])
   })
   it('annulation d\'une demande déjà signée → 400', async () => {
     queryMock.mockResolvedValueOnce({ rows: [{ status: 'signed' }] })
@@ -126,9 +149,11 @@ describe('Signature self-service (A01 + A09)', () => {
     })
     expect(res.statusCode).toBe(403)
   })
-  it('le signataire signe → 200 + audit signature.signed', async () => {
+  const REQ = { id: ID, title: 'CDI', document_type: 'contract', document_id: null, document_url: null, message: null }
+  it('le signataire signe → 200 + audit signature.signed + empreinte enregistrée sur la signature', async () => {
+    const frozen = documentDescriptorSha256(REQ)
     queryMock
-      .mockResolvedValueOnce({ rows: [{ status: 'pending', sequential: false, expires_at: null }] }) // SELECT request
+      .mockResolvedValueOnce({ rows: [{ ...REQ, status: 'pending', sequential: false, expires_at: null, document_sha256: frozen }] }) // SELECT request
       .mockResolvedValueOnce({ rows: [{ id: 's1', status: 'pending', order_index: 0, employee_id: 'me-emp' }] }) // signatories
       .mockResolvedValueOnce({ rows: [] }) // UPDATE signatory
       .mockResolvedValueOnce({ rows: [{ id: 's1', status: 'signed', order_index: 0, employee_id: 'me-emp' }] }) // recompute SELECT
@@ -143,6 +168,38 @@ describe('Signature self-service (A01 + A09)', () => {
     expect(JSON.parse(res.body).data.status).toBe('signed')
     const auditCall = queryMock.mock.calls.find((c) => String(c[0]).includes('audit_log'))
     expect(auditCall?.[1]).toContain('signature.signed')
+    const sigUpdate = queryMock.mock.calls.find((c) => String(c[0]).includes("SET status = 'signed'"))
+    expect(String(sigUpdate?.[0])).toContain('document_sha256')
+    expect(sigUpdate?.[1]).toContain(frozen)
+    expect(JSON.parse(res.body).data.documentSha256).toBe(frozen)
+  })
+  it('document modifié depuis l\'envoi (empreinte différente) → 409, aucune signature enregistrée', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ ...REQ, status: 'pending', sequential: false, expires_at: null, document_sha256: '0'.repeat(64) }] })
+      .mockResolvedValueOnce({ rows: [{ id: 's1', status: 'pending', order_index: 0, employee_id: 'me-emp' }] })
+    const res = await app.inject({
+      method: 'POST', url: `/signature/requests/${ID}/sign`,
+      headers: { authorization: `Bearer ${token(app, 'employee', 'me-emp')}` },
+      payload: { signatureText: 'Kouassi Jean' },
+    })
+    expect(res.statusCode).toBe(409)
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes("SET status = 'signed'"))).toBe(false)
+  })
+  it('vérification d\'intégrité : intacte quand les empreintes concordent', async () => {
+    const frozen = documentDescriptorSha256(REQ)
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ ...REQ, document_sha256: frozen }] }) // SELECT request (scopée)
+      .mockResolvedValueOnce({ rows: [{ id: 's1', status: 'signed', document_sha256: frozen }] })
+    const res = await app.inject({ method: 'GET', url: `/signature/requests/${ID}/integrity`, headers: { authorization: `Bearer ${token(app, 'hr_manager')}` } })
+    expect(res.statusCode).toBe(200)
+    const d = JSON.parse(res.body).data
+    expect(d.intact).toBe(true)
+    expect(d.frozenSha256).toBe(frozen)
+    expect(d.currentSha256).toBe(frozen)
+  })
+  it('vérification d\'intégrité réservée aux rôles de gestion — employee refusé (403)', async () => {
+    const res = await app.inject({ method: 'GET', url: `/signature/requests/${ID}/integrity`, headers: { authorization: `Bearer ${token(app, 'employee', 'me-emp')}` } })
+    expect(res.statusCode).toBe(403)
   })
   it('signature impossible sans profil salarié (403)', async () => {
     const res = await app.inject({

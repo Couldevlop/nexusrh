@@ -11,6 +11,8 @@
  * statuts variés sur chaque workflow pour illustrer tous les badges.
  */
 import type { Pool } from 'pg'
+import { aggregateDisa, DISA_SLIPS_SQL, type DisaSlipInput } from '../services/disa-export.js'
+import { resolvePayrollContext } from '../services/payroll-context-resolver.js'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 /**
@@ -630,46 +632,43 @@ export async function seedCnpsDeclarationsFromPayslips(
 }
 
 // ── DISA annuelle ─────────────────────────────────────────────────────────────
-/** DISA générée pour une année à partir des bulletins existants. */
+/**
+ * DISA générée pour une année à partir des bulletins existants — par le MÊME
+ * service que la route POST /cnps/disa/generate (format EN-GIC-11, périodes
+ * clôturées seules) : une DISA de démo exportée sans régénération sort les
+ * mêmes colonnes et montants qu'une DISA générée par l'interface.
+ */
 export async function seedDisaFromPayslips(
   pool: Pool,
   schema: string,
   year: number,
 ): Promise<void> {
   try {
-    const agg = await pool.query<{
-      employee_id: string; first_name: string; last_name: string
-      cnps_number: string; nni: string
-      gross_salary: string; total_cnps: string; its: string
-    }>(
-      `SELECT e.id AS employee_id, e.first_name, e.last_name,
-              COALESCE(e.cnps_number,'') AS cnps_number,
-              COALESCE(e.nni,'') AS nni,
-              SUM(COALESCE(ps.gross_salary,0))::text AS gross_salary,
-              SUM(COALESCE(ps.total_cnps_sal,0) + COALESCE(ps.total_cnps_pat,0))::text AS total_cnps,
-              SUM(COALESCE(ps.its,0))::text AS its
-         FROM "${schema}".pay_slips ps
-         JOIN "${schema}".employees e ON e.id = ps.employee_id
-        WHERE ps.month LIKE $1
-        GROUP BY e.id, e.first_name, e.last_name, e.cnps_number, e.nni`,
-      [`${year}-%`],
+    const tenantRes = await pool.query<{ default_country_code: string | null; at_rate: string | null }>(
+      `SELECT default_country_code, at_rate::text AS at_rate FROM platform.tenants WHERE schema_name = $1 LIMIT 1`,
+      [schema],
     )
-    if (agg.rows.length === 0) return
+    const tenant = tenantRes.rows[0]
+    const ctx = resolvePayrollContext({
+      tenant: {
+        id: '', hasSubsidiaries: false,
+        atRate: parseFloat(tenant?.at_rate ?? '0.020'),
+        defaultCountryCode: tenant?.default_country_code ?? null,
+      },
+      employee: { id: '', legalEntityId: null },
+    })
+    const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`)
+    const slips = await pool.query<DisaSlipInput>(DISA_SLIPS_SQL(schema, false), [months])
+    const disa = aggregateDisa(slips.rows, ctx.legislationPack, ctx.atRate, year)
+    if (disa.rows.length === 0) return
 
-    let masse = 0
-    let cnps = 0
-    let its = 0
-    for (const row of agg.rows) {
-      masse += parseInt(row.gross_salary ?? '0', 10)
-      cnps += parseInt(row.total_cnps ?? '0', 10)
-      its += parseInt(row.its ?? '0', 10)
-    }
     await pool.query(
       `INSERT INTO "${schema}".disa_records
          (year, employees_count, masse_salariale, total_cnps, total_its, data, status)
-       VALUES ($1,$2,$3,$4,$5,$6,'generated')
+       VALUES ($1,$2,$3,$4,$5,$6,'draft')
        ON CONFLICT (year, legal_entity_id) DO NOTHING`,
-      [year, agg.rows.length, masse, cnps, its, JSON.stringify(agg.rows)],
+      [year, disa.rows.length, disa.totals.salaire_brut_annuel, disa.totals.cotisations_salariales,
+       disa.totals.its, JSON.stringify(disa.rows)],
     )
   } catch { /* non bloquant */ }
 }

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useForm } from 'react-hook-form'
+import { useQuery } from '@tanstack/react-query'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
@@ -27,6 +28,9 @@ const schema = z.object({
   // Option filiales multi-pays (opt-in, désactivée par défaut)
   hasSubsidiaries: z.boolean().default(false),
   defaultCountryCode: z.string().length(3).default('CIV'),
+  // Code partenaire facultatif ('' = aucun) : identifiant d'un code ACTIF,
+  // revérifié par l'API (400 sinon).
+  partnerCodeId: z.string().default(''),
 })
 // zod 4 distingue l'ENTREE de la SORTIE : un champ `.default(...)` est
 // optionnel en entree (le formulaire peut ne pas le fournir) et garanti en
@@ -48,6 +52,9 @@ const SECTORS = [
   { value: 'extraction', atRate: '5%' },
   { value: 'public',     atRate: '2%' },
 ]
+/** Code partenaire tel que listé par GET /platform/leads/partner-codes. */
+interface PartnerCodeOption { id: string; code: string; label: string; isActive: boolean }
+
 const CITIES = ['Abidjan', 'Bouaké', 'San-Pédro', 'Daloa', 'Man', 'Yamoussoukro', 'Korhogo', 'Divo']
 
 // Slug auto-généré depuis le nom (minuscules, accents retirés, espaces→tirets).
@@ -75,6 +82,12 @@ export default function PlatformTenantNew() {
   // Le slug est auto-généré depuis le nom tant que l'utilisateur ne l'a pas
   // édité manuellement (PLT-003).
   const [slugEdited, setSlugEdited] = useState(false)
+  // Codes partenaires proposés : seuls les codes ACTIFS peuvent être rattachés.
+  const partnerCodes = useQuery({
+    queryKey: ['platform-leads-codes'],
+    queryFn: () => api.get<{ data: PartnerCodeOption[] }>('/platform/leads/partner-codes').then(r => r.data.data),
+  })
+  const activePartnerCodes = (partnerCodes.data ?? []).filter(c => c.isActive)
 
   const { register, handleSubmit, watch, setValue, formState: { errors, isSubmitting } } = useForm<FormInput, unknown, FormData>({
     resolver: zodResolver(schema),
@@ -83,6 +96,7 @@ export default function PlatformTenantNew() {
       primaryColor: '#E85D04', secondaryColor: '#F48C06',
       seedDemoData: false,
       hasSubsidiaries: false, defaultCountryCode: 'CIV',
+      partnerCodeId: '',
     },
   })
 
@@ -97,8 +111,11 @@ export default function PlatformTenantNew() {
     try {
       // Si hasSubsidiaries=true → payrollMode='multi_country' (côté API c'est garanti
       // aussi, mais l'expliciter ici facilite le débogage réseau)
+      const { partnerCodeId, ...rest } = data
       const payload = {
-        ...data,
+        ...rest,
+        // Champ omis quand aucun code n'est choisi (création inchangée).
+        ...(partnerCodeId ? { partnerCodeId } : {}),
         payrollMode: data.hasSubsidiaries ? 'multi_country' : 'single_country',
         // Carte { moduleKey: boolean } — même forme que PUT /tenants/:id/modules.
         modules,
@@ -228,6 +245,16 @@ export default function PlatformTenantNew() {
             <div>
               <label className="text-sm font-medium">{t('tenantNew.fields.dgiNumber')}</label>
               <input {...register('dgiNumber')} placeholder="DGI-ABJ-2024-XXXX" className="mt-1 w-full rounded-lg border px-3 py-2 text-sm focus:ring-2 focus:ring-ring outline-none" />
+            </div>
+            <div className="col-span-2">
+              <label htmlFor="tenant-partner-code" className="text-sm font-medium">{t('tenantNew.fields.partnerCode')}</label>
+              <select id="tenant-partner-code" {...register('partnerCodeId')} className="mt-1 w-full rounded-lg border px-3 py-2 text-sm focus:ring-2 focus:ring-ring outline-none bg-background">
+                <option value="">{t('tenantNew.partnerCodeNone')}</option>
+                {activePartnerCodes.map(c => (
+                  <option key={c.id} value={c.id}>{c.code} · {c.label}</option>
+                ))}
+              </select>
+              <p className="text-xs text-muted-foreground mt-1">{t('tenantNew.partnerCodeHint')}</p>
             </div>
           </div>
         </section>

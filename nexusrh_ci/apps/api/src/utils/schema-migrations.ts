@@ -758,6 +758,11 @@ export async function ensureTenantSchema(schemaName: string): Promise<void> {
     `CREATE INDEX IF NOT EXISTS "${schemaName}_sig_req_status_idx" ON "${schemaName}".signature_requests(status, created_at DESC)`,
     `CREATE INDEX IF NOT EXISTS "${schemaName}_sig_signatory_req_idx" ON "${schemaName}".signature_signatories(request_id)`,
     `CREATE INDEX IF NOT EXISTS "${schemaName}_sig_signatory_emp_idx" ON "${schemaName}".signature_signatories(employee_id)`,
+    // Empreinte SHA-256 du document signé (loi CI n° 2013-546, art. 23 et 36).
+    `ALTER TABLE "${schemaName}".signature_requests ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`,
+    `ALTER TABLE "${schemaName}".signature_requests ADD COLUMN IF NOT EXISTS document_hashed_at timestamptz`,
+    `ALTER TABLE "${schemaName}".signature_requests ADD COLUMN IF NOT EXISTS document_hash_source varchar(12)`,
+    `ALTER TABLE "${schemaName}".signature_signatories ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`,
 
     // ── Sécurité & conformité : SSO/AD + SIEM (config singleton par tenant) ───
     `CREATE TABLE IF NOT EXISTS "${schemaName}".sso_config (
@@ -1124,6 +1129,11 @@ export async function ensurePlatformSchema(): Promise<void> {
     // Seuil d'anonymat des enquêtes climat social (nb minimal de réponses avant
     // restitution des résultats). NULL = défaut applicatif (5, climate.service).
     `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS climate_min_responses int CHECK (climate_min_responses IS NULL OR climate_min_responses BETWEEN 2 AND 100)`,
+    // Candidatures (loi CI 2013-450, art. 16, 28, 43) : durée de conservation des
+    // candidatures non retenues, NULL = 24 mois (packages/shared/application-retention),
+    // purgées chaque jour par le worker ; contact affiché au candidat pour ses droits.
+    `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS application_retention_months int CHECK (application_retention_months IS NULL OR application_retention_months BETWEEN 1 AND 120)`,
+    `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS recruitment_privacy_contact varchar(180)`,
 
     // ── IA : autorisation d'usage de la clé plateforme par tenant ─────────────
     // true (défaut) = le tenant sans sa propre clé bénéficie du repli sur la clé
@@ -1264,6 +1274,26 @@ export async function ensurePlatformSchema(): Promise<void> {
     )`,
     `CREATE INDEX IF NOT EXISTS idx_agency_tenants_agency ON platform.agency_tenants(agency_id) WHERE detached_at IS NULL`,
     `CREATE INDEX IF NOT EXISTS idx_agency_tenants_tenant ON platform.agency_tenants(tenant_id) WHERE detached_at IS NULL`,
+
+    // ── Codes partenaires ─────────────────────────────────────────────────────
+    // APRÈS platform.agencies (clé étrangère). Un code partenaire n'est qu'une
+    // ATTRIBUTION commerciale, posée par le super_admin sur un tenant : il ne
+    // donne aucun accès au tenant (jamais d'écriture dans agency_tenants).
+    `CREATE TABLE IF NOT EXISTS platform.partner_codes (
+      id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      code           varchar(32) NOT NULL UNIQUE,
+      label          varchar(160) NOT NULL,
+      agency_id      uuid REFERENCES platform.agencies(id) ON DELETE SET NULL,
+      referrer_name  varchar(160),
+      referrer_email varchar(254),
+      is_active      boolean NOT NULL DEFAULT true,
+      created_by     uuid,
+      created_at     timestamptz NOT NULL DEFAULT now(),
+      updated_at     timestamptz NOT NULL DEFAULT now()
+    )`,
+    `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS partner_code_id uuid REFERENCES platform.partner_codes(id) ON DELETE SET NULL`,
+    `ALTER TABLE platform.demo_requests ADD COLUMN IF NOT EXISTS contacted_at timestamptz`,
+    `ALTER TABLE platform.demo_requests ADD COLUMN IF NOT EXISTS contacted_by uuid`,
 
     // ── Logos (tenants + cabinets) en base, servis par endpoint public ────────
     // Pattern CV recrutement (bytea). logo_url pointe vers /public/brand/{id}.

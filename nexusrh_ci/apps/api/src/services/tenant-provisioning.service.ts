@@ -64,6 +64,12 @@ export interface CreateTenantInput {
    * enabled_modules NULL → fallback MODULE_DEFAULTS à la lecture (inchangé).
    */
   modules?: Record<string, boolean>
+  /**
+   * Code partenaire (`platform.partner_codes.id`) rattaché par le super_admin.
+   * Attribution commerciale seulement, aucun accès. L'appelant a vérifié que le
+   * code existe et est actif. Absent → NULL.
+   */
+  partnerCodeId?: string | null
 }
 
 export interface CreateTenantOptions {
@@ -152,9 +158,9 @@ export async function createTenantWithSchema(
         max_users, max_employees, primary_color, secondary_color, logo_url,
         trial_ends_at,
         has_subsidiaries, payroll_mode, default_country_code, enabled_modules,
-        employee_contract_access, habilitations_enforced)
+        employee_contract_access, habilitations_enforced, partner_code_id)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,
-             COALESCE($21::jsonb, '{}'::jsonb), true, true)
+             COALESCE($21::jsonb, '{}'::jsonb), true, true, $22)
      RETURNING id`,
     [
       input.name, slug, schemaName, planType,
@@ -167,6 +173,7 @@ export async function createTenantWithSchema(
       input.logoUrl ?? null,
       planType === 'trial' ? new Date(Date.now() + 30 * 24 * 3600 * 1000) : null,
       hasSubsidiaries, payrollMode, defaultCountryCode, enabledModulesJson,
+      input.partnerCodeId ?? null,
     ],
   )
   const tenantId = tenantRes.rows[0]?.id

@@ -296,7 +296,16 @@ export default function RecruitmentPage() {
   })
   const deleteJob = useMutation({
     mutationFn: (id: string) => api.delete(`/recruitment/jobs/${id}`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['recruitment-jobs'] }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['recruitment-jobs'] })
+      void queryClient.invalidateQueries({ queryKey: ['recruitment-applications'] })
+    },
+    // 409 : candidatures en cours ou embauchées — l'API explique quoi faire.
+    onError: (err: unknown) => {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
+      setCopyToast(msg ?? t('table.deleteError'))
+      window.setTimeout(() => setCopyToast(null), 6000)
+    },
   })
   const [editingJob, setEditingJob] = useState<Job | null>(null)
   const [sharingJob, setSharingJob] = useState<Job | null>(null)
@@ -1390,8 +1399,13 @@ export default function RecruitmentPage() {
         <ApplicationDetailModal
           app={selectedApp}
           aiCaps={aiCaps ?? { claude: false, mistral: false }}
+          canDelete={role === 'admin' || role === 'hr_manager'}
           onClose={() => setSelectedApp(null)}
           onChanged={() => queryClient.invalidateQueries({ queryKey: ['recruitment-applications'] })}
+          onDeleted={() => {
+            setSelectedApp(null)
+            void queryClient.invalidateQueries({ queryKey: ['recruitment-applications'] })
+          }}
         />
       )}
 
@@ -1868,12 +1882,15 @@ function NewJobModal({
 
 // ── Modale détail candidat + analyse IA ─────────────────────────────────────────
 function ApplicationDetailModal({
-  app, aiCaps, onClose, onChanged,
+  app, aiCaps, canDelete, onClose, onChanged, onDeleted,
 }: {
   app: Application
   aiCaps: { claude: boolean; mistral: boolean }
+  /** admin / hr_manager : effacement définitif (loi CI 2013-450). L'API revérifie. */
+  canDelete: boolean
   onClose: () => void
   onChanged: () => void
+  onDeleted: () => void
 }) {
   const { t } = useTranslation('recruitment')
   const [model, setModel] = useState<'claude' | 'mistral'>(
@@ -1955,6 +1972,22 @@ function ApplicationDetailModal({
     }
   }
 
+  const [deleting, setDeleting] = useState(false)
+  const deleteApplication = async () => {
+    if (!(await confirmDialog({ message: t('appDetail.deleteConfirm', { name: `${current.first_name} ${current.last_name}` }), danger: true }))) return
+    setDeleting(true)
+    setError(null)
+    try {
+      await api.delete(`/recruitment/applications/${current.id}`)
+      onDeleted()
+    } catch (err) {
+      const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error
+      setError(msg ?? t('appDetail.deleteError'))
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   const strengths = useMemo(() => normalizeJsonArray(current.ai_strengths), [current.ai_strengths])
   const gaps      = useMemo(() => normalizeJsonArray(current.ai_gaps),      [current.ai_gaps])
   const redFlags  = useMemo(() => normalizeJsonArray(current.ai_red_flags), [current.ai_red_flags])
@@ -1968,9 +2001,19 @@ function ApplicationDetailModal({
             <p className="text-sm text-muted-foreground">{current.email}{current.phone ? ` · ${current.phone}` : ''}</p>
             <p className="text-xs text-primary mt-1">{current.job_title}</p>
           </div>
-          <button onClick={onClose} className="rounded-full p-1 hover:bg-accent">
-            <XCircle className="h-5 w-5 text-muted-foreground" />
-          </button>
+          <div className="flex items-center gap-1">
+            {canDelete && current.stage !== 'hired' && (
+              <button
+                type="button" onClick={() => { void deleteApplication() }} disabled={deleting}
+                className="inline-flex items-center gap-1 rounded-md border border-rose-200 px-2 py-1 text-xs text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                title={t('appDetail.deleteHint')}>
+                <Trash2 className="h-3.5 w-3.5" /> {t('appDetail.delete')}
+              </button>
+            )}
+            <button onClick={onClose} className="rounded-full p-1 hover:bg-accent">
+              <XCircle className="h-5 w-5 text-muted-foreground" />
+            </button>
+          </div>
         </div>
 
         <div className="mt-4 rounded-lg border border-border bg-muted/20 p-3 space-y-2">

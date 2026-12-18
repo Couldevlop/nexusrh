@@ -93,7 +93,11 @@
       "readonly": "Read-only",
       "dg": "General management",
       "raf_site": "Site finance officer"
-    }
+    },
+    "dataExport": "Download my data",
+    "dataExportBusy": "Preparing…",
+    "dataExportHint": "JSON file of your personal data (right of access and portability).",
+    "dataExportError": "Download failed. Try again."
   },
   "absences": {
     "title": "My absences",

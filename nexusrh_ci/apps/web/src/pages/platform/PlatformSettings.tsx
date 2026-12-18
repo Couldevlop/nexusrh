@@ -771,8 +771,13 @@ export default function PlatformSettings() {
               </Field>
               <div className="rounded-lg bg-muted/30 p-4 space-y-2">
                 <p className="text-sm font-medium">{t('settings.legal.complianceTitle')}</p>
+                {/* Loi 2013-450 : obligation à remplir, pas un acquis — aucune coche verte
+                    (étude ARTCI du 18/12/2026, écart E-06). */}
+                <div className="flex items-start gap-2 text-xs text-muted-foreground">
+                  <AlertCircle className="h-3.5 w-3.5 text-amber-500 mt-0.5 shrink-0" />
+                  <span>{t('settings.legal.compliance.dataLaw')}</span>
+                </div>
                 {[
-                  t('settings.legal.compliance.dataLaw'),
                   t('settings.legal.compliance.labourCode'),
                   t('settings.legal.compliance.cnps'),
                   t('settings.legal.compliance.disa'),

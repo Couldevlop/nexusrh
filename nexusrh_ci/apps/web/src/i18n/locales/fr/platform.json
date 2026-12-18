@@ -11,7 +11,8 @@
     "portal": "Portail plateforme",
     "superAdmin": "Super Admin",
     "logout": "Déconnexion",
-    "billing": "Facturation"
+    "billing": "Facturation",
+    "leads": "Demandes et partenaires"
   },
   "common": {
     "loading": "Chargement...",
@@ -97,7 +98,8 @@
       "adminEmail": "Email admin *",
       "phone": "Téléphone (+225)",
       "primaryColor": "Couleur primaire",
-      "secondaryColor": "Couleur secondaire"
+      "secondaryColor": "Couleur secondaire",
+      "partnerCode": "Code partenaire (facultatif)"
     },
     "atRate": "Taux AT CNPS : {{rate}}",
     "planOptions": {
@@ -158,7 +160,9 @@
       "activeCount": "{{count}} actifs"
     },
     "submit": "Créer le tenant",
-    "submitting": "Création en cours..."
+    "submitting": "Création en cours...",
+    "partnerCodeNone": "Aucun",
+    "partnerCodeHint": "Cabinet ou apporteur qui a recommandé ce client. Les codes se gèrent dans « Demandes et partenaires »."
   },
   "tenantDetail": {
     "notFound": "Tenant introuvable",
@@ -228,6 +232,18 @@
       "title": "Thème",
       "primaryColor": "Couleur primaire",
       "secondaryColor": "Couleur secondaire"
+    },
+    "partnerCode": {
+      "title": "Code partenaire",
+      "hint": "Attribution commerciale du tenant à un cabinet ou à un apporteur. Ne donne aucun accès au tenant.",
+      "current": "Code actuel",
+      "none": "Aucun",
+      "inactive": "désactivé",
+      "save": "Enregistrer",
+      "saving": "Enregistrement…",
+      "saved": "Code partenaire enregistré.",
+      "error": "Enregistrement impossible : code inconnu ou désactivé.",
+      "loadError": "Liste des codes partenaires indisponible."
     }
   },
   "aiUsage": {
@@ -556,7 +572,7 @@
         "https": "Utiliser HTTPS en production (certificat Let's Encrypt)",
         "mfa": "Activer MFA pour tous les comptes super_admin",
         "backup": "Configurer un backup PostgreSQL quotidien",
-        "sovereign": "Hébergement souverain CI pour clients secteur public"
+        "sovereign": "Étudier un hébergement en Côte d'Ivoire (ou on-premise) pour les clients du secteur public"
       }
     },
     "notifications": {
@@ -616,7 +632,7 @@
       "defaultAddress": "Cocody, Rivièra Faya Lauriers 8, Abidjan, Côte d'Ivoire",
       "complianceTitle": "Conformité réglementaire CI",
       "compliance": {
-        "dataLaw": "Données hébergées conformément à la loi CI 2013-450 sur la protection des données personnelles",
+        "dataLaw": "Traitement des données soumis à la loi CI n° 2013-450 — formalités ARTCI à la charge de l'employeur et de l'éditeur",
         "labourCode": "Respect du Code du Travail CI (loi n°2015-532 du 20 juillet 2015)",
         "cnps": "Déclarations CNPS conformes à la réglementation 2024",
         "disa": "Génération DISA conforme loi 99-477 du 2 août 1999",
@@ -857,7 +873,7 @@
   },
   "offers": {
     "title": "Offres publiques",
-    "subtitle": "Prix affichés sur la page d'accueil. Un prix vide s'affiche « Sur devis ». Les plafonds sont fixes et ne se modifient pas ici.",
+    "subtitle": "Prix annuels utilisés pour la facturation des abonnements. Ils ne sont jamais publiés : la page d'accueil affiche « Sur devis ». Les plafonds sont fixes et ne se modifient pas ici.",
     "loading": "Chargement des offres…",
     "cols": {
       "plan": "Offre",
@@ -1022,5 +1038,49 @@
         "lockGraceDays": "Délai avant lecture seule (jours)"
       }
     }
+  },
+  "leads": {
+    "title": "Demandes et partenaires",
+    "subtitle": "Demandes de démonstration reçues par la vitrine et codes partenaires à rattacher aux tenants que vous créez.",
+    "tabs": {
+      "demos": "Démos",
+      "codes": "Codes partenaires"
+    },
+    "empty": "Aucune donnée pour le moment.",
+    "loadError": "Chargement impossible.",
+    "cols": {
+      "date": "Date",
+      "company": "Société",
+      "contact": "Contact",
+      "headcount": "Effectif",
+      "plan": "Offre",
+      "contacted": "Contacté",
+      "message": "Message",
+      "code": "Code",
+      "label": "Libellé",
+      "owner": "Rattachement",
+      "usage": "Tenants rattachés",
+      "active": "Actif"
+    },
+    "markContacted": "Marquer contacté",
+    "unmarkContacted": "Annuler",
+    "contactedOn": "Contacté le {{date}}",
+    "freeReferrer": "Apporteur libre",
+    "newCode": "Nouveau code partenaire",
+    "fields": {
+      "code": "Code (lettres, chiffres, tirets)",
+      "label": "Libellé",
+      "agency": "Cabinet",
+      "noAgency": "Aucun (apporteur libre)",
+      "referrerName": "Nom de l'apporteur",
+      "referrerEmail": "E-mail de l'apporteur"
+    },
+    "create": "Créer le code",
+    "created": "Code créé.",
+    "createError": "Création impossible (code déjà pris ou champs invalides).",
+    "activate": "Activer",
+    "deactivate": "Désactiver",
+    "updateError": "Mise à jour impossible.",
+    "noCommission": "Aucune commission n'est calculée à ce stade : le code sert à attribuer un tenant à un cabinet ou à un apporteur. Il se choisit à la création du tenant ou sur sa fiche."
   }
 }

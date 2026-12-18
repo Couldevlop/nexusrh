@@ -9,6 +9,7 @@
  *     temps plein) au lieu de 75 000 en dur, filtre ?legalEntityId, ventilation
  *     par filiale, contrôles CNPS réservés au périmètre ivoirien.
  */
+import ExcelJS from 'exceljs'
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 
@@ -203,9 +204,20 @@ describe('GET /cnps/declarations — filtre filiale', () => {
 // ───────────────────────────────────────────────────────────────────────────
 // 2. DISA
 // ───────────────────────────────────────────────────────────────────────────
+// Bulletin (une ligne par bulletin, période clôturée) lu par la génération.
+const DISA_SLIP = {
+  employee_id: 'e1', first_name: 'Awa', last_name: 'Koné', cnps_number: 'C',
+  birth_date: '1990-05-01', hire_date: '2020-01-01', exit_date: null,
+  period_id: 'p1', period_status: 'closed', month: '2025-01',
+  gross_salary: '300000', total_cnps_sal: '18900', its: '10000', lines: [],
+}
+// Ligne DISA stockée (format EN-GIC-11) lue par l'export.
 const DISA_EMP = {
-  employee_id: 'e1', first_name: 'Awa', last_name: 'Koné', cnps_number: 'C', nni: 'N', job_title: 'Dev',
-  total_sal: '3600000', total_cnps_sal: '226800', total_its: '120000',
+  format: 'EN-GIC-11-v04', employee_id: 'e1', numero_ordre: 1, nom: 'KONÉ', prenoms: 'Awa',
+  cnps_number: 'C', annee_naissance: '1990', date_embauche: '01/01/2020', date_depart: '',
+  type_salarie: 'M', duree_travaillee: 12, salaire_brut_annuel: 3600000,
+  salaire_soumis_am_pf_at: 900000, salaire_soumis_retraite: 3600000,
+  codes_branches: '1-2-3-4', observations: '',
 }
 
 describe('POST /cnps/disa/generate — une DISA par (année, filiale)', () => {
@@ -213,7 +225,7 @@ describe('POST /cnps/disa/generate — une DISA par (année, filiale)', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ has_subsidiaries: true }] })
       .mockResolvedValueOnce({ rows: [ENTITY_ABJ] })
-      .mockResolvedValueOnce({ rows: [DISA_EMP] })
+      .mockResolvedValueOnce({ rows: [DISA_SLIP] })
     const res = await app.inject({
       method: 'POST', url: '/cnps/disa/generate', headers: authHeaders(app, 'admin'),
       payload: { year: 2025, legalEntityId: ABJ },
@@ -230,7 +242,7 @@ describe('POST /cnps/disa/generate — une DISA par (année, filiale)', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ has_subsidiaries: true }] })
       .mockResolvedValueOnce({ rows: [ENTITY_ABJ] })
-      .mockResolvedValueOnce({ rows: [DISA_EMP] })
+      .mockResolvedValueOnce({ rows: [DISA_SLIP] })
       .mockRejectedValueOnce(new Error('there is no unique or exclusion constraint matching the ON CONFLICT specification'))
     const res = await app.inject({
       method: 'POST', url: '/cnps/disa/generate', headers: authHeaders(app, 'admin'),
@@ -255,18 +267,22 @@ describe('GET /cnps/disa/:year/export — filiale', () => {
     expect(JSON.parse(res.body).error).toContain('legalEntityId requis')
   })
 
-  it('filiale CI : en-tête de la filiale + DISA de cette filiale uniquement', async () => {
+  it('filiale CI : récapitulatif à l\'identité de la filiale + DISA de cette filiale uniquement', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [MULTI_TENANT] })
       .mockResolvedValueOnce({ rows: [ENTITY_ABJ] })
       .mockResolvedValueOnce({ rows: [DISA_ROW] })
     const res = await app.inject({
-      method: 'GET', url: `/cnps/disa/2025/export?legalEntityId=${ABJ}`, headers: authHeaders(app, 'hr_officer'),
+      method: 'GET', url: `/cnps/disa/2025/export?legalEntityId=${ABJ}&format=xlsx`, headers: authHeaders(app, 'hr_officer'),
     })
     expect(res.statusCode).toBe(200)
-    expect(res.body).toContain('Employeur : SOTRA Abidjan')
-    expect(res.body).toContain('N° CNPS Employeur : CI-ABJ-001')
-    expect(res.body).toContain('N° DGI : DGI-ABJ')
+    const wb = new ExcelJS.Workbook()
+    await wb.xlsx.load(res.rawPayload as unknown as ArrayBuffer)
+    const recap = wb.getWorksheet('Récapitulatif')!
+    const values = new Map<string, unknown>()
+    recap.eachRow((row) => { values.set(row.getCell(1).text, row.getCell(2).value) })
+    expect(values.get('Raison sociale')).toBe('SOTRA Abidjan')
+    expect(values.get('N° CNPS employeur')).toBe('CI-ABJ-001')
     const disaSel = sqlCalls().find(([sql]) => sql.includes('FROM "tenant_sotra".disa_records'))!
     expect(disaSel[0]).toContain('legal_entity_id = $2')
     expect(disaSel[1]).toEqual([2025, ABJ])

@@ -982,5 +982,18 @@
       "paid": "Payée",
       "cancelled": "Annulée"
     }
+  },
+  "recruitmentPrivacy": {
+    "title": "Candidatures et données personnelles",
+    "intro_one": "Les candidatures non retenues (rejetées, ou d'une offre clôturée) sont effacées automatiquement, CV compris, au-delà de cette durée. Par défaut : {{count}} mois. Loi CI n° 2013-450.",
+    "intro_other": "Les candidatures non retenues (rejetées, ou d'une offre clôturée) sont effacées automatiquement, CV compris, au-delà de cette durée. Par défaut : {{count}} mois. Loi CI n° 2013-450.",
+    "retention": "Durée de conservation (mois)",
+    "retentionHint": "Entre {{min}} et {{max}} mois. Une candidature embauchée n’est jamais effacée.",
+    "contact": "Contact « données personnelles » des candidats",
+    "contactHint": "Affiché dans la notice de la page carrières pour l’exercice des droits.",
+    "save": "Enregistrer",
+    "resetDefault_one": "Revenir au défaut ({{count}} mois)",
+    "resetDefault_other": "Revenir au défaut ({{count}} mois)",
+    "saved": "Réglage enregistré."
   }
 }

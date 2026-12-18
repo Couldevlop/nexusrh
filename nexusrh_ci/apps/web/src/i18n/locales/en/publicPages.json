@@ -68,5 +68,16 @@
   "interviewSim": {
     "trainButton": "Practise the interview",
     "trainUnavailable": "Interview practice is not available for this offer."
+  },
+  "privacy": {
+    "title": "Your personal data",
+    "controller": "Data controller: {{company}}, the hiring company. Your data (identity, contact details, CV, cover letter, answers, salary expectation) is used only to process your application.",
+    "recipients": "Recipients: the company's HR team and hiring managers, and the publisher of the NexusRH software (OpenLab Consulting) as technical processor.",
+    "ai": "Your CV may be analysed by an artificial intelligence service to help with screening, possibly located outside Côte d’Ivoire. No decision is made without review by a person.",
+    "retention_one": "Retention: if your application is not successful, it is deleted {{count}} month after the end of the process.",
+    "retention_other": "Retention: if your application is not successful, it is deleted {{count}} months after the end of the process.",
+    "rightsWithContact": "You have the right to access, correct, object to and delete your data (CI law No. 2013-450): write to {{email}}.",
+    "rightsNoContact": "You have the right to access, correct, object to and delete your data (CI law No. 2013-450): send your request to {{company}}.",
+    "consent": "I have read this information and agree to my data being processed for this application."
   }
 }

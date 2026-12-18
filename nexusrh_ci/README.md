@@ -329,7 +329,7 @@ La plateforme facture elle-même les entreprises clientes : le super_admin ne fa
 - **FCFA entiers, sans TVA** (mention paramétrable), **virement uniquement**, référence `NX-AAAA-NNNN` en libellé.
 - Job worker `billing-daily` (06:00 Abidjan, `BILLING_DAILY_CRON`) : émission 30 j avant l'échéance, rappels J-7 / J / J+7, **lecture seule** à J+15 (`402 { billingLocked: true }` sur les écritures, consultation, exports, DISA et e-CNPS toujours permis).
 - Tenants existants et tenants créés par un cabinet : **non facturés** par défaut.
-- **Vitrine publique** : la page d'accueil (sans connexion) affiche les offres lues par `GET /public/plans` — prix **annuels, payés d'avance**, « Sur devis » tant qu'un prix est vide — et le formulaire « Demander une démo » (`POST /public/demo/request`, protégé par `GET /public/demo/captcha`) transmet l'offre choisie.
+- **Vitrine publique** : la page d'accueil (sans connexion) affiche les offres lues par `GET /public/plans` — **toujours « Sur devis »** : aucun prix n'est publié, ceux de `plan_offers` ne servent qu'à la facturation — et le formulaire « Demander une démo » (`POST /public/demo/request`, protégé par `GET /public/demo/captcha`) transmet l'offre choisie.
 
 Mode opératoire → [`docs/GUIDE-FACTURATION.md`](docs/GUIDE-FACTURATION.md) · règles → `docs/reference/specs-fonctionnelles.md` § Facturation.
 

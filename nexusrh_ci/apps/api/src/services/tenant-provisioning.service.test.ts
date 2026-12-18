@@ -221,3 +221,30 @@ describe('createTenantWithSchema — abonnement de facturation', () => {
     expect(subCall(query)![1]).toEqual(['tenant-uuid-4', false, 'business'])
   })
 })
+
+describe('createTenantWithSchema — code partenaire', () => {
+  function routedPool() {
+    const query = vi.fn(async (sql: string, _params?: unknown[]) => {
+      if (sql.includes('FROM platform.tenants WHERE slug')) return { rows: [] }
+      if (sql.includes('INSERT INTO platform.tenants')) return { rows: [{ id: 'tenant-uuid-6' }] }
+      return { rows: [] }
+    })
+    return { pool: { query } as never, query }
+  }
+  const tenantInsert = (query: ReturnType<typeof vi.fn>) =>
+    query.mock.calls.find(c => String(c[0]).includes('INSERT INTO platform.tenants'))!
+
+  it('rattache le code fourni dans la colonne partner_code_id', async () => {
+    const { pool, query } = routedPool()
+    await createTenantWithSchema(pool, { ...baseInput, partnerCodeId: 'pc-uuid' })
+    const call = tenantInsert(query)
+    expect(String(call[0])).toContain('partner_code_id')
+    expect((call[1] as unknown[])[21]).toBe('pc-uuid')
+  })
+
+  it('sans code : NULL (cabinets et créations sans attribution)', async () => {
+    const { pool, query } = routedPool()
+    await createTenantWithSchema(pool, baseInput)
+    expect((tenantInsert(query)[1] as unknown[])[21]).toBeNull()
+  })
+})

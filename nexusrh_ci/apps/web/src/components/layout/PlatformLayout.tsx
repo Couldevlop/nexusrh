@@ -1,5 +1,5 @@
 import { Outlet, NavLink } from 'react-router-dom'
-import { LayoutDashboard, Building2, LogOut, Settings, Scale, Briefcase, Sparkles, ScrollText, Landmark, Receipt } from 'lucide-react'
+import { LayoutDashboard, Building2, LogOut, Settings, Scale, Briefcase, Sparkles, ScrollText, Landmark, Receipt, Inbox } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '@/stores/authStore'
@@ -16,6 +16,7 @@ const NAV = [
   { to: '/platform/legal-watch',  labelKey: 'nav.legalWatch', icon: Scale, badgeKey: 'pending' },
   { to: '/platform/legislation',  labelKey: 'nav.legislation', icon: Landmark },
   { to: '/platform/billing',      labelKey: 'nav.billing',    icon: Receipt },
+  { to: '/platform/leads',        labelKey: 'nav.leads',      icon: Inbox },
   { to: '/platform/ai-usage',     labelKey: 'nav.aiUsage',    icon: Sparkles },
   { to: '/platform/logs',         labelKey: 'nav.logs',       icon: ScrollText },
   { to: '/platform/settings',     labelKey: 'nav.settings',   icon: Settings },

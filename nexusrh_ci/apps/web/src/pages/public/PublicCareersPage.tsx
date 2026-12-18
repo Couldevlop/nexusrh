@@ -40,11 +40,25 @@ interface PublicJob {
   interviewSim?: { enabled: boolean; token: string | null }
 }
 
+/**
+ * Notice d'information du candidat (loi CI n° 2013-450, art. 28), fournie par
+ * l'API : responsable du traitement (l'entreprise qui recrute), durée de
+ * conservation, contact, et mention de l'IA si le module est actif.
+ */
+interface PrivacyNotice {
+  controller: string
+  retentionMonths: number
+  contactEmail: string | null
+  aiProcessing: boolean
+  version: string
+}
+
 interface CareersResponse {
   tenant: {
     name: string; slug: string; city: string | null; sector: string | null
     primaryColor: string; secondaryColor: string; logoUrl: string | null
   }
+  privacyNotice?: PrivacyNotice
   data: PublicJob[]
   count: number
 }
@@ -220,6 +234,9 @@ export default function PublicCareersPage() {
           job={applyJob}
           tenantSlug={tenantSlug!}
           primary={primary}
+          notice={data.privacyNotice ?? {
+            controller: data.tenant.name, retentionMonths: 24, contactEmail: null, aiProcessing: true, version: '',
+          }}
           onClose={() => setApplyJob(null)}
         />
       )}
@@ -395,8 +412,8 @@ function JobDetailModal({ job, tenantSlug, primary, onClose, onApply }: {
   )
 }
 
-function ApplyDialog({ job, tenantSlug, primary, onClose }: {
-  job: PublicJob; tenantSlug: string; primary: string; onClose: () => void
+function ApplyDialog({ job, tenantSlug, primary, notice, onClose }: {
+  job: PublicJob; tenantSlug: string; primary: string; notice: PrivacyNotice; onClose: () => void
 }) {
   const { t } = useTranslation('publicPages')
   const [form, setForm] = useState({
@@ -405,6 +422,7 @@ function ApplyDialog({ job, tenantSlug, primary, onClose }: {
   const [cvFile, setCvFile] = useState<File | null>(null)
   const [fileError, setFileError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
+  const [consent, setConsent] = useState(false)
 
   const mutation = useMutation({
     mutationFn: (payload: typeof form) => {
@@ -418,12 +436,14 @@ function ApplyDialog({ job, tenantSlug, primary, onClose }: {
         if (payload.phone) fd.append('phone', payload.phone)
         if (payload.cover_letter) fd.append('cover_letter', payload.cover_letter)
         if (payload.expected_salary) fd.append('expected_salary', payload.expected_salary)
+        fd.append('privacy_consent', consent ? 'true' : 'false')
         fd.append('cv', cvFile)
         return api.post(`/recruitment/public/${tenantSlug}/jobs/${job.id}/apply`, fd)
           .then(r => r.data as ApplyResponse)
       }
       const json: Record<string, unknown> = {
         first_name: payload.first_name, last_name: payload.last_name, email: payload.email,
+        privacy_consent: consent,
       }
       if (payload.phone) json.phone = payload.phone
       if (payload.cover_letter) json.cover_letter = payload.cover_letter
@@ -529,6 +549,28 @@ function ApplyDialog({ job, tenantSlug, primary, onClose }: {
             className="w-full resize-none rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-400"
           />
         </Field>
+        {/* Notice d'information — loi CI n° 2013-450, art. 28 */}
+        <section aria-labelledby="privacy-notice-title" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs leading-relaxed text-slate-600">
+          <h4 id="privacy-notice-title" className="mb-1 font-semibold text-slate-800">{t('privacy.title')}</h4>
+          <p>{t('privacy.controller', { company: notice.controller })}</p>
+          <p>{t('privacy.recipients')}</p>
+          {notice.aiProcessing && <p>{t('privacy.ai')}</p>}
+          <p>{t('privacy.retention', { count: notice.retentionMonths })}</p>
+          <p>
+            {notice.contactEmail
+              ? t('privacy.rightsWithContact', { email: notice.contactEmail })
+              : t('privacy.rightsNoContact', { company: notice.controller })}
+          </p>
+        </section>
+        <label className="flex items-start gap-2 text-sm text-slate-700">
+          <input
+            type="checkbox" required checked={consent}
+            onChange={e => setConsent(e.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0"
+            aria-describedby="privacy-notice-title"
+          />
+          <span>{t('privacy.consent')}</span>
+        </label>
         {mutation.isError && (
           <p className="text-sm text-red-600">
             {(mutation.error as { response?: { data?: { error?: string } } })?.response?.data?.error
@@ -536,7 +578,7 @@ function ApplyDialog({ job, tenantSlug, primary, onClose }: {
           </p>
         )}
         <button
-          type="submit" disabled={mutation.isPending}
+          type="submit" disabled={mutation.isPending || !consent}
           className="flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-semibold text-white disabled:opacity-60"
           style={{ backgroundColor: primary }}
         >

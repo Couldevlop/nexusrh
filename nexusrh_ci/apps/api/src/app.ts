@@ -65,6 +65,7 @@ import { brandRoutes, publicBrandRoutes } from './modules/platform/brand.routes.
 import demoRoutes from './modules/public/demo.routes.js'
 import { publicPlansRoutes, planOffersAdminRoutes } from './modules/platform/plan-offers.routes.js'
 import { billingAdminRoutes } from './modules/billing/billing-admin.routes.js'
+import { leadsRoutes } from './modules/platform/leads.routes.js'
 import { billingTenantRoutes } from './modules/billing/billing-tenant.routes.js'
 import integrationsRoutes from './modules/integrations/integrations.routes.js'
 import onboardingRoutes from './modules/onboarding/onboarding.routes.js'
@@ -88,6 +89,7 @@ import habilitationStructureRoutes from './modules/habilitations/structure.route
 import habilitationFicheRoutes from './modules/habilitations/fiche.routes.js'
 import habilitationDelegationRoutes from './modules/habilitations/delegation.routes.js'
 import habilitationAuditRoutes from './modules/habilitations/audit.routes.js'
+import dataExportRoutes from './modules/privacy/data-export.routes.js'
 
 export async function buildApp() {
   const fastify = Fastify({
@@ -460,6 +462,7 @@ export async function buildApp() {
   await fastify.register(planOffersAdminRoutes, { prefix: '/platform/plan-offers' })
   // Facturation des abonnements — administration super_admin.
   await fastify.register(billingAdminRoutes, { prefix: '/platform/billing' })
+  await fastify.register(leadsRoutes,        { prefix: '/platform/leads' })
   await fastify.register(billingTenantRoutes, { prefix: '/billing' })
   await fastify.register(publicBrandRoutes,  { prefix: '/public/brand' })
   await fastify.register(demoRoutes,          { prefix: '/public/demo' })
@@ -505,6 +508,8 @@ export async function buildApp() {
   await fastify.register(habilitationAuditRoutes, { prefix: '/habilitations' })
   await fastify.register(interviewSimRoutes, { prefix: '/interview-sim' })
   await fastify.register(interviewSimPublicRoutes, { prefix: '/public/interview-sim' })
+  // Droit d'accès / portabilité (loi CI 2013-450, art. 29 et 38) : export de SES données.
+  await fastify.register(dataExportRoutes, { prefix: '/me' })
 
   // ── 404 handler ───────────────────────────────────────────────────────────────
   fastify.setNotFoundHandler((_request, reply) => {

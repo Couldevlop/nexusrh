@@ -21,6 +21,10 @@ import { imageBytesMatchMime } from '../../utils/image-sniff.js'
 import { scanBuffer, scanRejectionMessage } from '../../services/antivirus.service.js'
 import { lireClasseurImport, WorkbookRejectedError } from './import-workbook.service.js'
 import { auditTenant } from '../../utils/audit-log.js'
+import {
+  clampApplicationRetentionMonths, DEFAULT_APPLICATION_RETENTION_MONTHS,
+  MIN_APPLICATION_RETENTION_MONTHS, MAX_APPLICATION_RETENTION_MONTHS,
+} from '@nexusrhci/shared/application-retention'
 import { HAB_FILIALE_PREFIX, HAB_GROUP_NAME, revokeHabilitationOnRoleChange } from '../../db/habilitations-bootstrap.js'
 import { revokeAllForUser } from '../../services/habilitation.service.js'
 import { requestHrScope, requestEmployeeScope, employeeInHrScope } from '../../utils/hr-scope.js'
@@ -761,6 +765,72 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       auditLogSettings(schema, request.user.sub, 'settings.leave_policy_updated', res.rows[0].id,
         { policy }, request.ip ?? null)
       return reply.send({ data: { policy } })
+    },
+  })
+
+  // ── GET /settings/recruitment-privacy — candidatures et loi CI 2013-450 ──
+  // Durée de conservation des candidatures non retenues (NULL = 24 mois) et
+  // contact « données personnelles » affiché dans la notice de la page carrières.
+  fastify.get('/recruitment-privacy', {
+    preHandler: [fastify.authorize('admin', 'hr_manager')],
+    handler: async (request, reply) => {
+      const schema = request.user.schemaName
+      try {
+        const r = await pool.query<{ application_retention_months: number | null; recruitment_privacy_contact: string | null }>(
+          `SELECT application_retention_months, recruitment_privacy_contact FROM platform.tenants WHERE schema_name = $1 LIMIT 1`,
+          [schema],
+        )
+        const row = r.rows[0]
+        return reply.send({
+          data: {
+            retentionMonths: clampApplicationRetentionMonths(row?.application_retention_months),
+            isDefault: row?.application_retention_months == null,
+            contactEmail: row?.recruitment_privacy_contact ?? null,
+            defaultMonths: DEFAULT_APPLICATION_RETENTION_MONTHS,
+            minMonths: MIN_APPLICATION_RETENTION_MONTHS,
+            maxMonths: MAX_APPLICATION_RETENTION_MONTHS,
+          },
+        })
+      } catch (err) {
+        request.log.error(err)
+        return reply.status(500).send({ error: 'Erreur serveur' })
+      }
+    },
+  })
+
+  // ── PUT /settings/recruitment-privacy — admin, audité. null = défaut (24 mois).
+  fastify.put('/recruitment-privacy', {
+    preHandler: [fastify.authorize('admin')],
+    config: SETTINGS_WRITE_RATE_LIMIT,
+    handler: async (request, reply) => {
+      const parsed = z.object({
+        retentionMonths: z.number().int().min(MIN_APPLICATION_RETENTION_MONTHS).max(MAX_APPLICATION_RETENTION_MONTHS).nullable(),
+        contactEmail: z.email().max(180).nullable().optional(),
+      }).strict().safeParse(request.body)
+      if (!parsed.success) {
+        return reply.status(400).send({
+          error: `Durée de conservation entre ${MIN_APPLICATION_RETENTION_MONTHS} et ${MAX_APPLICATION_RETENTION_MONTHS} mois, contact = adresse e-mail valide`,
+          details: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        })
+      }
+      const schema = request.user.schemaName
+      const { retentionMonths } = parsed.data
+      const contactEmail = parsed.data.contactEmail ?? null
+      try {
+        const res = await pool.query<{ id: string }>(
+          `UPDATE platform.tenants
+              SET application_retention_months = $1, recruitment_privacy_contact = $2, updated_at = now()
+            WHERE schema_name = $3 RETURNING id`,
+          [retentionMonths, contactEmail, schema],
+        )
+        if (!res.rows[0]) return reply.status(404).send({ error: 'Tenant introuvable' })
+        auditLogSettings(schema, request.user.sub, 'settings.recruitment_privacy_updated', res.rows[0].id,
+          { retentionMonths, contactEmail }, request.ip ?? null)
+        return reply.send({ data: { retentionMonths: clampApplicationRetentionMonths(retentionMonths), isDefault: retentionMonths === null, contactEmail } })
+      } catch (err) {
+        request.log.error(err)
+        return reply.status(500).send({ error: 'Erreur serveur' })
+      }
     },
   })
 

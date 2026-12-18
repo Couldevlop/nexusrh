@@ -13,7 +13,7 @@
     "intro": "Official CNPS form <code>EN-GDAV-06 v03</code> — pre-filled with your payroll data. To be filed on <strong>e-CNPS</strong> (<link>ecnps.ci</link>) before the <strong>15th of month M+1</strong>.",
     "downloadPdf": "Download PDF",
     "exportCsv": "Export CSV e-CNPS",
-    "deadlineNotice": "<strong>Legal deadline:</strong> e-CNPS filing before the <strong>15th of the following month</strong> after the declared period (companies with ≥ 50 employees). Penalty: CNPS late fees + default interest."
+    "deadlineNotice": "<strong>Legal deadline:</strong> e-CNPS filing before the <strong>15th of the following month</strong> after the declared period (monthly filing from 20 employees, quarterly below). Penalty: CNPS late fees + default interest."
   },
   "summary": {
     "grossPayroll": "Gross payroll",
@@ -180,7 +180,7 @@
       "employeesAmount": "{{count}} employee(s) · {{amount}} FCFA",
       "reminderTitle": "Regulatory reminder",
       "reminderMonthly": "Monthly e-CNPS filing: before the <strong>15th of month M+1</strong>",
-      "reminderDisa": "Annual DISA: before <strong>January 31, N+1</strong>",
+      "reminderDisa": "Annual DISA: before <strong>March 31, N+1</strong>",
       "reminderSanction": "Late penalty: fine + default interest (Law 99-477)",
       "statusSoumise": "submitted",
       "statusGeneree": "generated",
@@ -220,5 +220,16 @@
       "configurePrompt": "Configure and run the audit",
       "configureHint": "Select the year and criteria,<br/>then click \"Run audit\""
     }
+  },
+  "disa": {
+    "title": "DISA — Annual Individual Salary Declaration",
+    "intro": "CNPS form EN-GIC-11 (Law 99-477): gross salaries and salaries subject to AM/PF/AT and pension per employee, closed payroll periods only. To be filed with the CNPS before March 31, N+1, together with the DASC.",
+    "generate": "Generate the DISA",
+    "exportCsv": "Export (CSV)",
+    "exportXlsx": "Export (Excel)",
+    "generated": "DISA {{year}} generated ({{count}} employees).",
+    "unclosedIgnored": "{{count}} payroll period(s) not closed were ignored: {{months}}.",
+    "error": "DISA generation failed.",
+    "exportError": "No DISA for this year — generate it first."
   }
 }

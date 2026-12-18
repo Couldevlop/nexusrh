@@ -57,6 +57,7 @@ const PREFIX: Record<string, string> = {
   // Deux plugins (admin + public) : préfixes résolus par PLUGIN_PREFIX.
   'platform/plan-offers.routes.ts': '/platform/plan-offers',
   'billing/billing-admin.routes.ts': '/platform/billing',
+  'platform/leads.routes.ts': '/platform/leads',
   'billing/billing-tenant.routes.ts': '/billing',
   'platform/legal-watch.routes.ts': '/platform/legal-watch',
   'platform/brand.routes.ts': '/platform/brand',
@@ -110,6 +111,8 @@ const PREFIX: Record<string, string> = {
   'habilitations/fiche.routes.ts': '/habilitations',
   'habilitations/delegation.routes.ts': '/habilitations',
   'habilitations/audit.routes.ts': '/habilitations',
+  // Droit d'accès / portabilité (loi CI 2013-450, art. 38), ajouté le 18/12/2026.
+  'privacy/data-export.routes.ts': '/me',
   'interims/interims.routes.ts': '/settings',
   'payroll/ci-2023-impact.routes.ts': '/payroll',
   'recruitment/funnel-stats.routes.ts': '/recruitment',
@@ -132,7 +135,7 @@ const PUBLIC_ROUTES = new Set<string>([
   // Site vitrine / demande de démo
   'GET /public/demo/captcha',
   'POST /public/demo/request',
-  // Offres commerciales publiées (prix affichés sur la page d'accueil)
+  // Offres commerciales publiées (aucun prix : la vitrine affiche « Sur devis »)
   'GET /public/plans',
   // Offres publiques + candidature spontanée
   'GET /recruitment/public/:tenantSlug/jobs',

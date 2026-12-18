@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { api, formatDate } from '@/lib/api'
 import { MODULE_DEFAULTS, type ModuleKey } from '@/lib/modules'
 import { ModuleTogglesGrid } from '@/components/shared/ModuleTogglesGrid'
+import { TenantPartnerCodeCard } from './TenantPartnerCodeCard'
 import { ArrowLeft, Power, RefreshCw, AlertTriangle, Wrench, Save, Palette, FileText, Boxes, Database, Download, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
@@ -19,6 +20,7 @@ interface Tenant {
   default_country_code?: string
   offline_message?: string | null
   ai_platform_key_enabled?: boolean
+  partner_code_id?: string | null
 }
 
 interface OfflinePolicySettings {
@@ -58,6 +60,11 @@ export default function PlatformTenantDetail() {
 
   // PLT-009 (Données) — confirmation de suppression (saisie du slug).
   const [deleteConfirm, setDeleteConfirm] = useState('')
+  // Restitution (loi CI 2013-450) : la suppression exige d'avoir exporté les données.
+  const [exportConfirmed, setExportConfirmed] = useState(false)
+  const [includeFiles, setIncludeFiles] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
 
   const { data, isLoading } = useQuery<{ data: Tenant }>({
     queryKey: ['tenant', id],
@@ -106,7 +113,7 @@ export default function PlatformTenantDetail() {
 
   // PLT-009 — suppression définitive (DELETE avec confirmation du slug).
   const deleteMut = useMutation({
-    mutationFn: (confirmSlug: string) => api.delete(`/platform/tenants/${id}`, { data: { confirmSlug } }),
+    mutationFn: (confirmSlug: string) => api.delete(`/platform/tenants/${id}`, { data: { confirmSlug, exportConfirmed } }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['platform-tenants-list'] })
       void navigate('/platform/tenants')
@@ -175,15 +182,25 @@ export default function PlatformTenantDetail() {
   const resetErrStatus = resetErr?.response?.status ?? null
   const canRepair = resetErrStatus === 409  // schema/admin manquant → réparation possible
 
-  // PLT-009 — export RGPD (téléchargement JSON authentifié).
+  // PLT-009 — archive de restitution (téléchargement JSON authentifié, toutes tables).
   async function handleExport(slug: string) {
-    const res = await api.get(`/platform/tenants/${id}/export`, { responseType: 'blob' })
-    const url = URL.createObjectURL(res.data as Blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `export-rgpd-${slug}.json`
-    a.click()
-    URL.revokeObjectURL(url)
+    setExporting(true)
+    setExportError(null)
+    try {
+      const res = await api.get(`/platform/tenants/${id}/export`, {
+        responseType: 'blob', params: includeFiles ? { includeFiles: 'true' } : undefined,
+      })
+      const url = URL.createObjectURL(res.data as Blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `restitution-${slug}-${new Date().toISOString().slice(0, 10)}.json`
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch {
+      setExportError("L'export a échoué. Réessayez.")
+    } finally {
+      setExporting(false)
+    }
   }
 
   const tenant = data?.data
@@ -356,6 +373,9 @@ export default function PlatformTenantDetail() {
               {planMut.isPending && <span className="text-xs text-muted-foreground">{t('modules.saving')}</span>}
             </div>
           </div>
+
+          {/* Code partenaire (attribution commerciale, super_admin) */}
+          <TenantPartnerCodeCard tenantId={tenant.id} partnerCodeId={tenant.partner_code_id ?? null} />
 
           {/* Infos */}
           <div className="grid grid-cols-2 gap-4">
@@ -698,18 +718,26 @@ export default function PlatformTenantDetail() {
             </div>
           </div>
 
-          {/* Export RGPD */}
+          {/* Archive de restitution (loi CI 2013-450) */}
           <div className="rounded-xl border border-border bg-card p-6">
-            <h2 className="font-semibold mb-2">Export RGPD</h2>
+            <h2 className="font-semibold mb-2">Archive de restitution</h2>
             <p className="text-xs text-muted-foreground mb-4">
-              Télécharge l'ensemble des données du tenant (métadonnées, utilisateurs, employés) au format JSON.
+              Télécharge toutes les tables du tenant au format JSON, lues dans un même instantané : NNI et IBAN en clair,
+              secrets (mots de passe, MFA, clés, jetons) exclus et listés dans l'archive. Les fichiers (CV, documents,
+              contrats signés, photos) figurent par leur taille et leur empreinte SHA-256, ou en entier si vous cochez l'option.
+              Une archive sans <code className="font-mono">"complete": true</code> à la fin est tronquée.
             </p>
+            <label className="mb-3 flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={includeFiles} onChange={(e) => setIncludeFiles(e.target.checked)} />
+              Inclure le contenu des fichiers (base64, archive volumineuse)
+            </label>
             <button
-              onClick={() => void handleExport(tenant.slug)}
-              className="flex items-center gap-2 rounded-lg border border-border bg-muted px-4 py-2 text-sm font-medium hover:bg-accent">
+              onClick={() => void handleExport(tenant.slug)} disabled={exporting}
+              className="flex items-center gap-2 rounded-lg border border-border bg-muted px-4 py-2 text-sm font-medium hover:bg-accent disabled:opacity-50">
               <Download className="h-4 w-4" />
-              Exporter les données (JSON)
+              {exporting ? 'Export en cours…' : 'Exporter les données (JSON)'}
             </button>
+            {exportError && <p className="mt-2 text-xs font-medium text-red-700">{exportError}</p>}
           </div>
 
           {/* Zone de danger — suppression définitive */}
@@ -721,6 +749,10 @@ export default function PlatformTenantDetail() {
               Action irréversible : le schéma <code className="font-mono">{tenant.schema_name}</code> et toutes ses
               données seront définitivement supprimés. Saisissez le slug <strong>{tenant.slug}</strong> pour confirmer.
             </p>
+            <label className="mb-3 flex items-center gap-2 text-xs text-red-800">
+              <input type="checkbox" checked={exportConfirmed} onChange={(e) => setExportConfirmed(e.target.checked)} />
+              J'ai exporté l'archive de restitution et je l'ai remise au client (ou il y a renoncé par écrit).
+            </label>
             <div className="flex flex-wrap items-center gap-2">
               <input
                 type="text"
@@ -731,7 +763,7 @@ export default function PlatformTenantDetail() {
               />
               <button
                 onClick={() => deleteMut.mutate(deleteConfirm.trim())}
-                disabled={deleteMut.isPending || deleteConfirm.trim() !== tenant.slug}
+                disabled={deleteMut.isPending || deleteConfirm.trim() !== tenant.slug || !exportConfirmed}
                 className="flex items-center gap-2 rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white hover:bg-red-800 disabled:opacity-50">
                 <Trash2 className="h-4 w-4" />
                 {deleteMut.isPending ? 'Suppression…' : 'Supprimer définitivement'}

@@ -13,7 +13,7 @@
     "intro": "Formulaire officiel CNPS <code>EN-GDAV-06 v03</code> — pré-rempli avec vos données de paie. À déposer sur <strong>e-CNPS</strong> (<link>ecnps.ci</link>) avant le <strong>15 du mois M+1</strong>.",
     "downloadPdf": "Télécharger PDF",
     "exportCsv": "Export CSV e-CNPS",
-    "deadlineNotice": "<strong>Délai légal :</strong> dépôt e-CNPS avant le <strong>15 du mois suivant</strong> la période déclarée (entreprises ≥ 50 salariés). Sanction : pénalités de retard CNPS + intérêts moratoires."
+    "deadlineNotice": "<strong>Délai légal :</strong> dépôt e-CNPS avant le <strong>15 du mois suivant</strong> la période déclarée (déclaration mensuelle à partir de 20 salariés, trimestrielle en dessous). Sanction : pénalités de retard CNPS + intérêts moratoires."
   },
   "summary": {
     "grossPayroll": "Masse salariale",
@@ -180,7 +180,7 @@
       "employeesAmount": "{{count}} employé(s) · {{amount}} FCFA",
       "reminderTitle": "Rappel réglementaire",
       "reminderMonthly": "Dépôt e-CNPS mensuel : avant le <strong>15 du mois M+1</strong>",
-      "reminderDisa": "DISA annuelle : avant le <strong>31 janvier N+1</strong>",
+      "reminderDisa": "DISA annuelle : avant le <strong>31 mars N+1</strong>",
       "reminderSanction": "Sanction retard : amende + intérêts de retard (Loi 99-477)",
       "statusSoumise": "soumise",
       "statusGeneree": "générée",
@@ -220,5 +220,16 @@
       "configurePrompt": "Configurez et lancez l'audit",
       "configureHint": "Sélectionnez l'année et les critères,<br/>puis cliquez sur « Lancer l'audit »"
     }
+  },
+  "disa": {
+    "title": "DISA — Déclaration Individuelle des Salaires Annuels",
+    "intro": "Formulaire CNPS EN-GIC-11 (loi 99-477) : salaires bruts et salaires soumis AM/PF/AT et retraite par salarié, périodes de paie clôturées uniquement. À déposer à la CNPS avant le 31 mars N+1, avec la DASC.",
+    "generate": "Générer la DISA",
+    "exportCsv": "Exporter (CSV)",
+    "exportXlsx": "Exporter (Excel)",
+    "generated": "DISA {{year}} générée ({{count}} salariés).",
+    "unclosedIgnored": "{{count}} période(s) de paie non clôturée(s) ignorée(s) : {{months}}.",
+    "error": "Échec de la génération DISA.",
+    "exportError": "Aucune DISA pour cette année — générez-la d'abord."
   }
 }

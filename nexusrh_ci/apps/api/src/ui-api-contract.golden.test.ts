@@ -29,6 +29,7 @@ const PREFIX: Record<string, string> = {
   'platform/platform.routes.ts': '/platform',
   'platform/plan-offers.routes.ts': '/platform/plan-offers',
   'billing/billing-admin.routes.ts': '/platform/billing',
+  'platform/leads.routes.ts': '/platform/leads',
   'billing/billing-tenant.routes.ts': '/billing',
   'platform/legal-watch.routes.ts': '/platform/legal-watch',
   'employees/employees.routes.ts': '/employees',
@@ -88,6 +89,8 @@ const PREFIX: Record<string, string> = {
   'habilitations/fiche.routes.ts': '/habilitations',
   'habilitations/delegation.routes.ts': '/habilitations',
   'habilitations/audit.routes.ts': '/habilitations',
+  // Droit d'accès / portabilité (loi CI 2013-450, art. 38), ajouté le 18/12/2026.
+  'privacy/data-export.routes.ts': '/me',
 }
 
 function walk(dir: string, exts: RegExp): string[] {

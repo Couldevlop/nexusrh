@@ -3,8 +3,14 @@
   "subtitle": "Faites signer électroniquement vos documents RH avec piste d'audit.",
   "loading": "Chargement…",
   "loadError": "Impossible de charger les demandes.",
-  "errors": { "generic": "Une erreur est survenue. Réessayez.", "dismiss": "Fermer" },
-  "tabs": { "requests": "Demandes", "mine": "À signer" },
+  "errors": {
+    "generic": "Une erreur est survenue. Réessayez.",
+    "dismiss": "Fermer"
+  },
+  "tabs": {
+    "requests": "Demandes",
+    "mine": "À signer"
+  },
   "statuses": {
     "draft": "Brouillon",
     "pending": "En cours",
@@ -51,7 +57,14 @@
     "declined": "Refusé",
     "pending": "En attente",
     "order": "Ordre",
-    "ip": "IP"
+    "ip": "IP",
+    "noFingerprint": "Non encore calculée (calculée à l’envoi)",
+    "verify": "Vérifier l'intégrité",
+    "intact": "Document intact : les empreintes concordent",
+    "altered": "Attention : le document ne correspond plus à ce qui a été signé",
+    "notVerifiable": "Vérification impossible : aucune empreinte figée pour cette demande",
+    "fingerprintFile": "Empreinte SHA-256 du fichier signé (figée à l'envoi)",
+    "fingerprintDescriptor": "Empreinte SHA-256 de la demande (intitulé, type, lien, message) — figée à l'envoi, aucun fichier joint"
   },
   "mine": {
     "empty": "Aucun document en attente de votre signature.",

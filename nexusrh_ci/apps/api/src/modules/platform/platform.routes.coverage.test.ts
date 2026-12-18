@@ -11,8 +11,10 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 
-const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }))
-vi.mock('pg', () => ({ Pool: vi.fn(function () { return { query: queryMock, end: vi.fn() } }) }))
+const { queryMock, clientQueryMock, releaseMock } = vi.hoisted(() => ({ queryMock: vi.fn(), clientQueryMock: vi.fn(), releaseMock: vi.fn() }))
+vi.mock('pg', () => ({ Pool: vi.fn(function () {
+  return { query: queryMock, end: vi.fn(), connect: vi.fn(async () => ({ query: clientQueryMock, release: releaseMock })) }
+}) }))
 
 vi.mock('../../services/redis.js', () => ({
   blacklistToken: vi.fn().mockResolvedValue(undefined),
@@ -72,6 +74,7 @@ vi.mock('../../config.js', () => ({
     jwt: { secret: 'test-secret-minimum-32-characters-ok!', expiresIn: '1h' },
     database: { url: 'postgresql://test' }, redis: { url: 'redis://localhost:6380' },
     ai: { apiKey: '' }, smtp: { user: '' },
+    tenantExport: { maxFileBytes: 50 * 1024 * 1024, maxArchiveBytes: 2048 * 1024 * 1024 },
   },
 }))
 
@@ -204,7 +207,7 @@ describe('DELETE /platform/tenants/:id', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [TENANT] })            // tenant
       .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] }) // une facture
-    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco', exportConfirmed: true } })
     expect(res.statusCode).toBe(409)
     expect(JSON.parse(res.body).reason).toBe('has_invoices')
     expect(sqlCalls().some(isDrop)).toBe(false)
@@ -214,7 +217,7 @@ describe('DELETE /platform/tenants/:id', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [TENANT] })
       .mockResolvedValueOnce({ rows: [] })
-    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco', exportConfirmed: true } })
     expect(res.statusCode).toBe(200)
     const calls = sqlCalls()
     const check = calls.findIndex(q => q.includes('FROM platform.invoices'))
@@ -227,8 +230,26 @@ describe('DELETE /platform/tenants/:id', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [TENANT] })
       .mockRejectedValueOnce(Object.assign(new Error('relation does not exist'), { code: '42P01' }))
-    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco', exportConfirmed: true } })
     expect(res.statusCode).toBe(200)
+  })
+  it('export non confirmé → 400 APRÈS le contrôle des factures, rien n\'est détruit', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [TENANT] })
+      .mockResolvedValueOnce({ rows: [] })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    expect(res.statusCode).toBe(400)
+    expect(JSON.parse(res.body).reason).toBe('export_not_confirmed')
+    expect(sqlCalls().some(q => q.includes('platform.invoices'))).toBe(true)
+    expect(sqlCalls().some(isDrop)).toBe(false)
+    expect(sqlCalls().some(isRowDelete)).toBe(false)
+  })
+  it('factures ET export non confirmé → 409 (la conservation comptable prime)', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [TENANT] })
+      .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    expect(res.statusCode).toBe(409)
   })
   it('confirmation absente → 400 sans lecture des factures', async () => {
     queryMock.mockResolvedValueOnce({ rows: [TENANT] })
@@ -962,5 +983,157 @@ describe('Sourcing IA — /platform/sourcing/settings', () => {
     const res = await app.inject({ method: 'PATCH', url: '/platform/sourcing/settings', headers: hSuper(),
       payload: { max_profiles_min: 2 } })
     expect(res.statusCode).toBe(500)
+  })
+})
+
+// ─── Code partenaire rattaché par le super_admin (création + fiche) ──────────
+describe('Code partenaire d’un tenant', () => {
+  const PC = '55555555-5555-4555-8555-555555555555'
+  const VALID = { name: 'NewCo', slug: 'newco', adminEmail: 'admin@newco.ci' }
+  /** Mock routé : la lecture du code partenaire répond selon `active`, le reste rend []. */
+  const routeCode = (active: boolean): void => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM platform.partner_codes')) return { rows: active ? [{ '?column?': 1 }] : [] }
+      if (sql.includes('SELECT * FROM platform.tenants')) return { rows: [{ id: TID, partner_code_id: PC }] }
+      return { rows: [] }
+    })
+  }
+  const auditChanges = (action: string): Record<string, unknown> | undefined => {
+    const call = queryMock.mock.calls.find(c => String(c[0]).includes('audit_log') && (c[1] as unknown[] | undefined)?.[1] === action)
+    return call ? JSON.parse(String((call[1] as unknown[])[4])) as Record<string, unknown> : undefined
+  }
+  const codeLookups = (): number => queryMock.mock.calls.filter(c => String(c[0]).includes('FROM platform.partner_codes')).length
+  const CREATED = { id: TID, slug: 'newco', schemaName: 'tenant_newco', planType: 'trial', tempPassword: 'CI_X!' }
+
+  it('création avec un code actif → transmis au provisionnement et tracé', async () => {
+    routeCode(true)
+    createTenantMock.mockResolvedValue(CREATED)
+    const res = await app.inject({ method: 'POST', url: '/platform/tenants', headers: hSuper(), payload: { ...VALID, partnerCodeId: PC } })
+    expect(res.statusCode).toBe(201)
+    expect(createTenantMock.mock.calls[0]![1]).toMatchObject({ partnerCodeId: PC })
+    expect(queryMock.mock.calls.find(c => String(c[0]).includes('FROM platform.partner_codes'))![1]).toEqual([PC])
+    await vi.waitFor(() => expect(auditChanges('tenant.created')).toMatchObject({ partnerCodeId: PC }))
+  })
+  it('création avec un code inconnu ou désactivé → 400, aucun tenant provisionné', async () => {
+    routeCode(false)
+    const res = await app.inject({ method: 'POST', url: '/platform/tenants', headers: hSuper(), payload: { ...VALID, partnerCodeId: PC } })
+    expect(res.statusCode).toBe(400)
+    expect(JSON.parse(res.body).error).toBe('Code partenaire inconnu ou désactivé')
+    expect(createTenantMock).not.toHaveBeenCalled()
+  })
+  it('création : identifiant non UUID → 400 ; sans code → aucune lecture de partner_codes', async () => {
+    const bad = await app.inject({ method: 'POST', url: '/platform/tenants', headers: hSuper(), payload: { ...VALID, partnerCodeId: 'CAB-01' } })
+    expect(bad.statusCode).toBe(400)
+    expect(createTenantMock).not.toHaveBeenCalled()
+    routeCode(true)
+    createTenantMock.mockResolvedValue(CREATED)
+    const ok = await app.inject({ method: 'POST', url: '/platform/tenants', headers: hSuper(), payload: VALID })
+    expect(ok.statusCode).toBe(201)
+    expect(codeLookups()).toBe(0)
+    await vi.waitFor(() => expect(auditChanges('tenant.created')).toMatchObject({ partnerCodeId: null }))
+  })
+  it('fiche : rattacher un code actif → UPDATE partner_code_id + audit', async () => {
+    routeCode(true)
+    const res = await app.inject({ method: 'PATCH', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { partner_code_id: PC } })
+    expect(res.statusCode).toBe(200)
+    const update = queryMock.mock.calls.find(c => String(c[0]).includes('UPDATE platform.tenants SET'))!
+    expect(String(update[0])).toContain('partner_code_id = $1')
+    expect(update[1]).toEqual([PC, TID])
+    await vi.waitFor(() => expect(auditChanges('tenant.updated')).toMatchObject({ modifiedFields: ['partner_code_id'], newPartnerCodeId: PC }))
+  })
+  it('fiche : code inconnu ou désactivé → 400 sans UPDATE', async () => {
+    routeCode(false)
+    const res = await app.inject({ method: 'PATCH', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { partner_code_id: PC } })
+    expect(res.statusCode).toBe(400)
+    expect(queryMock.mock.calls.some(c => String(c[0]).includes('UPDATE platform.tenants'))).toBe(false)
+  })
+  it('fiche : null détache le code sans lecture de partner_codes ; non UUID → 400', async () => {
+    routeCode(true)
+    const res = await app.inject({ method: 'PATCH', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { partner_code_id: null } })
+    expect(res.statusCode).toBe(200)
+    expect(codeLookups()).toBe(0)
+    expect(queryMock.mock.calls.find(c => String(c[0]).includes('UPDATE platform.tenants SET'))![1]).toEqual([null, TID])
+    await vi.waitFor(() => expect(auditChanges('tenant.updated')).toMatchObject({ newPartnerCodeId: null }))
+    const bad = await app.inject({ method: 'PATCH', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { partner_code_id: 'x' } })
+    expect(bad.statusCode).toBe(400)
+  })
+  it('RBAC : un admin de tenant ne rattache aucun code (403, aucune lecture)', async () => {
+    routeCode(true)
+    expect((await app.inject({ method: 'PATCH', url: `/platform/tenants/${TID}`, headers: hAdmin(), payload: { partner_code_id: PC } })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'POST', url: '/platform/tenants', headers: hAdmin(), payload: { ...VALID, partnerCodeId: PC } })).statusCode).toBe(403)
+    expect(codeLookups()).toBe(0)
+    expect(createTenantMock).not.toHaveBeenCalled()
+  })
+})
+
+// ─── GET /platform/tenants/:id/export (archive de restitution) ────────────────
+describe('GET /platform/tenants/:id/export', () => {
+  const TENANT = { id: TID, schema_name: 'tenant_newco', slug: 'newco', name: 'NewCo', claude_api_key_enc: 'zz' }
+  beforeEach(() => { clientQueryMock.mockReset(); releaseMock.mockReset() })
+
+  it('admin de tenant → 403', async () => {
+    const res = await app.inject({ method: 'GET', url: `/platform/tenants/${TID}/export`, headers: hAdmin() })
+    expect(res.statusCode).toBe(403)
+  })
+  it('id invalide → 400 ; tenant inconnu → 404', async () => {
+    expect((await app.inject({ method: 'GET', url: '/platform/tenants/abc/export', headers: hSuper() })).statusCode).toBe(400)
+    queryMock.mockResolvedValueOnce({ rows: [] })
+    expect((await app.inject({ method: 'GET', url: `/platform/tenants/${TID}/export`, headers: hSuper() })).statusCode).toBe(404)
+  })
+  it('archive JSON en pièce jointe, no-store, sans secret, connexion rendue, audit', async () => {
+    queryMock.mockResolvedValue({ rows: [] })
+    queryMock.mockResolvedValueOnce({ rows: [TENANT] })
+    let fetched = false
+    clientQueryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('information_schema.columns')) return { rows: [{ table_name: 'employees', column_name: 'id', data_type: 'uuid' }] }
+      if (sql.startsWith('FETCH')) { if (fetched) return { rows: [] }; fetched = true; return { rows: [{ id: 'e1' }] } }
+      return { rows: [] }
+    })
+    const res = await app.inject({ method: 'GET', url: `/platform/tenants/${TID}/export`, headers: hSuper() })
+    expect(res.statusCode).toBe(200)
+    expect(String(res.headers['content-disposition'])).toMatch(/attachment; filename="restitution-newco-.*\.json"/)
+    expect(String(res.headers['cache-control'])).toContain('no-store')
+    const doc = JSON.parse(res.body)
+    expect(doc.complete).toBe(true)
+    expect(doc.tables.employees.rows).toEqual([{ id: 'e1' }])
+    expect(doc.tenant.claude_api_key_enc).toBeUndefined()
+    expect(releaseMock).toHaveBeenCalled()
+    const audit = queryMock.mock.calls.find(c => String(c[0]).includes('audit') && JSON.stringify(c[1] ?? []).includes('tenant.export'))
+    expect(audit).toBeDefined()
+  })
+  it('includeFiles=true → octets embarqués (base64) demandés', async () => {
+    queryMock.mockResolvedValue({ rows: [] })
+    queryMock.mockResolvedValueOnce({ rows: [TENANT] })
+    clientQueryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('information_schema.columns')) return { rows: [{ table_name: 'employee_documents', column_name: 'bytes', data_type: 'bytea' }] }
+      return { rows: [] }
+    })
+    const res = await app.inject({ method: 'GET', url: `/platform/tenants/${TID}/export?includeFiles=true`, headers: hSuper() })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(res.body).filesIncluded).toBe(true)
+    expect(clientQueryMock.mock.calls.some(c => String(c[0]).includes("encode(\"bytes\", 'base64')"))).toBe(true)
+  })
+
+  it('connexion rendue saine : ROLLBACK de sûreté puis release() normal', async () => {
+    queryMock.mockResolvedValue({ rows: [] })
+    queryMock.mockResolvedValueOnce({ rows: [TENANT] })
+    clientQueryMock.mockResolvedValue({ rows: [] })
+    const res = await app.inject({ method: 'GET', url: `/platform/tenants/${TID}/export`, headers: hSuper() })
+    expect(res.statusCode).toBe(200)
+    expect(clientQueryMock.mock.calls.some(c => c[0] === 'ROLLBACK')).toBe(true)
+    expect(releaseMock).toHaveBeenCalledWith(undefined)
+  })
+  it('erreur en cours d\'export et ROLLBACK impossible → connexion DÉTRUITE (release(true)), pas rendue au pool', async () => {
+    queryMock.mockResolvedValue({ rows: [] })
+    queryMock.mockResolvedValueOnce({ rows: [TENANT] })
+    clientQueryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('information_schema.columns')) return { rows: [{ table_name: 'employees', column_name: 'id', data_type: 'uuid' }] }
+      if (sql.startsWith('FETCH')) throw new Error('connexion perdue')
+      if (sql === 'ROLLBACK') throw new Error('connexion perdue')
+      return { rows: [] }
+    })
+    const res = await app.inject({ method: 'GET', url: `/platform/tenants/${TID}/export`, headers: hSuper() }).catch(() => null)
+    if (res) expect(res.body).not.toContain('"complete":true')
+    await vi.waitFor(() => expect(releaseMock).toHaveBeenCalledWith(true))
   })
 })
