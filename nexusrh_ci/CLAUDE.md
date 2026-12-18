@@ -182,7 +182,8 @@ export const CI_LEGAL_CONSTANTS_2024 = {
 
   // CNPS — DOUBLE PLAFOND (ne jamais confondre) — en vigueur au 01/01/2023
   // (communiqué CNPS « Nouveau plafond des cotisations sociales », décret n° 2022-986).
-  // 1 647 315 / 70 000 sont les ANCIENS plafonds (avant 2023) : ne plus les utiliser.
+  // Anciens plafonds (avant le 01/01/2023) : 70 000 (AT/PF/AM) et 2 700 000 retraite (45 × 60 000) ;
+  // 1 647 315 est un plafond retraite encore plus ancien (SMIG 36 607). Ne plus les utiliser.
   PLAFOND_CNPS_AT_PF_MENSUEL: 75_000,        // AT, Prestations familiales, Maternité (= SMIG)
   PLAFOND_CNPS_RETRAITE_MENSUEL: 3_375_000,  // Retraite (45 × SMIG)
   TAUX_CNPS_RETRAITE_SAL: 0.063, TAUX_CNPS_RETRAITE_PAT: 0.077,
@@ -239,7 +240,9 @@ export const CI_LEGAL_CONSTANTS_2024 = {
   CMU: { parBeneficiaire: 1_000, partEmployeur: 0.5, enfantsPartages: 6 },
 
   // Délais & FDFP
-  DELAI_DISA_MOIS: 1, ECNPS_DELAI_MENSUEL: 15, TAUX_CONTRIBUTION_FDFP: 0.004, // 0,4% masse sal. (>10 sal.)
+  // DISA : dépôt au plus tard le 31 mars N+1 (fiche CNPS « Recouvrement » 2021, formulaire EN-GIC-11).
+  // Déclarations périodiques : mensuelles dès 20 salariés, trimestrielles en dessous, sous 15 jours.
+  DISA_ECHEANCE: '31/03 N+1', ECNPS_DELAI_MENSUEL: 15, TAUX_CONTRIBUTION_FDFP: 0.004, // 0,4% masse sal. (>10 sal.)
 }
 ```
 
@@ -270,12 +273,12 @@ const PLAN_DEFAULTS = {
 
 ## PATTERNS ET PIÈGES — SPÉCIFIQUES CI
 
-1. **CNPS — double plafond.** AT/PF/Maternité plafonnés à 75 000 FCFA ; Retraite à 3 375 000 FCFA (depuis le 01/01/2023 ; 70 000 / 1 647 315 sont les anciens plafonds). Jamais le même plafond pour toutes les branches. Tester avec des salaires à 2 000 000 FCFA (sous le plafond retraite) et 4 000 000 FCFA (au-dessus). Valeurs lues du pack `CIV_2024`, jamais recopiées en dur. Impact sur les bulletins clôturés depuis 01/2023 : `GET /payroll/ci-2023-impact` (lecture seule, admin/hr_manager, `?format=csv`).
+1. **CNPS — double plafond.** AT/PF/Maternité plafonnés à 75 000 FCFA ; Retraite à 3 375 000 FCFA (depuis le 01/01/2023 ; 70 000 / 2 700 000 sont les plafonds immédiatement antérieurs, 1 647 315 un plafond retraite plus ancien). Jamais le même plafond pour toutes les branches. Tester avec des salaires à 2 000 000 FCFA (sous le plafond retraite) et 4 000 000 FCFA (au-dessus). Valeurs lues du pack `CIV_2024`, jamais recopiées en dur. Impact sur les bulletins clôturés depuis 01/2023 : `GET /payroll/ci-2023-impact` (lecture seule, admin/hr_manager, `?format=csv`).
 2. **ITS — barème 2024 sur 100 % du brut imposable.** Plus d'abattement de 15 % (supprimé au 01/01/2024) et les cotisations CNPS salariales ne sont PAS déduites de l'assiette : `its_brut = barème(brut_imposable)` (0/16/21/24/28/32 %), PUIS `ITS = max(0, its_brut − RICF(parts))`. Ne jamais réintroduire l'ancien régime (abattement, tranches 1,5/5/10/15 %, crédits 5 500 + 3 000/6 000/9 000). `PLAN_DEFAULTS` (ci-dessus) toujours dans l'INSERT tenant.
 3. **FCFA entiers.** Colonnes PostgreSQL `integer`/`bigint`, jamais `numeric(10,2)`. Aucun centime sur les bulletins.
 4. **Mobile Money — numéros CI.** Format `+225 07…` (Wave/Orange) ou `+225 05…` (MTN). Valider `/^\+2250[57]\d{8}$/` avant tout virement.
 5. **Stockage des fichiers — en base, pas en objet.** Les fichiers (CV, documents salarié, contrats signés, logos, photos) sont stockés en `bytea` **dans le schéma du tenant**. `@aws-sdk/client-s3` reste déclaré dans `apps/api/package.json` mais **aucun code applicatif ne l'importe**, et aucune variable `S3_*` n'apparaît dans le schéma de `config.ts` : ne pas documenter MinIO/S3 comme un stockage actif, et ne pas y brancher de nouveau chemin sans décision explicite. Le service `minio` de `docker-compose.yml` n'est utilisé par aucun code. `HOSTING_LOCATION` n'est lu **nulle part** (vérifié toutes casses) : le basculement d'hébergement annoncé par l'ancienne documentation n'existe pas dans le code. L'application appelle en revanche des services externes (IA, SMTP, Mobile Money) — ne pas écrire que rien ne sort de l'infrastructure.
-6. **DISA — annuelle.** Générée en janvier pour l'année précédente (job BullMQ `disa-annual` le 5 janvier). Agrège les 12 bulletins de l'année.
+6. **DISA — annuelle, formulaire CNPS EN-GIC-11 v04.** Exercice N-1, dépôt **au plus tard le 31 mars N+1** (avec la DASC, non produite par NexusRH). **Aucun job de génération automatique** : `apps/worker/src/jobs/cnps.ts` ne fait qu'un log et `FEATURE_DISA_GENERATOR` n'est lu nulle part ; la DISA se génère à la main (`POST /cnps/disa/generate`, une par n° CNPS employeur). Calcul dans `apps/api/src/services/disa-export.ts` : bulletins des périodes **clôturées** seulement, salaires soumis = somme des assiettes mensuelles plafonnées (`base` des lignes 2000/3100), repli min(brut, plafond du pack) pour les bulletins importés sans lignes. Export `?format=csv|xlsx` : colonnes du formulaire, sans cotisation ni ITS (l'ITS relève de l'état 301 DGI).
 7. **findTenantAndUser.** Collecte TOUS les candidats puis compare le hash de chacun ; jamais retourner le premier tenant sans vérifier le mot de passe. Toujours passer le mot de passe en paramètre.
 8. **safeEval moteur paie.** N'injecte que les variables calculées — PAS les taux. Embarquer le taux numériquement : `BASE_RETRAITE * 0.063` (pas `* TAUX_CNPS_SAL`).
 9. **Congés — jours ouvrables.** Lundi→samedi inclus, hors fériés. `absence_types.calculation_mode = 'working_days'` pour le type CP. Pas de jours calendaires.
@@ -371,7 +374,7 @@ d'expédition, **pas** comme comptes de connexion. Détail →
 - [ ] SMIG 75 000 FCFA vérifié sur chaque bulletin · FCFA entiers partout (zéro décimale)
 - [ ] Mobile Money : Wave + MTN + Orange (format +225, regex validée)
 - [ ] Modules CI : CNPS/DISA, OHADA contrats, FDFP formation
-- [ ] DISA agrégation annuelle (12 mois), génération janvier N+1
+- [ ] DISA EN-GIC-11 : périodes clôturées, double plafond, dépôt avant le 31 mars N+1
 - [ ] Jours fériés via `joursFeriesCI(year)` (jamais une liste figée) · 2,2 j ouvrables / mois de service (CT art. 25.1)
 - [ ] `findTenantAndUser` passe le mot de passe ET itère tous les candidats
 - [ ] `max_users` / `max_employees` selon plan CI dans l'INSERT tenant

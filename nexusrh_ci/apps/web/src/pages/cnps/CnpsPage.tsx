@@ -40,7 +40,7 @@ async function apiErrorMessage(e: unknown, fallback: string): Promise<string> {
             // « [object ArrayBuffer] » au lieu d'échouer. Le test de type dit
             // ce que la lecture garantit réellement.
             reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
-            reader.onerror = () => reject(reader.error)
+            reader.onerror = () => reject(reader.error ?? new Error('Lecture de la réponse impossible'))
             reader.readAsText(data)
           })
       const parsed = JSON.parse(text) as { error?: unknown }
@@ -97,9 +97,10 @@ export default function CnpsPage() {
   const [rnsLoading, setRnsLoading] = useState<'pdf' | 'csv' | null>(null)
   const [rnsError, setRnsError] = useState<string | null>(null)
   const [exportError, setExportError] = useState<string | null>(null)
-  // CNP-004/005 — DISA annuelle (génération + export CSV)
-  const [disaYear, setDisaYear] = useState(currentYear)
-  const [disaLoading, setDisaLoading] = useState<'generate' | 'csv' | null>(null)
+  // CNP-004/005 — DISA annuelle (génération + export CSV/Excel). Exercice
+  // déclaré = année N-1 (dépôt avant le 31 mars N+1) : proposé par défaut.
+  const [disaYear, setDisaYear] = useState(currentYear - 1)
+  const [disaLoading, setDisaLoading] = useState<'generate' | 'csv' | 'xlsx' | null>(null)
   const [disaMsg, setDisaMsg] = useState<string | null>(null)
 
   // Charge les filiales SEULEMENT en multi-filiales (cf. Palier 3)
@@ -142,7 +143,7 @@ export default function CnpsPage() {
         scopedEntityId ? { ...period, legalEntityId: scopedEntityId } : period)
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['cnps-declarations'] })
+      void queryClient.invalidateQueries({ queryKey: ['cnps-declarations'] })
       setValidation(null)
     },
   })
@@ -220,20 +221,31 @@ export default function CnpsPage() {
     try {
       const res = await api.post('/cnps/disa/generate',
         scopedEntityId ? { year: disaYear, legalEntityId: scopedEntityId } : { year: disaYear })
-      const n = (res.data as { data?: { employeesCount?: number } })?.data?.employeesCount
-      setDisaMsg(t('disa.generated', { count: n ?? 0, year: disaYear, defaultValue: `DISA ${disaYear} générée (${n ?? 0} salariés).` }))
+      const d = (res.data as { data?: { employeesCount?: number; unclosedPeriodsIgnored?: number; unclosedMonthsIgnored?: string[] } })?.data
+      const n = d?.employeesCount ?? 0
+      const generated = t('disa.generated', { count: n, year: disaYear, defaultValue: `DISA ${disaYear} générée (${n} salariés).` })
+      // Bulletins de périodes non clôturées : écartés par l'API, signalés ici.
+      const ignored = d?.unclosedPeriodsIgnored ?? 0
+      setDisaMsg(ignored > 0
+        ? `${generated} ${t('disa.unclosedIgnored', {
+            count: ignored, months: (d?.unclosedMonthsIgnored ?? []).join(', '),
+            defaultValue: `${ignored} période(s) de paie non clôturée(s) ignorée(s) : ${(d?.unclosedMonthsIgnored ?? []).join(', ')}.`,
+          })}`
+        : generated)
     } catch (e) {
       setDisaMsg(await apiErrorMessage(e, t('disa.error', 'Échec de la génération DISA.')))
     } finally { setDisaLoading(null) }
   }
-  // CNP-005 — export DISA CSV (celle de la filiale choisie en multi-filiales)
-  const handleDisaExport = async () => {
-    setDisaLoading('csv')
+  // CNP-005 — export DISA (formulaire CNPS EN-GIC-11) en CSV ou Excel, celle
+  // de la filiale choisie en multi-filiales.
+  const handleDisaExport = async (format: 'csv' | 'xlsx') => {
+    setDisaLoading(format)
     try {
-      const res = await api.get(`/cnps/disa/${disaYear}/export`, { responseType: 'blob', params: entityParams })
+      const params = format === 'csv' ? entityParams : { ...entityParams, format }
+      const res = await api.get(`/cnps/disa/${disaYear}/export`, { responseType: 'blob', params })
       const blobUrl = URL.createObjectURL(res.data as Blob)
       const a = document.createElement('a')
-      a.href = blobUrl; a.download = `DISA_${disaYear}_CNPS.csv`; a.click()
+      a.href = blobUrl; a.download = `DISA_${disaYear}_CNPS.${format}`; a.click()
       URL.revokeObjectURL(blobUrl)
     } catch (e) {
       setDisaMsg(await apiErrorMessage(e, t('disa.exportError', 'Aucune DISA pour cette année — générez-la d\'abord.')))
@@ -364,21 +376,26 @@ export default function CnpsPage() {
             <div>
               <p className="font-bold text-base">{t('disa.title', 'DISA — Déclaration Individuelle des Salaires Annuels')}</p>
               <p className="text-xs text-muted-foreground mt-0.5">
-                {t('disa.intro', 'Déclaration annuelle (Loi 99-477) : cumuls salaire brut, cotisations CNPS et ITS par salarié, à déposer en janvier N+1 (CNPS + DGI).')}
+                {t('disa.intro', 'Formulaire CNPS EN-GIC-11 (loi 99-477) : salaires bruts et salaires soumis AM/PF/AT et retraite par salarié, périodes de paie clôturées uniquement. À déposer à la CNPS avant le 31 mars N+1, avec la DASC.')}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <select value={disaYear} onChange={e => setDisaYear(parseInt(e.target.value))}
               className="rounded-lg border border-input bg-background px-3 py-2 text-sm font-semibold focus:ring-2 focus:ring-ring outline-none">
-              {[currentYear, currentYear - 1, currentYear - 2].map(y => <option key={y} value={y}>{y}</option>)}
+              {[currentYear - 1, currentYear - 2, currentYear].map(y => <option key={y} value={y}>{y}</option>)}
             </select>
             <button onClick={() => void handleDisaGenerate()} disabled={disaLoading !== null || subsidiaryMissing}
               className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50">
               {disaLoading === 'generate' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               {t('disa.generate', 'Générer la DISA')}
             </button>
-            <button onClick={() => void handleDisaExport()} disabled={disaLoading !== null || subsidiaryMissing}
+            <button onClick={() => void handleDisaExport('xlsx')} disabled={disaLoading !== null || subsidiaryMissing}
+              className="flex items-center gap-2 rounded-lg border border-primary bg-background px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/5 disabled:opacity-50">
+              {disaLoading === 'xlsx' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              {t('disa.exportXlsx', 'Exporter (Excel)')}
+            </button>
+            <button onClick={() => void handleDisaExport('csv')} disabled={disaLoading !== null || subsidiaryMissing}
               className="flex items-center gap-2 rounded-lg border border-primary bg-background px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/5 disabled:opacity-50">
               {disaLoading === 'csv' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               {t('disa.exportCsv', 'Exporter (CSV)')}

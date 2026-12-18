@@ -67,7 +67,7 @@ describe('POST /cnps/declarations/generate — audit_log (OWASP A09)', () => {
         total_cnps_sal: '15000', total_cnps_pat: '20000',
         cnps_retraite_sal: '10000', cnps_retraite_pat: '14000',
         cnps_pf_pat: '4000', cnps_at_pat: '2000',
-        gross_salary: '200000', net_payable: '170000',
+        gross_salary: '200000', net_payable: '170000', closed_slips: '3',
       }] }) // slipsRes
       .mockResolvedValueOnce({ rows: [{ id: 'decl-1' }] }) // INSERT cnps_declarations RETURNING id
       .mockResolvedValueOnce({ rows: [] }) // audit_log
@@ -151,9 +151,10 @@ describe('POST /cnps/declarations/generate — audit_log (OWASP A09)', () => {
 describe('POST /cnps/disa/generate — cap + audit (OWASP A04 + A09)', () => {
   it('refuse 413 si > 2000 employés (cap anti-fraude)', async () => {
     const fakeRows = Array.from({ length: 2001 }, (_, i) => ({
-      employee_id: `e${i}`, first_name: 'E', last_name: 'X',
-      cnps_number: 'C', nni: 'N', job_title: 'Dev',
-      total_sal: '100000', total_cnps_sal: '6300', total_its: '500',
+      employee_id: `e${i}`, first_name: 'E', last_name: 'X', cnps_number: 'C',
+      birth_date: '1990-01-01', hire_date: '2020-01-01', exit_date: null,
+      period_id: 'p1', period_status: 'closed', month: '2024-01',
+      gross_salary: '100000', total_cnps_sal: '6300', its: '500', lines: [],
     }))
     queryMock
       .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false }] }) // SELECT tenant
@@ -173,9 +174,10 @@ describe('POST /cnps/disa/generate — cap + audit (OWASP A04 + A09)', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false }] }) // SELECT tenant
       .mockResolvedValueOnce({ rows: [{
-        employee_id: UUID_A, first_name: 'A', last_name: 'D',
-        cnps_number: 'C', nni: 'N', job_title: 'Dev',
-        total_sal: '1200000', total_cnps_sal: '75600', total_its: '12000',
+        employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C',
+        birth_date: '1990-01-01', hire_date: '2020-01-01', exit_date: null,
+        period_id: 'p1', period_status: 'closed', month: '2024-01',
+        gross_salary: '1200000', total_cnps_sal: '75600', its: '12000', lines: [],
       }] })
       .mockResolvedValueOnce({ rows: [] }) // INSERT/UPDATE disa_records
       .mockResolvedValueOnce({ rows: [] }) // audit_log
@@ -300,9 +302,12 @@ describe('GET /cnps/disa/:year/export — year strict + audit (OWASP A03 + A09)'
     queryMock
       .mockResolvedValueOnce({ rows: [{ name: 'Sotra', cnps_number: 'C', dgi_number: 'D' }] })
       .mockResolvedValueOnce({ rows: [{
-        data: [{ employee_id: UUID_A, first_name: 'A', last_name: 'D',
-                 nni: 'N', cnps_number: 'C', job_title: 'Dev',
-                 total_sal: '1200000', total_cnps_sal: '75600', total_its: '12000' }],
+        data: [{ format: 'EN-GIC-11-v04', employee_id: UUID_A, numero_ordre: 1,
+                 nom: 'D', prenoms: 'A', cnps_number: 'C', annee_naissance: '1990',
+                 date_embauche: '01/01/2020', date_depart: '', type_salarie: 'M',
+                 duree_travaillee: 12, salaire_brut_annuel: 1200000,
+                 salaire_soumis_am_pf_at: 900000, salaire_soumis_retraite: 1200000,
+                 codes_branches: '1-2-3-4', observations: '' }],
         year: 2024, employees_count: 1,
         masse_salariale: '1200000', total_cnps: '75600', total_its: '12000',
       }] })
@@ -317,5 +322,94 @@ describe('GET /cnps/disa/:year/export — year strict + audit (OWASP A03 + A09)'
     expect(res.headers['content-type']).toContain('text/csv')
     const auditCall = queryMock.mock.calls.find((c) => String(c[0]).includes('audit_log'))
     expect(auditCall?.[1]?.[1]).toBe('cnps.disa_csv_exported')
+  })
+})
+
+describe('Périodes non clôturées — exclues des déclarations (CNPS : données définitives)', () => {
+  it('POST /cnps/declarations/generate : agrégats FILTER clôturés, salarié sans bulletin clôturé exclu, périodes ignorées signalées', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false }] }) // tenant
+      .mockResolvedValueOnce({ rows: [] }) // existing
+      .mockResolvedValueOnce({ rows: [
+        { employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C', nni: '',
+          total_cnps_sal: '12600', total_cnps_pat: '20000', cnps_retraite_sal: '12600', cnps_retraite_pat: '15400',
+          cnps_pf_pat: '3750', cnps_at_pat: '1500', gross_salary: '200000', net_payable: '170000',
+          closed_slips: '1', unclosed_months: ['2024-12'], unclosed_periods: ['p-12'] },
+        { employee_id: '22222222-2222-2222-2222-222222222222', first_name: 'B', last_name: 'E', cnps_number: 'C2', nni: '',
+          total_cnps_sal: '0', total_cnps_pat: '0', cnps_retraite_sal: '0', cnps_retraite_pat: '0',
+          cnps_pf_pat: '0', cnps_at_pat: '0', gross_salary: '0', net_payable: '0',
+          closed_slips: '0', unclosed_months: ['2024-11', '2024-12'], unclosed_periods: ['p-11', 'p-12'] },
+      ] })
+      .mockResolvedValueOnce({ rows: [{ id: 'decl-1' }] }) // INSERT
+      .mockResolvedValueOnce({ rows: [] }) // audit
+    const res = await app.inject({
+      method: 'POST', url: '/cnps/declarations/generate',
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+      payload: { year: 2024, quarter: 4 },
+    })
+    expect(res.statusCode).toBe(200)
+    const body = JSON.parse(res.body)
+    expect(body.data.employeesCount).toBe(1)
+    expect(body.data.totalMasseSalariale).toBe(200000)
+    expect(body.data.unclosedPeriodsIgnored).toBe(2)
+    expect(body.data.unclosedMonthsIgnored).toEqual(['2024-11', '2024-12'])
+    expect(body.employees[0]).not.toHaveProperty('closed_slips')
+    const agg = queryMock.mock.calls.find((c) => String(c[0]).includes('FROM "tenant_sotra".pay_slips'))!
+    expect(String(agg[0])).toContain('LEFT JOIN "tenant_sotra".pay_periods pp ON pp.id = ps.period_id')
+    expect(String(agg[0])).toContain("FILTER (WHERE pp.status = 'closed')")
+  })
+
+  it('POST /cnps/disa/generate : seules les périodes closed comptent, le reste est signalé', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false, default_country_code: 'CIV', at_rate: '0.02' }] })
+      .mockResolvedValueOnce({ rows: [
+        { employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C', birth_date: '1990-01-01',
+          hire_date: '2020-01-01', exit_date: null, period_id: 'p1', period_status: 'closed', month: '2024-01',
+          gross_salary: '100000', total_cnps_sal: '6300', its: '0', lines: [] },
+        { employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C', birth_date: '1990-01-01',
+          hire_date: '2020-01-01', exit_date: null, period_id: 'p2', period_status: 'open', month: '2024-02',
+          gross_salary: '100000', total_cnps_sal: '6300', its: '0', lines: [] },
+      ] })
+      .mockResolvedValueOnce({ rows: [] }) // INSERT disa_records
+      .mockResolvedValueOnce({ rows: [] }) // audit
+    const res = await app.inject({
+      method: 'POST', url: '/cnps/disa/generate',
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+      payload: { year: 2024 },
+    })
+    expect(res.statusCode).toBe(200)
+    const body = JSON.parse(res.body)
+    expect(body.data.masseSalariale).toBe(100000)
+    expect(body.data.totalSoumisAmPfAt).toBe(75000)
+    expect(body.data.unclosedPeriodsIgnored).toBe(1)
+    expect(body.data.unclosedMonthsIgnored).toEqual(['2024-02'])
+    expect(body.data.deadline).toBe('2025-03-31')
+    expect(body.employees[0].duree_travaillee).toBe(1)
+    expect(body.employees[0]).not.toHaveProperty('nni')
+  })
+})
+
+describe('GET /cnps/disa/:year/export — format EN-GIC-11', () => {
+  it('format hors liste blanche → 400', async () => {
+    const res = await app.inject({
+      method: 'GET', url: '/cnps/disa/2024/export?format=pdf',
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+    })
+    expect(res.statusCode).toBe(400)
+  })
+
+  it('DISA stockée à l\'ancien format → 409 (régénération exigée, pas de fichier légal vide)', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ name: 'Sotra', cnps_number: 'C', dgi_number: 'D' }] })
+      .mockResolvedValueOnce({ rows: [{
+        data: [{ employee_id: UUID_A, first_name: 'A', last_name: 'D', total_sal: '1200000' }],
+        year: 2024, employees_count: 1, masse_salariale: '1200000', total_cnps: '0', total_its: '0',
+      }] })
+    const res = await app.inject({
+      method: 'GET', url: '/cnps/disa/2024/export',
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+    })
+    expect(res.statusCode).toBe(409)
+    expect(JSON.parse(res.body).code).toBe('DISA_FORMAT_OBSOLETE')
   })
 })
