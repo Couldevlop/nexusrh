@@ -482,4 +482,9 @@ Toutes les offres incluent :
   → Accès API REST documentée
 ```
 
+> Grille **commerciale indicative** (mensuelle, TTC). La facturation réellement émise par la plateforme
+> suit d'autres règles : prix **annuel** par offre saisi par le super_admin (vide par défaut, « Sur devis »),
+> trimestriel majoré en option, **sans TVA**, virement uniquement — voir § Facturation des abonnements.
+> Toute mise en cohérence des montants ci-dessus est une décision commerciale.
+
 > `PLAN_DEFAULTS` (maxUsers/maxEmployees par plan) est dans le cœur `CLAUDE.md`.
