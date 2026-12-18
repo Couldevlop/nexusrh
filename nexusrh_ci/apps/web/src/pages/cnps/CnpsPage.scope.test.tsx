@@ -171,7 +171,7 @@ describe('CnpsPage — NEVA / RNS / DISA scopés sur la filiale', () => {
   it('sans filiale : RNS, DISA désactivés et liste des déclarations non chargée', async () => {
     setupWithDeclarations()
     await screen.findByRole('option', { name: /SOTRA Abidjan/ })
-    for (const name of [/rns.downloadPdf/, /rns.exportCsv/, /Générer la DISA/, /Exporter \(CSV\)/]) {
+    for (const name of [/rns.downloadPdf/, /rns.exportCsv/, /Générer la DISA/, /Exporter \(CSV\)/, /Exporter \(Excel\)/]) {
       expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(true)
     }
     expect(getMock.mock.calls.some(([url]) => url === '/cnps/declarations')).toBe(false)
@@ -222,7 +222,7 @@ describe('CnpsPage — NEVA / RNS / DISA scopés sur la filiale', () => {
     })
 
     fireEvent.click(screen.getByRole('button', { name: /Générer la DISA/ }))
-    await waitFor(() => expect(postMock).toHaveBeenCalledWith('/cnps/disa/generate', { year: new Date().getFullYear(), legalEntityId: BKE }))
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith('/cnps/disa/generate', { year: new Date().getFullYear() - 1, legalEntityId: BKE }))
 
     fireEvent.click(screen.getByRole('button', { name: /Exporter \(CSV\)/ }))
     await waitFor(() => {
