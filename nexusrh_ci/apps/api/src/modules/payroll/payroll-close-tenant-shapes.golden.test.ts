@@ -140,8 +140,15 @@ function routeQueries(opts: {
   existing?: Array<{ id: string; status: string }>
 }) {
   let slipSeq = 0
-  queryMock.mockImplementation(async (sql: unknown) => {
+  queryMock.mockImplementation(async (sql: unknown, params?: unknown) => {
     const q = String(sql)
+    // Population scopée filiale (`e.legal_entity_id = $5`) : comme PostgreSQL,
+    // seuls les employés de CETTE filiale reviennent — un salarié sans filiale
+    // n'apparaît que dans la population non scopée.
+    if (q.includes('.employees') && /e\.legal_entity_id = \$5/.test(q)) {
+      const le = (params as unknown[] | undefined)?.[4]
+      return { rows: opts.employees.filter((e) => e.legal_entity_id === le) }
+    }
     if (q.includes('platform.tenants'))            return { rows: [opts.tenant] }
     if (q.includes('.legal_entities'))             return { rows: opts.legalEntityRows ?? [] }
     if (q.includes('.variable_elements'))          return { rows: [] }

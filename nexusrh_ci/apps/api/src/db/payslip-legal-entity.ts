@@ -96,12 +96,21 @@ export function employeesWithoutLegalEntity<T extends PayslipEmployeeRef>(
   return employees.filter((e) => !e.legal_entity_id)
 }
 
-/** Refus d'un lot de paie qui contient des salariés sans filiale. */
-export function payslipWithoutLegalEntityError(employees: readonly PayslipEmployeeRef[]): string {
+/**
+ * Refus d'un lot de paie qui contient des salariés sans filiale. `hiddenCount` :
+ * salariés concernés hors du périmètre RH de l'appelant (comptés, jamais nommés).
+ */
+export function payslipWithoutLegalEntityError(
+  employees: readonly PayslipEmployeeRef[], hiddenCount = 0,
+): string {
   const names = employees.slice(0, 20).map(employeeLabel)
-  const more = employees.length > names.length ? ` et ${employees.length - names.length} autre(s)` : ''
+  const total = employees.length + hiddenCount
+  const parts: string[] = []
+  if (names.length > 0) parts.push(names.join(', '))
+  if (employees.length > names.length) parts.push(`${employees.length - names.length} autre(s)`)
+  if (hiddenCount > 0) parts.push(`${hiddenCount} hors de votre périmètre`)
   return 'Ce tenant gère des filiales : un bulletin doit toujours être rattaché à une filiale. '
-    + `${employees.length} salarié(s) ne sont rattaché(s) à aucune filiale : ${names.join(', ')}${more}. `
+    + `${total} salarié(s) à payer ne sont rattaché(s) à aucune filiale : ${parts.join(', ')}. `
     + 'Rattachez-les à leur filiale depuis leur fiche, puis relancez.'
 }
 
@@ -115,4 +124,5 @@ export function importRowWithoutLegalEntityError(line: number, email: string): s
 export const PAYSLIP_LEGAL_ENTITY_WRITE_ERROR =
   "Ce tenant gère des filiales : le bulletin n'a pas pu être enregistré avec sa filiale, "
   + "la clôture est interrompue (aucun bulletin n'est écrit sans filiale). "
-  + 'Relancez la clôture ; si le problème persiste, contactez le support.'
+  + "Des bulletins ont pu être enregistrés avant l'interruption : contactez le support avant de relancer la clôture."
+

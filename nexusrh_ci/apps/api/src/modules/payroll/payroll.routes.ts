@@ -6,7 +6,7 @@ import { calculatePayrollCI, transportZoneFromCity, type AbsencePayrollInfo, typ
 import { getWorkingDays } from '../../services/payroll-absences.service.js'
 import { loadEffectiveAttendancePayrollSettings } from '../../services/attendance-payroll.service.js'
 import {
-  employeeCmu, loadPayrollPopulation, markExpensesPaid, markSettlementPaid, previousMonth, resolveEmployeeMonth, slipPaymentMethod,
+  employeeCmu, loadPayrollPopulation, loadUnattachedPayableEmployees, markExpensesPaid, markSettlementPaid, previousMonth, resolveEmployeeMonth, slipPaymentMethod,
 } from '../../services/final-payslip.service.js'
 import { resolvePayrollContext } from '../../services/payroll-context-resolver.js'
 import { VARIABLE_ELEMENTS_SQL, treatmentFromRows, type VariableElementRow } from '../../services/payroll-variable-elements.js'
@@ -452,15 +452,21 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
       if (await countEmployeesOutOfScope(schema, emps.rows.map(e => e.id), await requestHrScope(request, 'e')) > 0) {
         return reply.status(409).send({ error: SHARED_PERIOD_ERROR })
       }
-      // Tenant à filiales : aucun bulletin sans filiale. La population est déjà
-      // scopée à la filiale demandée ; contrôle de défense en profondeur AVANT
-      // toute écriture (les INSERT ne sont pas transactionnels).
-      const orphans = employeesWithoutLegalEntity(tenant.has_subsidiaries, emps.rows)
-      if (orphans.length > 0) {
-        return reply.status(409).send({
-          error: payslipWithoutLegalEntityError(orphans),
-          employeesWithoutLegalEntity: orphans.map(e => e.id),
-        })
+      // Tenant à filiales : aucun bulletin sans filiale, contrôlé AVANT toute
+      // écriture (les INSERT ne sont pas transactionnels). La population étant
+      // scopée à la filiale, un salarié sans filiale n'y figure pas — il ne
+      // serait payé par AUCUNE clôture : on le cherche dans la population non
+      // scopée du mois et on bloque avec la liste des salariés à rattacher.
+      if (tenant.has_subsidiaries) {
+        const unattached = await loadUnattachedPayableEmployees(schema, month, await requestHrScope(request, 'e'))
+        const orphans = [...employeesWithoutLegalEntity(true, emps.rows), ...unattached.visible]
+          .filter((e, i, all) => all.findIndex(x => x.id === e.id) === i)
+        if (orphans.length + unattached.hiddenCount > 0) {
+          return reply.status(409).send({
+            error: payslipWithoutLegalEntityError(orphans, unattached.hiddenCount),
+            employeesWithoutLegalEntity: orphans.map(e => e.id),
+          })
+        }
       }
       const { year, monthNum } = parsed
       const workingDaysMonth = getWorkingDays(year, monthNum)

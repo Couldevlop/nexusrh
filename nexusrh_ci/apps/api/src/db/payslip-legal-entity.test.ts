@@ -16,6 +16,7 @@ import {
   payslipWithoutLegalEntityError, PAYSLIP_LEGAL_ENTITY_WRITE_ERROR,
 } from './payslip-legal-entity.js'
 import { ensureTenantSchema } from '../utils/schema-migrations.js'
+import { loadUnattachedPayableEmployees } from '../services/final-payslip.service.js'
 
 const S = 'tenant_sotra'
 const sql = payslipLegalEntityBackfillSql(S).replace(/\s+/g, ' ')
@@ -112,8 +113,15 @@ describe('Garde-fous — bulletin jamais sans filiale dans un tenant à filiales
     const many = Array.from({ length: 25 }, (_, i) => ({ id: `x${i}`, first_name: 'S', last_name: `${i}`, legal_entity_id: null }))
     const msg = payslipWithoutLegalEntityError(many)
     expect(msg).toContain('25 salarié(s)')
-    expect(msg).toContain('et 5 autre(s)')
+    expect(msg).toContain('5 autre(s)')
     expect(msg).not.toContain('S 24')
+  })
+
+  it('périmètre RH : les salariés hors périmètre sont comptés, jamais nommés', () => {
+    const msg = payslipWithoutLegalEntityError([{ id: 'e2', first_name: 'Yao', last_name: 'Kouassi', legal_entity_id: null }], 3)
+    expect(msg).toContain('4 salarié(s)')
+    expect(msg).toContain('Yao Kouassi, 3 hors de votre périmètre')
+    expect(payslipWithoutLegalEntityError([], 2)).toContain('2 salarié(s) à payer ne sont rattaché(s) à aucune filiale : 2 hors de votre périmètre.')
   })
 
   it("message d'import : ligne, email et action", () => {
@@ -124,5 +132,40 @@ describe('Garde-fous — bulletin jamais sans filiale dans un tenant à filiales
 
   it("message d'écriture refusée : aucun bulletin n'est écrit sans filiale", () => {
     expect(PAYSLIP_LEGAL_ENTITY_WRITE_ERROR).toContain("aucun bulletin n'est écrit sans filiale")
+  })
+})
+
+describe('Salariés payables sans filiale — population NON scopée du mois', () => {
+  const pop = [
+    { id: '11111111-1111-1111-1111-111111111111', first_name: 'Awa', last_name: 'Koné', legal_entity_id: 'le-abj' },
+    { id: '22222222-2222-2222-2222-222222222222', first_name: 'Yao', last_name: 'Kouassi', legal_entity_id: null },
+    { id: '33333333-3333-3333-3333-333333333333', first_name: 'Ama', last_name: 'Bamba', legal_entity_id: null },
+  ]
+  beforeEach(() => { queryMock.mockReset() })
+
+  it('population lue SANS filtre de filiale, seuls les sans-filiale retenus', async () => {
+    queryMock.mockResolvedValueOnce({ rows: pop })
+    const r = await loadUnattachedPayableEmployees('tenant_sotra', '2026-05', 'TRUE')
+    expect(String(queryMock.mock.calls[0]![0])).not.toMatch(/e\.legal_entity_id = \$/)
+    expect(r.visible.map((e) => e.last_name)).toEqual(['Kouassi', 'Bamba'])
+    expect(r.hiddenCount).toBe(0)
+    expect(queryMock).toHaveBeenCalledTimes(1) // périmètre ouvert : aucune requête de plus
+  })
+
+  it('périmètre RH restreint : nomme ceux du périmètre, compte les autres', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: pop })
+      .mockResolvedValueOnce({ rows: [{ id: pop[1]!.id }] })
+    const r = await loadUnattachedPayableEmployees('tenant_sotra', '2026-05', 'e.legal_entity_id IS NULL AND false')
+    expect(String(queryMock.mock.calls[1]![0])).toContain('COALESCE((e.legal_entity_id IS NULL AND false), false)')
+    expect(queryMock.mock.calls[1]![1]).toEqual([[pop[1]!.id, pop[2]!.id]])
+    expect(r.visible.map((e) => e.id)).toEqual([pop[1]!.id])
+    expect(r.hiddenCount).toBe(1)
+  })
+
+  it('aucun salarié sans filiale : rien à signaler', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [pop[0]] })
+    const r = await loadUnattachedPayableEmployees('tenant_sotra', '2026-05', 'false')
+    expect(r).toEqual({ visible: [], hiddenCount: 0 })
   })
 })
