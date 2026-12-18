@@ -26,7 +26,7 @@ import { VARIABLE_ELEMENTS_SQL, treatmentFromRows, type VariableElementRow } fro
 import { getWorkingDays } from '../../services/payroll-absences.service.js'
 import { loadEffectiveAttendancePayrollSettings } from '../../services/attendance-payroll.service.js'
 import {
-  employeeCmu, loadPayrollPopulation, markExpensesPaid, markSettlementPaid, resolveEmployeeMonth, slipPaymentMethod,
+  employeeCmu, loadPayrollPopulation, loadUnattachedPayableEmployees, markExpensesPaid, markSettlementPaid, resolveEmployeeMonth, slipPaymentMethod,
 } from '../../services/final-payslip.service.js'
 import {
   loadRafReadiness, readinessRefusalMessage, takeUnjustifiedAbsenceDays, withUnjustifiedAbsence,
@@ -39,6 +39,7 @@ import {
   requestHrScope, employeeInHrScope, legalEntityInHrScope, periodHasOutOfScopeSlips, periodVisibleToRequest, SHARED_PERIOD_ERROR,
 } from '../../utils/hr-scope.js'
 import { notifyPayrollValidators } from '../../services/payroll-validation-alerts.service.js'
+import { payslipWithoutLegalEntityError } from '../../db/payslip-legal-entity.js'
 import {
   asValidationPeriod, buildPayrollCircuitView, decideOnPayrollPeriod, describePendingPeriods, loadPayrollCircuit, loadPayrollUsers,
   loadPeriodApprovals, notifyPayrollUser, payrollDenialMessage, payrollLevelState, pendingValidationMessage,
@@ -448,6 +449,16 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
         }
 
         const month = parent.rows[0].month
+        // Aucun bulletin sans filiale : chaque déclinaison ne paie que les
+        // salariés de SA filiale, un salarié sans filiale ne serait payé par
+        // aucune. Refus AVANT de décliner, avec la liste des salariés à rattacher.
+        const unattached = await loadUnattachedPayableEmployees(schema, month, sitesScope)
+        if (unattached.visible.length + unattached.hiddenCount > 0) {
+          return reply.status(409).send({
+            error: payslipWithoutLegalEntityError(unattached.visible, unattached.hiddenCount),
+            employeesWithoutLegalEntity: unattached.visible.map(e => e.id),
+          })
+        }
         const created: unknown[] = []
         for (const s of sites) {
           const childRes = await pool.query(`
@@ -514,7 +525,12 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
           })
         }
         if (!period.legal_entity_id) {
-          return reply.status(500).send({ error: 'Période enfant sans legal_entity_id (incohérence)' })
+          // Tenant à filiales : un bulletin porte toujours sa filiale — refus
+          // explicite plutôt que des bulletins invisibles de la DISA.
+          return reply.status(409).send({
+            error: "Cette déclinaison de paie n'est rattachée à aucune filiale : aucun bulletin ne peut être généré "
+              + 'sans filiale. Renvoyez la période en préparation puis déclinez-la à nouveau vers les filiales.',
+          })
         }
         if (!(await legalEntityInHrScope(schema, period.legal_entity_id, await requestHrScope(request, 'e')))) {
           return reply.status(404).send({ error: 'Période introuvable' })

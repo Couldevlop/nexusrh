@@ -202,6 +202,7 @@ describe('POST /payroll-workflow/periods/:id/send-to-sites', () => {
       .mockResolvedValueOnce({ rows: [                                                   // legal_entities
         { id: LE_ID, raf_user_id: RAF_SUB, legislation_pack_code: null, country_code: 'CIV', name: 'Filiale CIV' },
       ] })
+      .mockResolvedValueOnce({ rows: [] })  // population non scopée : aucun salarié sans filiale
       .mockResolvedValueOnce({ rows: [{ id: CHILD }] }) // INSERT child
       .mockResolvedValueOnce({ rows: [] })              // UPDATE parent
       .mockResolvedValueOnce({ rows: [] })              // audit
@@ -214,9 +215,30 @@ describe('POST /payroll-workflow/periods/:id/send-to-sites', () => {
     expect(JSON.parse(res.body).data.sites).toHaveLength(1)
   })
 
+  it('salarié payable sans filiale → 409 nommant le salarié, AUCUNE déclinaison créée', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ month: '2024-12', status: 'draft_central' }] })
+      .mockResolvedValueOnce({ rows: [ // population non scopée du mois
+        { id: 'emp-ok', first_name: 'Awa', last_name: 'Koné', legal_entity_id: LE_ID },
+        { id: 'emp-orphelin', first_name: 'Yao', last_name: 'Kouassi', legal_entity_id: null },
+      ] })
+    const res = await app.inject({
+      method: 'POST', url: `/payroll-workflow/periods/${PARENT}/send-to-sites`,
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+      payload: { sites: [{ legalEntityId: LE_ID, rafUserId: RAF_SUB, legislationPackCode: 'CIV-2024' }] },
+    })
+    expect(res.statusCode).toBe(409)
+    const body = JSON.parse(res.body)
+    expect(body.error).toContain('Ce tenant gère des filiales')
+    expect(body.error).toContain('Yao Kouassi')
+    expect(body.employeesWithoutLegalEntity).toEqual(['emp-orphelin'])
+    expect(queryMock.mock.calls.some((c) => /INSERT INTO .*pay_periods/i.test(String(c[0])))).toBe(false)
+  })
+
   it('erreur PG foreign_key_violation (23503) → 400 mappé', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ month: '2024-12', status: 'draft_central' }] })
+      .mockResolvedValueOnce({ rows: [] })  // population non scopée : aucun salarié sans filiale
       .mockRejectedValueOnce(Object.assign(new Error('fk'), { code: '23503' })) // INSERT child rejette
     const res = await app.inject({
       method: 'POST', url: `/payroll-workflow/periods/${PARENT}/send-to-sites`,
@@ -253,14 +275,15 @@ describe('POST /payroll-workflow/periods/:id/submit-by-raf', () => {
     expect(res.statusCode).toBe(404)
   })
 
-  it('legal_entity_id null → 500 (incohérence)', async () => {
+  it('legal_entity_id null → 409, aucun bulletin généré sans filiale', async () => {
     queryMock.mockResolvedValueOnce({ rows: [periodRow({ legal_entity_id: null })] })
     const res = await app.inject({
       method: 'POST', url: `/payroll-workflow/periods/${CHILD}/submit-by-raf`,
       headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
     })
-    expect(res.statusCode).toBe(500)
-    expect(JSON.parse(res.body).error).toContain('legal_entity_id')
+    expect(res.statusCode).toBe(409)
+    expect(JSON.parse(res.body).error).toContain('aucune filiale')
+    expect(queryMock.mock.calls.some((c) => /INSERT INTO .*pay_slips/i.test(String(c[0])))).toBe(false)
   })
 
   it('filiale introuvable → 500', async () => {

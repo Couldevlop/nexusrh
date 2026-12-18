@@ -33,8 +33,17 @@ function pastMonth(offset: number): { year: number; month: number; label: string
   return { year: d.getFullYear(), month: d.getMonth() + 1, label: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` }
 }
 
-export async function seedDemoTenant(pool: Pool, schemaName: string, atRate: number): Promise<void> {
+/**
+ * `withPayslips: false` — tenant à filiales : il n'a encore aucune filiale à sa
+ * création, et un bulletin y est toujours rattaché à une filiale (sinon il est
+ * invisible de la DISA et des déclarations CNPS). Les bulletins de démo sont
+ * alors omis ; le reste du jeu de démonstration est créé.
+ */
+export async function seedDemoTenant(
+  pool: Pool, schemaName: string, atRate: number, opts: { withPayslips?: boolean } = {},
+): Promise<void> {
   const s = schemaName
+  const withPayslips = opts.withPayslips !== false
 
   // ── Départements ──
   const deptIds: Record<string, string> = {}
@@ -93,7 +102,7 @@ export async function seedDemoTenant(pool: Pool, schemaName: string, atRate: num
   // Colonnes alignées sur le schéma provisionné (cf. seed.ts) : pay_periods a
   // `month varchar(7)` (= "YYYY-MM"), pas de label/year ; pay_slips utilise
   // `period_id`, `total_cnps_sal/pat`, `its` (et non pay_period_id/income_tax).
-  for (let mo = 2; mo >= 0; mo--) {
+  for (let mo = 2; withPayslips && mo >= 0; mo--) {
     const { label } = pastMonth(mo + 1)
     const period = await pool.query(
       `INSERT INTO "${s}".pay_periods (month, status, closed_at, closed_by)

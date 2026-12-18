@@ -8,6 +8,7 @@ import { employeeNumberStatements } from '../db/employee-number.js'
 import { payrollReminderTableStatements } from '../db/payroll-reminders.js'
 import { ciCmuEmployeeColumnMigrations, ciOvertimeRuleMigrations } from '../db/payroll-rules-ci-2023.js'
 import { disaPerEntityStatements } from '../db/disa-records.js'
+import { payslipLegalEntityBackfillSql } from '../db/payslip-legal-entity.js'
 import { employeeDocumentsTableStatements } from '../db/employee-documents.js'
 import { platformRenameStatements } from '../db/platform-rename.js'
 import { contractProposalsTableStatements, contractProposalRecategorizeStatements } from '../db/contract-proposals.js'
@@ -917,6 +918,13 @@ export async function ensureTenantSchema(schemaName: string): Promise<void> {
     // Heures supplémentaires (décret n° 2024-898, art. 25) : libellés d'origine
     // des rubriques 1400 / 1500 / 1550 mis à jour, rubriques 1450 / 1520 ajoutées.
     ...ciOvertimeRuleMigrations(schemaName),
+    // ── Reprise : filiale des bulletins d'un tenant à filiales ───────────────
+    // DISA / déclarations CNPS d'une filiale ne lisent que les bulletins
+    // `legal_entity_id = <filiale>` : un bulletin sans filiale y est invisible
+    // (SOTRA : 0 salarié déclaré malgré six mois clôturés). UPDATE seul, borné
+    // aux tenants has_subsidiaries, jamais d'écrasement ni d'arbitrage d'un
+    // conflit employé/période. Placé après les ADD COLUMN legal_entity_id.
+    payslipLegalEntityBackfillSql(schemaName),
   ]
 
   for (const sql of alters) {
