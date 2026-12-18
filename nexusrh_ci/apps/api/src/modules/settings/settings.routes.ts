@@ -6,6 +6,7 @@ import { config } from '../../config.js'
 import { pool } from '../../db/pool.js'
 import bcrypt from 'bcryptjs'
 import { provisionTenantSchema } from '../../db/provisioning.js'
+import { importRowWithoutLegalEntityError } from '../../db/payslip-legal-entity.js'
 import { sendEmployeeWelcomeEmail, sendTestEmail } from '../../services/email.js'
 import { loadTenantMailById } from '../../services/tenant-mail.service.js'
 import { encrypt, decryptIfPresent, encryptIfPresent } from '@nexusrhci/shared/crypto'
@@ -2952,12 +2953,33 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             const email = get(row, 'email_employe')
             const month = get(row, 'periode')
             if (!email || !month) { skipped++; continue }
-            const emp = await pool.query(`SELECT id FROM "${schema}".employees WHERE email = $1 LIMIT 1`, [email])
+            // Forme du tenant lue avec la fiche (une seule requête par ligne) :
+            // dans un tenant à filiales, un bulletin porte TOUJOURS sa filiale.
+            const emp = await pool.query<{ id: string; legal_entity_id?: string | null; has_subsidiaries?: boolean | null }>(
+              `SELECT e.id, e.legal_entity_id,
+                      (SELECT t.has_subsidiaries FROM platform.tenants t WHERE t.schema_name = $2 LIMIT 1) AS has_subsidiaries
+                 FROM "${schema}".employees e WHERE e.email = $1 LIMIT 1`,
+              [email, schema],
+            )
             if (!emp.rows[0]) { skipped++; errors.push(`Ligne ${i + 2}: ${email} introuvable`); continue }
+            const hasSubsidiaries = emp.rows[0].has_subsidiaries === true
+            const slipLegalEntityId = hasSubsidiaries ? (emp.rows[0].legal_entity_id ?? null) : null
+            if (hasSubsidiaries && !slipLegalEntityId) {
+              skipped++; errors.push(importRowWithoutLegalEntityError(i + 2, email)); continue
+            }
             const ex = await pool.query(`SELECT id FROM "${schema}".pay_slips WHERE employee_id = $1 AND month = $2`, [emp.rows[0].id, month])
             if (ex.rows[0]) { skipped++; continue }
             let periodId: string
-            const per = await pool.query(`SELECT id FROM "${schema}".pay_periods WHERE month = $1 LIMIT 1`, [month])
+            // Tenant à filiales : période de la filiale du salarié, sinon période
+            // globale du mois (sans filiale) — jamais celle d'une autre filiale.
+            const per = hasSubsidiaries
+              ? await pool.query(
+                `SELECT id FROM "${schema}".pay_periods
+                  WHERE month = $1 AND (legal_entity_id = $2 OR legal_entity_id IS NULL)
+                  ORDER BY (legal_entity_id IS NULL), created_at LIMIT 1`,
+                [month, slipLegalEntityId],
+              )
+              : await pool.query(`SELECT id FROM "${schema}".pay_periods WHERE month = $1 LIMIT 1`, [month])
             if (per.rows[0]) { periodId = per.rows[0].id }
             else {
               const np = await pool.query(`INSERT INTO "${schema}".pay_periods (month, status) VALUES ($1,'closed') RETURNING id`, [month])
@@ -2976,8 +2998,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
                 INSERT INTO "${schema}".pay_slips
                   (employee_id, period_id, month, base_salary, gross_salary,
                    total_cnps_sal, its, total_deductions, net_payable, employer_cost,
-                   currency, status)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'generated')
+                   currency, status, legal_entity_id)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'generated',$12)
               `, [
                 emp.rows[0].id, periodId, month,
                 // Le modèle ne porte qu'un salaire : il sert de base et de brut.
@@ -2988,6 +3010,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
                 parseInt(get(row, 'net_paye')) || 0,
                 parseInt(get(row, 'cout_employeur')) || 0,
                 await tenantCurrency(schema),
+                // NULL en mono-entité ; filiale du salarié dans un tenant à filiales.
+                slipLegalEntityId,
               ])
               inserted++
             } catch (e) { errors.push(`Ligne ${i + 2}: ${(e as Error).message}`); skipped++ }
