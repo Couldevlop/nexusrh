@@ -514,7 +514,12 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
           })
         }
         if (!period.legal_entity_id) {
-          return reply.status(500).send({ error: 'Période enfant sans legal_entity_id (incohérence)' })
+          // Tenant à filiales : un bulletin porte toujours sa filiale — refus
+          // explicite plutôt que des bulletins invisibles de la DISA.
+          return reply.status(409).send({
+            error: "Cette déclinaison de paie n'est rattachée à aucune filiale : aucun bulletin ne peut être généré "
+              + 'sans filiale. Renvoyez la période en préparation puis déclinez-la à nouveau vers les filiales.',
+          })
         }
         if (!(await legalEntityInHrScope(schema, period.legal_entity_id, await requestHrScope(request, 'e')))) {
           return reply.status(404).send({ error: 'Période introuvable' })

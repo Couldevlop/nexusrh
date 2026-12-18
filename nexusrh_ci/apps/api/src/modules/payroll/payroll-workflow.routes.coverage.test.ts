@@ -253,14 +253,15 @@ describe('POST /payroll-workflow/periods/:id/submit-by-raf', () => {
     expect(res.statusCode).toBe(404)
   })
 
-  it('legal_entity_id null → 500 (incohérence)', async () => {
+  it('legal_entity_id null → 409, aucun bulletin généré sans filiale', async () => {
     queryMock.mockResolvedValueOnce({ rows: [periodRow({ legal_entity_id: null })] })
     const res = await app.inject({
       method: 'POST', url: `/payroll-workflow/periods/${CHILD}/submit-by-raf`,
       headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
     })
-    expect(res.statusCode).toBe(500)
-    expect(JSON.parse(res.body).error).toContain('legal_entity_id')
+    expect(res.statusCode).toBe(409)
+    expect(JSON.parse(res.body).error).toContain('aucune filiale')
+    expect(queryMock.mock.calls.some((c) => /INSERT INTO .*pay_slips/i.test(String(c[0])))).toBe(false)
   })
 
   it('filiale introuvable → 500', async () => {
