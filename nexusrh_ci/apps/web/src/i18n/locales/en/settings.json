@@ -18,7 +18,8 @@
     "connectivity": "Connectivity",
     "mobileMoney": "Mobile Money",
     "interviewSim": "Interview simulations",
-    "employeeFields": "Custom fields"
+    "employeeFields": "Custom fields",
+    "billing": "Subscription and invoices"
   },
   "roles": {
     "admin": "Administrator",
@@ -941,6 +942,45 @@
       "label": "Each category needs a label.",
       "key": "Invalid key: lowercase letters, digits and _, starting with a letter.",
       "duplicate": "Two categories share the same key."
+    }
+  },
+  "billing": {
+    "loading": "Loading…",
+    "loadFailed": "Unable to load.",
+    "disabled": "Billing is not enabled for your account.",
+    "offer": "Plan",
+    "period": "Period",
+    "employeesCounted": "Employees counted",
+    "nextDue": "Next due date",
+    "balance": "Balance due",
+    "tier": "tier {{n}}",
+    "plan": {
+      "trial": "Trial",
+      "starter": "Starter",
+      "business": "Business",
+      "enterprise": "Enterprise",
+      "public_sector": "Public sector"
+    },
+    "bankTitle": "Bank details (payment by transfer)",
+    "bankName": "Bank",
+    "accountHolder": "Account holder",
+    "referenceHint": "Quote the invoice number ({{reference}}) as the reference of your transfer.",
+    "invoicesTitle": "Invoices",
+    "empty": "No invoices.",
+    "pdf": "PDF",
+    "pdfFailed": "Unable to download the PDF.",
+    "col": {
+      "number": "Number",
+      "period": "Period",
+      "dueDate": "Due date",
+      "amount": "Amount",
+      "paid": "Paid",
+      "status": "Status"
+    },
+    "status": {
+      "due": "Due",
+      "paid": "Paid",
+      "cancelled": "Cancelled"
     }
   }
 }

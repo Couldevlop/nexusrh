@@ -61,5 +61,13 @@
     "inDays_one": "Votre mot de passe expire dans {{count}} jour.",
     "cta": "Changer mon mot de passe",
     "expired": "Votre mot de passe a expiré. Changez-le maintenant : votre prochaine connexion sera refusée sans cela."
+  },
+  "billing": {
+    "dueSoon": "Facture {{number}} à régler avant le {{date}}.",
+    "overdue": "Facture {{number}} en retard : échéance dépassée le {{date}}.",
+    "locked": "Compte en lecture seule — facture {{number}} impayée.",
+    "lockedNoInvoice": "Compte en lecture seule — abonnement impayé.",
+    "cta": "Voir mes factures",
+    "readOnlyToast": "Compte en lecture seule : modification impossible."
   }
 }

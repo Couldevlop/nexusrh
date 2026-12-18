@@ -14,6 +14,7 @@ import {
 import MfaSettingsPage from './MfaSettingsPage'
 import ConnectivityTab from './ConnectivityTab'
 import MobileMoneyTab from './MobileMoneyTab'
+import BillingTab from './BillingTab'
 import PayslipBuilder from './PayslipBuilder'
 import EmployeeFieldsTab from './EmployeeFieldsTab'
 import TerminationRulesCard from './TerminationRulesCard'
@@ -118,6 +119,7 @@ const TABS = [
   { id: 'connectivity',  labelKey: 'tabs.connectivity',  icon: Plug },
   { id: 'mobile-money',  labelKey: 'tabs.mobileMoney',    icon: Smartphone },
   { id: 'interview-sim', labelKey: 'tabs.interviewSim',  icon: Mic },
+  { id: 'billing',       labelKey: 'tabs.billing',        icon: Receipt },
 ] as const
 type TabId = typeof TABS[number]['id']
 
@@ -135,9 +137,11 @@ const TAB_MODULE: Partial<Record<TabId, ModuleKey>> = {
 export default function SettingsPage() {
   const { t } = useTranslation('settings')
   const qc = useQueryClient()
-  const { tenantConfig } = useAuthStore()
+  const { tenantConfig, user } = useAuthStore()
   // Onglets réellement accessibles à ce tenant (modules désactivés retirés).
   const visibleTabs = TABS.filter(({ id }) => {
+    // Abonnement et factures : admin du tenant seulement (l'API répond 403 sinon).
+    if (id === 'billing' && user?.role !== 'admin') return false
     const moduleKey = TAB_MODULE[id]
     return !moduleKey || isModuleEnabled(tenantConfig, moduleKey)
   })
@@ -187,6 +191,7 @@ export default function SettingsPage() {
       {tab === 'ai'            && <AiTab qc={qc} />}
       {tab === 'connectivity'  && <ConnectivityTab />}
       {tab === 'mobile-money'  && <MobileMoneyTab qc={qc} />}
+      {tab === 'billing'       && <BillingTab />}
       {tab === 'interview-sim' && <InterviewSimTab qc={qc} />}
     </div>
   )
