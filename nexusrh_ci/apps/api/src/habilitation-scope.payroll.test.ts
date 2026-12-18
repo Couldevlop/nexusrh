@@ -158,7 +158,7 @@ beforeEach(() => {
     }
     // Lot CNPS : bulletins agrégés par employé
     if (sql.includes('SUM(COALESCE(ps.total_cnps_sal,0))')) {
-      return { rows: [{ employee_id: EMP, first_name: 'A', last_name: 'B', gross_salary: '1', total_cnps_sal: '1', total_cnps_pat: '1' }], rowCount: 1 }
+      return { rows: [{ employee_id: EMP, first_name: 'A', last_name: 'B', gross_salary: '1', total_cnps_sal: '1', total_cnps_pat: '1', closed_slips: '1' }], rowCount: 1 }
     }
     return { rows: [], rowCount: 0 }
   })
