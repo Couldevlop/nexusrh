@@ -31,7 +31,9 @@
  *    compris, hors remboursements de frais (ligne 6000, hors brut) et hors
  *    CMU. La part EXONÉRÉE de la prime de transport est incluse dans le brut
  *    mais exclue des colonnes soumises (le moteur n'en met que l'excédent
- *    dans l'assiette) — interprétation retenue, à revoir ici seulement.
+ *    dans l'assiette) — interprétation retenue, à revoir ici seulement. Les
+ *    indemnités maternité / AT versées par l'employeur (lignes 1700 / 1900)
+ *    font aussi partie de `gross_salary`, donc du brut déclaré.
  *  - Bulletins importés (sans lignes 2000/3100) : assiette recalculée mois par
  *    mois = min(brut, plafond du pack législatif) ; plafond ≤ 0 = pas de
  *    plafond (même règle que le moteur). Le nombre de bulletins recalculés est

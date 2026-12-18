@@ -133,7 +133,7 @@ describe('CnpsPage — validateur pré-DSN multi-filiales', () => {
     getMock.mockImplementation((url: string) => {
       if (url === '/settings/legal-entities') return Promise.resolve({ data: { data: ENTITIES } })
       if (url.startsWith('/cnps/validate/')) {
-        return Promise.reject({ response: { data: { error: 'Filiale introuvable ou inactive' } } })
+        return Promise.reject(Object.assign(new Error('api'), { response: { data: { error: 'Filiale introuvable ou inactive' } } }))
       }
       return Promise.resolve({ data: { data: [], totals: {} } })
     })
@@ -199,7 +199,7 @@ describe('CnpsPage — NEVA / RNS / DISA scopés sur la filiale', () => {
     const base = getMock.getMockImplementation()!
     getMock.mockImplementation((url: string, opts?: unknown) => {
       if (url.endsWith('/neva')) {
-        return Promise.reject({ response: { data: new Blob([JSON.stringify({ error: 'Cette déclaration n\'a pas été générée pour la filiale « SOTRA Abidjan »' })]) } })
+        return Promise.reject(Object.assign(new Error('api'), { response: { data: new Blob([JSON.stringify({ error: 'Cette déclaration n\'a pas été générée pour la filiale « SOTRA Abidjan »' })]) } }))
       }
       return base(url, opts)
     })

@@ -40,7 +40,7 @@ async function apiErrorMessage(e: unknown, fallback: string): Promise<string> {
             // « [object ArrayBuffer] » au lieu d'échouer. Le test de type dit
             // ce que la lecture garantit réellement.
             reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
-            reader.onerror = () => reject(reader.error)
+            reader.onerror = () => reject(reader.error ?? new Error('Lecture de la réponse impossible'))
             reader.readAsText(data)
           })
       const parsed = JSON.parse(text) as { error?: unknown }
@@ -143,7 +143,7 @@ export default function CnpsPage() {
         scopedEntityId ? { ...period, legalEntityId: scopedEntityId } : period)
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['cnps-declarations'] })
+      void queryClient.invalidateQueries({ queryKey: ['cnps-declarations'] })
       setValidation(null)
     },
   })
