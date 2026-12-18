@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./application-retention": {
+      "types": "./dist/application-retention.d.ts",
+      "default": "./dist/application-retention.js"
+    },
     "./billing": {
       "types": "./dist/billing.d.ts",
       "default": "./dist/billing.js"

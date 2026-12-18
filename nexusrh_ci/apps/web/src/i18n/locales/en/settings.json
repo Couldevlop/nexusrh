@@ -982,5 +982,18 @@
       "paid": "Paid",
       "cancelled": "Cancelled"
     }
+  },
+  "recruitmentPrivacy": {
+    "title": "Applications and personal data",
+    "intro_one": "Unsuccessful applications (rejected, or for a closed job) are erased automatically, CV included, after this period. Default: {{count}} month. CI law No. 2013-450.",
+    "intro_other": "Unsuccessful applications (rejected, or for a closed job) are erased automatically, CV included, after this period. Default: {{count}} months. CI law No. 2013-450.",
+    "retention": "Retention period (months)",
+    "retentionHint": "Between {{min}} and {{max}} months. A hired application is never erased.",
+    "contact": "Candidates’ personal data contact",
+    "contactHint": "Shown in the careers page notice so candidates can exercise their rights.",
+    "save": "Save",
+    "resetDefault_one": "Reset to default ({{count}} month)",
+    "resetDefault_other": "Reset to default ({{count}} months)",
+    "saved": "Setting saved."
   }
 }

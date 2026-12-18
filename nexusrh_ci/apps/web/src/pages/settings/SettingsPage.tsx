@@ -20,6 +20,7 @@ import PayslipBuilder from './PayslipBuilder'
 import EmployeeFieldsTab from './EmployeeFieldsTab'
 import TerminationRulesCard from './TerminationRulesCard'
 import LeavePolicyCard from './LeavePolicyCard'
+import RecruitmentPrivacyCard from './RecruitmentPrivacyCard'
 import InterimsCard from './InterimsCard'
 import { lireFichierImport, extensionAcceptee, IMPORT_ACCEPT_ATTR, ImportFileError, type ImportTable } from './import-file'
 import ProfessionalCategoriesCard from './ProfessionalCategoriesCard'
@@ -385,6 +386,9 @@ function LegislationTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
 
       {/* Sorties : catégories de motifs de départ (liste du tenant) */}
       <DepartureReasonsCard qc={qc} />
+
+      {/* Candidatures : durée de conservation + contact (loi CI 2013-450) */}
+      <RecruitmentPrivacyCard qc={qc} />
     </div>
   )
 }
