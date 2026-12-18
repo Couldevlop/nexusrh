@@ -7,7 +7,8 @@
 Le système calcule, émet, envoie et relance les factures. Le geste quotidien du super_admin est un seul :
 **pointer les virements reçus**. Tout le reste (activation, prix, corrections) est occasionnel.
 
-Montants en **FCFA entiers**, **sans TVA** (mention « TVA non applicable » par défaut, modifiable),
+Tarification **annuelle, payée avant la consommation** : chaque facture est émise avant la période qu'elle couvre et
+son échéance est le premier jour de cette période. Montants en **FCFA entiers**, **sans TVA** (mention « TVA non applicable » par défaut, modifiable),
 paiement **par virement bancaire uniquement**.
 
 ---

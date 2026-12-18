@@ -312,7 +312,7 @@ est appliqué à la lecture.
 ### Facturation des abonnements (`/platform/billing`, `/billing/*`)
 
 **Principe** : le système calcule, émet, envoie et relance ; le super_admin ne fait qu'un geste, **pointer le virement reçu**.
-Tarif **annuel** par offre (Starter ≤ 30 salariés, Business ≤ 150, Entreprise au-delà, découpée en paliers **151–500 / 501–1 000 / 1 001+**,
+Tarif **annuel, payé avant la consommation** (facture émise avant la période, échéance = premier jour de la période) par offre (Starter ≤ 30 salariés, Business ≤ 150, Entreprise au-delà, découpée en paliers **151–500 / 501–1 000 / 1 001+**,
 bornes et prix éditables) ; Secteur public = offre attribuée à la main, jamais reclassée. Un **prix négocié** par abonnement prime sur la grille.
 Les prix sont **vides par défaut** (« Sur devis ») : tant qu'un prix n'est pas renseigné, aucune facture n'est émise et une alerte est levée.
 Salariés comptés : `COUNT(*)` des salariés actifs (`is_active = true AND deleted_at IS NULL`) du tenant, une fois par jour.
@@ -465,14 +465,20 @@ LoginPage : logo tenant centré + couleur primaire sur le bouton + mention ville
 
 ## PLANS & TARIFICATION (FCFA)
 
+**Tarification annuelle, payée avant la consommation** : chaque offre a un **prix annuel forfaitaire**
+(pas de prix au mois ni par salarié), facturé avant le début de la période et payable d'avance par virement,
+en FCFA, **sans TVA**. Option trimestrielle : quatre échéances payées chacune avant leur trimestre, majorées
+(5 % par défaut). Les prix sont publiés par le super_admin (Paramètres → Offres publiques) ; tant qu'un prix
+n'est pas publié, l'offre s'affiche « Sur devis ».
+
 ```
-Plan                Périmètre                          Tarif indicatif
-──────────────────────────────────────────────────────────────────────────────
-Trial               30j gratuit · 10 users · 20 sal.   0 FCFA
-Starter             30 sal. · Paie + Congés + Portail  < 70 000 FCFA/mois TTC
-Business            150 sal. · Tous modules + IA + ATS < 10 000 FCFA/sal/mois
-Enterprise          150+ sal. · SLA premium + multi-sites Sur devis
-Secteur Public/ONG  Tarif préférentiel · OHADA inclus   Sur convention
+Plan                Périmètre                              Tarif (annuel, payé d'avance)
+──────────────────────────────────────────────────────────────────────────────────────
+Essai               30 j gratuit · 10 users · 20 sal.      0 FCFA
+Starter             ≤ 30 sal. · Paie + Congés + Portail    Prix annuel publié (Sur devis sinon)
+Business            ≤ 150 sal. · Tous modules + IA + ATS   Prix annuel publié (Sur devis sinon)
+Entreprise          151+ sal., par paliers · SLA premium   Prix annuel par palier (Sur devis sinon)
+Secteur Public/ONG  Tarif préférentiel · OHADA inclus      Prix annuel fixe, sur convention
 
 Toutes les offres incluent :
   → CNPS & ITS natifs mis à jour automatiquement
@@ -482,9 +488,7 @@ Toutes les offres incluent :
   → Accès API REST documentée
 ```
 
-> Grille **commerciale indicative** (mensuelle, TTC). La facturation réellement émise par la plateforme
-> suit d'autres règles : prix **annuel** par offre saisi par le super_admin (vide par défaut, « Sur devis »),
-> trimestriel majoré en option, **sans TVA**, virement uniquement — voir § Facturation des abonnements.
-> Toute mise en cohérence des montants ci-dessus est une décision commerciale.
+> Fonctionnement de la facturation (émission, rappels, lecture seule en cas d'impayé) : § Facturation des
+> abonnements et `docs/GUIDE-FACTURATION.md`.
 
 > `PLAN_DEFAULTS` (maxUsers/maxEmployees par plan) est dans le cœur `CLAUDE.md`.

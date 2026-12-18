@@ -313,7 +313,7 @@ La plateforme facture elle-même les entreprises clientes : le super_admin ne fa
 | **admin du tenant** | **Paramètres → Abonnement et factures** | Voit son offre, sa période, ses salariés comptés, son solde, les coordonnées bancaires et télécharge ses factures PDF. |
 | Tous les utilisateurs | Bandeau | Échéance proche ou dépassée (admin seul), compte **en lecture seule** (tous). |
 
-- Tarif **annuel** par offre (Starter ≤ 30, Business ≤ 150, Entreprise par paliers, Secteur public), ou **trimestriel** majoré ; prix **vides par défaut** (« Sur devis ») : aucune facture tant qu'un prix manque.
+- Tarif **annuel, payé d'avance** (facture émise avant la période, échéance = premier jour de la période) par offre (Starter ≤ 30, Business ≤ 150, Entreprise par paliers, Secteur public), ou **trimestriel** majoré ; prix **vides par défaut** (« Sur devis ») : aucune facture tant qu'un prix manque.
 - **FCFA entiers, sans TVA** (mention paramétrable), **virement uniquement**, référence `NX-AAAA-NNNN` en libellé.
 - Job worker `billing-daily` (06:00 Abidjan, `BILLING_DAILY_CRON`) : émission 30 j avant l'échéance, rappels J-7 / J / J+7, **lecture seule** à J+15 (`402 { billingLocked: true }` sur les écritures, consultation, exports, DISA et e-CNPS toujours permis).
 - Tenants existants et tenants créés par un cabinet : **non facturés** par défaut.
