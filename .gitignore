@@ -28,3 +28,11 @@ COMPTES-DEMO.md
 .credentials-local.md
 **/.credentials-local.md
 **/*.credentials-local.md
+# Documentation et documents commerciaux : locaux uniquement, jamais sur le dépôt
+# public (décision du 18/12/2026). Les fichiers restent sur le poste.
+/*.docx
+/*.xlsx
+/*.pptx
+/*.pdf
+/generate_*.py
+/docs/
