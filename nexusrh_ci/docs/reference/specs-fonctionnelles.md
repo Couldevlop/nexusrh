@@ -280,6 +280,7 @@ est appliqué à la lecture.
 /platform/tenants/:id/users  ← Utilisateurs tenant
 /platform/logs               ← Logs d'activité
 /platform/settings           ← Paramètres globaux
+/platform/billing            ← Facturation des abonnements (super_admin)
 ```
 
 ### Wizard création tenant (3 étapes)
@@ -307,6 +308,45 @@ est appliqué à la lecture.
   f. INSERT types absences CI (CP, Maladie, Maternité, Paternité, Deuil, Sans solde)
   g. Email d'invitation (Nodemailer) + tempPassword retourné dans la réponse
 ```
+
+### Facturation des abonnements (`/platform/billing`, `/billing/*`)
+
+**Principe** : le système calcule, émet, envoie et relance ; le super_admin ne fait qu'un geste, **pointer le virement reçu**.
+Tarif **annuel** par offre (Starter ≤ 30 salariés, Business ≤ 150, Entreprise au-delà, découpée en paliers **151–500 / 501–1 000 / 1 001+**,
+bornes et prix éditables) ; Secteur public = offre attribuée à la main, jamais reclassée. Un **prix négocié** par abonnement prime sur la grille.
+Les prix sont **vides par défaut** (« Sur devis ») : tant qu'un prix n'est pas renseigné, aucune facture n'est émise et une alerte est levée.
+Salariés comptés : `COUNT(*)` des salariés `status = 'active'` du tenant, une fois par jour.
+
+**Écran super_admin** (`PlatformBilling.tsx`) : abonnements (activation, offre, cycle, e-mail de facturation, prix négocié), factures
+(pointage d'un paiement avec date, montant, note ; avoir ; PDF), alertes (résolution), réglages (identité vendeur, RCCM, compte contribuable,
+banque/RIB/IBAN/SWIFT, mention fiscale, délais, majoration trimestrielle). Côté client : onglet **Abonnement et factures** des paramètres
+(`BillingTab.tsx`, `admin` du tenant uniquement) et bandeau `BillingBanner.tsx` (avertissement à J-7, bandeau rouge permanent en lecture seule).
+
+**Cycle de vie d'une facture** (numérotation `NX-AAAA-NNNN`, année d'émission, séquence continue sans trou ; avoirs `AV-AAAA-NNNN`) :
+
+| Étape | Règle (défaut paramétrable) |
+|---|---|
+| Émission | 30 j avant l'échéance ; 15 j avant `trial_ends_at` pour la 1re facture d'un essai ; échéance = date anniversaire |
+| Trimestriel | 4 échéances, chacune émise 30 j avant son trimestre, majoration 5 % |
+| Dépassement de tranche | facture `upgrade` au prorata des jours restants ; reclassement à la baisse seulement au renouvellement |
+| Rappels e-mail | émission, puis J-7, J, J+7 (par seuil atteint, jamais en double) ; SMTP plateforme |
+| Lecture seule | échéance + 15 j ; **dès l'échéance** pour la 1re facture d'un essai |
+| Paiement | partiel accepté (la facture reste due jusqu'au solde) ; paiement d'une facture annulée ou d'un avoir → `409` |
+| Correction | **avoir** (annule la facture, refusé si un paiement existe), puis **réémission** (`/subscriptions/:id/reissue`) |
+
+Une facture émise est immuable. **Aucune TVA** (mention `TVA non applicable` par défaut), **virement bancaire uniquement** ; la référence
+`NX-AAAA-NNNN` est à reporter dans le libellé du virement. Job `billing-daily` du worker : **06:00 Africa/Abidjan** (`BILLING_DAILY_CRON`),
+idempotent (rejouable sans doublon de facture ni d'e-mail) ; il envoie aussi un récapitulatif quotidien des alertes ouvertes aux super_admin.
+
+**Lecture seule** (`billing-lock.service.ts`, hook `onRequest`) : `GET`/`HEAD`/`OPTIONS` toujours permis (consultation et exports : bulletins,
+DISA, CNPS), plus une liste blanche de `POST` de lecture (IA, simulations, aperçus) ; toute autre écriture → `402 { billingLocked: true }`.
+Restent ouverts : `/auth/*`, `/platform/*`, `/public/*`, `/billing/*`, `/agency/*`. Le hors-ligne (503) prime. Statut mis en cache 30 s par instance.
+**Déblocage** : pointage du solde, avoir sur la facture impayée, ou désactivation de la facturation de l'abonnement (traçé `billing.unlock`).
+
+**Périmètre** : les tenants existants sont **exemptés** (`billing_enabled = false`) ; le super_admin active la facturation entreprise par
+entreprise (période démarrant le jour de l'activation, jamais rétroactive). Tenants créés par le super_admin : facturation activée ;
+tenants créés par un cabinet : désactivée. Toute action (émission, envoi, avoir, pointage, changement d'offre, verrouillage,
+déverrouillage) est tracée à l'audit plateforme. Conception complète : `docs/superpowers/specs/2026-12-17-facturation-abonnements-design.md`.
 
 ---
 

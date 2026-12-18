@@ -79,6 +79,17 @@ schema "tenant_<slug>" ← toutes les tables RH d'un client (isolées), ex. tena
 
 **Tables `platform`** : `tenants` (slug, name, planType `trial|starter|business|enterprise|public_sector`, status, schemaName, maxUsers, maxEmployees, primaryColor, secondaryColor, logoUrl, sector, city, trialEndsAt, `enabled_modules` jsonb, `manager_scope` `direct|hierarchy`, `employee_contract_access`, `manager_contract_upload`…), `platform_users` (super_admin), `tenant_invitations`, tables des cabinets (`agency_*`).
 
+**Facturation des abonnements** (toutes dans `platform`, créées par `ensurePlatformSchema` dans `schema-migrations.ts`) :
+`subscriptions` (1 ligne par tenant : `billing_enabled`, offre, période, cycle annuel|trimestriel, `state` pending|active|locked),
+`invoices` (factures `NX-AAAA-NNNN` et avoirs `AV-AAAA-NNNN`, PDF en `bytea`), `invoice_payments`, `invoice_counters` (séquence par type et année),
+`billing_notices` (rappels envoyés), `billing_alerts`, `enterprise_tiers` (paliers Entreprise) ; `billing_digest_runs` est créée par le worker.
+Montants en FCFA entiers, **sans TVA** (mention `TVA non applicable` paramétrable), paiement **par virement uniquement**.
+Les prix annuels (offres + paliers) sont **vides par défaut** : une facture n'est émise que si le prix est renseigné (sinon alerte).
+Tenants existants et tenants créés par un cabinet : `billing_enabled = false` ; créés par le super_admin : `true`.
+Émission 30 j avant l'échéance (15 j avant la fin d'essai), rappels J-7 / J / J+7, **lecture seule** à J+15 (dès l'échéance pour la 1re facture d'un essai) :
+`402 { billingLocked: true }` sur les écritures, `GET`/exports jamais bloqués. Déblocage = pointage du solde, avoir, ou facturation désactivée.
+Job `billing-daily` du worker : 06:00 Africa/Abidjan (`BILLING_DAILY_CRON`). Détail → `docs/reference/specs-fonctionnelles.md` § Facturation.
+
 **Tables par tenant** : socle `users, employees, departments, legal_entities, contracts, payroll_rules, pay_periods, pay_slips, variable_elements, absence_types, absence_balances, absences, recruitment_jobs, applications, trainings, training_sessions, training_enrollments, expense_reports, expense_lines, career_skills, employee_skills, evaluations, hr_events, employee_documents, employee_photos, notifications, audit_log, refresh_tokens, workflow_configs, mobile_money_payments, cnps_declarations, disa_records` — plus les tables des modules du cycle de vie des talents et de la conformité (`disciplinary_actions`, `offboarding_*`, enquêtes de climat, `succession_plans/_candidates`, `job_profiles`, `competency_framework`, `employee_competencies`, `mobility_requests`, sessions de calibrage, classification, signature, habilitations, badgeuse, simulations d'entretien…).
 
 > **La liste des tables n'est PAS la source de vérité** : chaque module crée les siennes dans
@@ -400,6 +411,7 @@ Support NexusRH : WhatsApp +225 07 49 43 92 03 (wa.me/2250749439203) · waopron@
 | Jours fériés CI | `packages/shared/src/ci-holidays.ts` |
 | Chiffrement + rotation | `packages/shared/src/crypto.ts` |
 | Schémas tenants | `apps/api/src/db/provisioning.ts`, `apps/api/src/utils/schema-migrations.ts` |
+| Facturation | `packages/shared/src/billing.ts` (calculs purs), `apps/api/src/modules/billing/`, `apps/api/src/services/billing-lock.service.ts` (lecture seule), `apps/worker/src/jobs/billing-daily.ts` (job quotidien) |
 
 ---
 
