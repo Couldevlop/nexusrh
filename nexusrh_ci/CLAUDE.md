@@ -89,6 +89,12 @@ Tenants existants et tenants créés par un cabinet : `billing_enabled = false` 
 Émission 30 j avant l'échéance (15 j avant la fin d'essai), rappels J-7 / J / J+7, **lecture seule** à J+15 (dès l'échéance pour la 1re facture d'un essai) :
 `402 { billingLocked: true }` sur les écritures, `GET`/exports jamais bloqués. Déblocage = pointage du solde, avoir, ou facturation désactivée.
 Job `billing-daily` du worker : 06:00 Africa/Abidjan (`BILLING_DAILY_CRON`). Détail → `docs/reference/specs-fonctionnelles.md` § Facturation.
+Salariés comptés : `is_active = true AND deleted_at IS NULL` (la colonne `employees.status` n'existe pas).
+Première facture = `firstInvoiceSchedule` (shared, partagée API/worker) : essai déjà échu → période dès le jour même, échéance + délai de grâce (jamais antidatée).
+En lecture seule, `POST /cnps/disa/generate` et `/cnps/declarations/generate` restent permis (obligations légales du client).
+Abonnement facturable resté `pending` hors essai → alerte `pending_activation`. `409` : suppression d'un tenant qui a des factures ;
+changement du nombre/des bornes des paliers Entreprise tant qu'un abonnement Entreprise facturé est `active|locked` (prix modifiables).
+Mode opératoire super_admin → `docs/GUIDE-FACTURATION.md`.
 
 **Tables par tenant** : socle `users, employees, departments, legal_entities, contracts, payroll_rules, pay_periods, pay_slips, variable_elements, absence_types, absence_balances, absences, recruitment_jobs, applications, trainings, training_sessions, training_enrollments, expense_reports, expense_lines, career_skills, employee_skills, evaluations, hr_events, employee_documents, employee_photos, notifications, audit_log, refresh_tokens, workflow_configs, mobile_money_payments, cnps_declarations, disa_records` — plus les tables des modules du cycle de vie des talents et de la conformité (`disciplinary_actions`, `offboarding_*`, enquêtes de climat, `succession_plans/_candidates`, `job_profiles`, `competency_framework`, `employee_competencies`, `mobility_requests`, sessions de calibrage, classification, signature, habilitations, badgeuse, simulations d'entretien…).
 
@@ -398,6 +404,7 @@ Support NexusRH : WhatsApp +225 07 49 43 92 03 (wa.me/2250749439203) · waopron@
 | `docs/reference/env-example.md` | Variables d'environnement (DB, chiffrement, IA, SMTP, Mobile Money, recherche) |
 | `docs/MAINTENANCE.md` | Opérations : reset des mots de passe démo, re-seed, migration des schémas tenants, **rotation de `ENCRYPTION_KEY` à deux clés**, expiration des mots de passe, garde-fous de déploiement, veille réglementaire |
 | `docs/GUIDE-CABINET-RECRUTEMENT.md` | Cabinet de recrutement (acteur multi-tenant, re-scoping de token) |
+| `docs/GUIDE-FACTURATION.md` | Facturation des abonnements — mode opératoire super_admin (réglages, activation, pointage, avoirs, alertes) |
 | `docs/referentiel-paie-afrique.md` | Référentiel paie Afrique (packs multi-pays) |
 
 **Sources de vérité dans le code** (à préférer à toute documentation) :

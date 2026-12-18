@@ -348,7 +348,7 @@ Restent ouverts : `/auth/*`, `/platform/*`, `/public/*`, `/billing/*`, `/agency/
 **Périmètre** : les tenants existants sont **exemptés** (`billing_enabled = false`) ; le super_admin active la facturation entreprise par
 entreprise (période démarrant le jour de l'activation, jamais rétroactive). Tenants créés par le super_admin : facturation activée ;
 tenants créés par un cabinet : désactivée. Toute action (émission, envoi, avoir, pointage, changement d'offre, verrouillage,
-déverrouillage) est tracée à l'audit plateforme. Conception complète : `docs/superpowers/specs/2026-12-17-facturation-abonnements-design.md`.
+déverrouillage) est tracée à l'audit plateforme. Conception complète : `docs/superpowers/specs/2026-12-17-facturation-abonnements-design.md` · mode opératoire super_admin : `docs/GUIDE-FACTURATION.md`.
 
 **Règles d'exploitation à connaître** :
 - **Première facture** (`firstInvoiceSchedule`, partagée par `/activate` et le worker) : essai en cours → période et échéance à la fin

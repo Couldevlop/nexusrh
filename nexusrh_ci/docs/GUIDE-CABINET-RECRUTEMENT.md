@@ -107,6 +107,12 @@ CNPS 2024 (retraite, prestations familiales, AT par secteur), ITS/DGI (barème 2
 5. **Créez ou faites rattacher vos entreprises clientes**.
 6. Sélectionnez un client et commencez : employés, offres, paie…
 
+> **Facturation de l'abonnement NexusRH.** Une entreprise créée par votre cabinet n'est **pas
+> facturée** automatiquement par la plateforme (facturation désactivée à la création). Si OpenLab active un jour la facturation directe
+> d'un de vos clients et qu'une facture reste impayée, ce client passe en **lecture seule** : vous
+> pouvez encore consulter, exporter et générer DISA et e-CNPS, mais plus modifier. Un bandeau rouge
+> le signale ; votre sortie de session (retour à la liste des clients) fonctionne toujours.
+
 > **Mot de passe à renouveler périodiquement.** Un bandeau vous avertit à 7, 2 puis 1 jour de
 > l'échéance, et un rappel vous est envoyé par e-mail. Passé ce délai, la connexion ne mène plus
 > qu'à la page de changement de mot de passe : ce n'est pas une panne. Après le changement, vous

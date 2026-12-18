@@ -86,6 +86,7 @@ fichier qui n'a **pas pu** être analysé est **refusé** (échec-fermé).
 | `AI_LOCAL_API_URL` | Modèle local de **dernier recours** : il ne passe jamais devant une clé qui fonctionne. Vide = repli désactivé. |
 | `AI_LOCAL_ALLOWED_HOSTS` | Anti-SSRF : hôtes internes déclarés par l'exploitant. L'hôte d'`AI_LOCAL_API_URL` y est joint d'office. Un tenant ne peut pas faire pointer l'IA vers un serveur à lui. |
 | `MEILISEARCH_URL` / `MEILI_INDEX_DROIT_CI` | Recherche du référentiel juridique. **PostgreSQL reste la source de vérité** : l'index peut être vide, en retard ou absent sans perte de donnée. Peupler via `POST /referentiels/reindex` (super_admin). |
+| `BILLING_DAILY_CRON` | Lue par le **worker** (pas par `config.ts`) : heure du job `billing-daily` (facturation des abonnements : émission, rappels, lecture seule, récapitulatif des alertes). Défaut `0 6 * * *`, **fuseau `Africa/Abidjan`** imposé par le code. Le job est idempotent : le relancer ne duplique ni facture ni e-mail. Les délais (émission, rappels, grâce) ne se règlent **pas** ici mais dans l'écran Facturation du super_admin. Les autres `*_CRON` du worker (`PASSWORD_EXPIRY_CRON`, `HABILITATIONS_DAILY_CRON`, `ATTENDANCE_CRON`…) suivent le même modèle, voir `apps/worker/src/index.ts`. |
 | `SEED_*` | Mots de passe des comptes de démo (défauts fonctionnels dans `seed.ts`). Valeurs réelles → `.credentials-local.md`, fichier **local, non versionné**. |
 
 ---

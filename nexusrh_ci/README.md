@@ -32,7 +32,8 @@ Propulsé par **Claude AI** (Anthropic)
 ## Modules
 
 29 modules activables **par tenant** (`platform.tenants.enabled_modules`). Tous actifs par
-défaut sauf la **vue DG 360°**, opt-in par le super_admin. Un module désactivé renvoie
+défaut sauf trois, opt-in par le super_admin : la **vue DG 360°** (`dg_view`), la **badgeuse**
+(`attendance`) et les **simulations d'entretien** (`interview_sim`). Un module désactivé renvoie
 `403 { moduleDisabled: true }` côté API et disparaît de la sidebar.
 Source de vérité : `apps/api/src/services/tenant-modules.service.ts`.
 
@@ -299,6 +300,25 @@ Menu **Paramètres → Connectivité** (admin tenant) pour interfacer NexusRH à
 | **Connecteurs REST génériques** | Brancher une API tierce (base URL + auth Bearer/Basic/clé). | Secret **chiffré AES-256**, bouton « Tester », **anti-SSRF**. |
 
 Émission d'événements **non bloquante** (best-effort, ne casse jamais le flux RH). Tables tenant : `integration_webhooks`, `integration_api_keys`, `integration_connectors`, `webhook_deliveries`.
+
+---
+
+## Facturation des abonnements
+
+La plateforme facture elle-même les entreprises clientes : le super_admin ne fait qu'un geste, **pointer le virement reçu**.
+
+| Acteur | Écran | Ce qu'il fait |
+| --- | --- | --- |
+| **super_admin** | **Facturation** (`/platform/billing`) | Active la facturation par client, fixe offre / cycle / prix négocié, pointe les virements, émet les avoirs, traite les alertes, règle identité, banque et délais. Prix des offres et paliers : **Paramètres → Offres publiques**. |
+| **admin du tenant** | **Paramètres → Abonnement et factures** | Voit son offre, sa période, ses salariés comptés, son solde, les coordonnées bancaires et télécharge ses factures PDF. |
+| Tous les utilisateurs | Bandeau | Échéance proche ou dépassée (admin seul), compte **en lecture seule** (tous). |
+
+- Tarif **annuel** par offre (Starter ≤ 30, Business ≤ 150, Entreprise par paliers, Secteur public), ou **trimestriel** majoré ; prix **vides par défaut** (« Sur devis ») : aucune facture tant qu'un prix manque.
+- **FCFA entiers, sans TVA** (mention paramétrable), **virement uniquement**, référence `NX-AAAA-NNNN` en libellé.
+- Job worker `billing-daily` (06:00 Abidjan, `BILLING_DAILY_CRON`) : émission 30 j avant l'échéance, rappels J-7 / J / J+7, **lecture seule** à J+15 (`402 { billingLocked: true }` sur les écritures, consultation, exports, DISA et e-CNPS toujours permis).
+- Tenants existants et tenants créés par un cabinet : **non facturés** par défaut.
+
+Mode opératoire → [`docs/GUIDE-FACTURATION.md`](docs/GUIDE-FACTURATION.md) · règles → `docs/reference/specs-fonctionnelles.md` § Facturation.
 
 ---
 
