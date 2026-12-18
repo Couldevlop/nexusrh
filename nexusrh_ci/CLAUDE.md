@@ -405,6 +405,7 @@ Support NexusRH : WhatsApp +225 07 49 43 92 03 (wa.me/2250749439203) · waopron@
 | `docs/MAINTENANCE.md` | Opérations : reset des mots de passe démo, re-seed, migration des schémas tenants, **rotation de `ENCRYPTION_KEY` à deux clés**, expiration des mots de passe, garde-fous de déploiement, veille réglementaire |
 | `docs/GUIDE-CABINET-RECRUTEMENT.md` | Cabinet de recrutement (acteur multi-tenant, re-scoping de token) |
 | `docs/GUIDE-FACTURATION.md` | Facturation des abonnements — mode opératoire super_admin (réglages, activation, pointage, avoirs, alertes) |
+| `docs/revue/` | Guides de revue manuelle du code par PR (`.md` source + `.docx` opérationnel régénéré par `python docs/revue/md_to_docx.py <fichier.md>`) |
 | `docs/referentiel-paie-afrique.md` | Référentiel paie Afrique (packs multi-pays) |
 
 **Sources de vérité dans le code** (à préférer à toute documentation) :
