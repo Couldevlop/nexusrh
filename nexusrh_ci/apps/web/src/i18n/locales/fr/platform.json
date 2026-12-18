@@ -12,7 +12,7 @@
     "superAdmin": "Super Admin",
     "logout": "Déconnexion",
     "billing": "Facturation",
-    "leads": "Demandes et inscriptions"
+    "leads": "Demandes et partenaires"
   },
   "common": {
     "loading": "Chargement...",
@@ -1023,5 +1023,49 @@
         "lockGraceDays": "Délai avant lecture seule (jours)"
       }
     }
+  },
+  "leads": {
+    "title": "Demandes et partenaires",
+    "subtitle": "Demandes de démonstration reçues par la vitrine et codes partenaires à rattacher aux tenants que vous créez.",
+    "tabs": {
+      "demos": "Démos",
+      "codes": "Codes partenaires"
+    },
+    "empty": "Aucune donnée pour le moment.",
+    "loadError": "Chargement impossible.",
+    "cols": {
+      "date": "Date",
+      "company": "Société",
+      "contact": "Contact",
+      "headcount": "Effectif",
+      "plan": "Offre",
+      "contacted": "Contacté",
+      "message": "Message",
+      "code": "Code",
+      "label": "Libellé",
+      "owner": "Rattachement",
+      "usage": "Tenants rattachés",
+      "active": "Actif"
+    },
+    "markContacted": "Marquer contacté",
+    "unmarkContacted": "Annuler",
+    "contactedOn": "Contacté le {{date}}",
+    "freeReferrer": "Apporteur libre",
+    "newCode": "Nouveau code partenaire",
+    "fields": {
+      "code": "Code (lettres, chiffres, tirets)",
+      "label": "Libellé",
+      "agency": "Cabinet",
+      "noAgency": "Aucun (apporteur libre)",
+      "referrerName": "Nom de l'apporteur",
+      "referrerEmail": "E-mail de l'apporteur"
+    },
+    "create": "Créer le code",
+    "created": "Code créé.",
+    "createError": "Création impossible (code déjà pris ou champs invalides).",
+    "activate": "Activer",
+    "deactivate": "Désactiver",
+    "updateError": "Mise à jour impossible.",
+    "noCommission": "Aucune commission n'est calculée à ce stade : le code sert à attribuer un tenant à un cabinet ou à un apporteur. Il se choisit à la création du tenant ou sur sa fiche."
   }
 }

@@ -83,7 +83,6 @@ const PREFIX: Record<string, string> = {
   'payroll/ci-2023-impact.routes.ts': '/payroll',
   'recruitment/funnel-stats.routes.ts': '/recruitment',
   'public/demo.routes.ts': '/public/demo',
-  'public/signup.routes.ts': '/public/signup',
   // Habilitations RH : quatre plugins montés sur le MÊME préfixe
   // (structure / fiches / délégations / piste d'audit), cf. app.ts.
   'habilitations/structure.routes.ts': '/habilitations',

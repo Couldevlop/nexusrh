@@ -330,7 +330,6 @@ La plateforme facture elle-même les entreprises clientes : le super_admin ne fa
 - Job worker `billing-daily` (06:00 Abidjan, `BILLING_DAILY_CRON`) : émission 30 j avant l'échéance, rappels J-7 / J / J+7, **lecture seule** à J+15 (`402 { billingLocked: true }` sur les écritures, consultation, exports, DISA et e-CNPS toujours permis).
 - Tenants existants et tenants créés par un cabinet : **non facturés** par défaut.
 - **Vitrine publique** : la page d'accueil (sans connexion) affiche les offres lues par `GET /public/plans` — **toujours « Sur devis »** : aucun prix n'est publié, ceux de `plan_offers` ne servent qu'à la facturation — et le formulaire « Demander une démo » (`POST /public/demo/request`, protégé par `GET /public/demo/captcha`) transmet l'offre choisie.
-- **Inscription en ligne (essai 30 j)** : `/inscription` → `POST /public/signup/request` (captcha, consentements, code partenaire facultatif, lien de vérification à usage unique de 24 h) puis `/inscription/confirmer` → `POST /public/signup/confirm` (mot de passe choisi, tenant `trial` facturable créé à ce moment seulement). Interrupteur « Inscriptions ouvertes » des réglages plateforme. Suivi super_admin : `/platform/leads` (inscriptions, démos, codes partenaires).
 
 Mode opératoire → [`docs/GUIDE-FACTURATION.md`](docs/GUIDE-FACTURATION.md) · règles → `docs/reference/specs-fonctionnelles.md` § Facturation.
 

@@ -12,7 +12,7 @@
     "superAdmin": "Super Admin",
     "logout": "Log out",
     "billing": "Billing",
-    "leads": "Requests and sign-ups"
+    "leads": "Requests and partners"
   },
   "common": {
     "loading": "Loading...",
@@ -1023,5 +1023,49 @@
         "lockGraceDays": "Delay before read-only (days)"
       }
     }
+  },
+  "leads": {
+    "title": "Requests and partners",
+    "subtitle": "Demo requests received through the website and partner codes to attach to the tenants you create.",
+    "tabs": {
+      "demos": "Demos",
+      "codes": "Partner codes"
+    },
+    "empty": "Nothing yet.",
+    "loadError": "Loading failed.",
+    "cols": {
+      "date": "Date",
+      "company": "Company",
+      "contact": "Contact",
+      "headcount": "Headcount",
+      "plan": "Plan",
+      "contacted": "Contacted",
+      "message": "Message",
+      "code": "Code",
+      "label": "Label",
+      "owner": "Owner",
+      "usage": "Attached tenants",
+      "active": "Active"
+    },
+    "markContacted": "Mark contacted",
+    "unmarkContacted": "Undo",
+    "contactedOn": "Contacted on {{date}}",
+    "freeReferrer": "Independent referrer",
+    "newCode": "New partner code",
+    "fields": {
+      "code": "Code (letters, digits, dashes)",
+      "label": "Label",
+      "agency": "Firm",
+      "noAgency": "None (independent referrer)",
+      "referrerName": "Referrer name",
+      "referrerEmail": "Referrer email"
+    },
+    "create": "Create code",
+    "created": "Code created.",
+    "createError": "Creation failed (code already taken or invalid fields).",
+    "activate": "Activate",
+    "deactivate": "Deactivate",
+    "updateError": "Update failed.",
+    "noCommission": "No commission is computed at this stage: the code attributes a tenant to a firm or a referrer. Choose it when creating the tenant or on its page."
   }
 }

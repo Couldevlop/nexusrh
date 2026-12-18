@@ -63,7 +63,6 @@ import { referentielsRoutes } from './modules/referentiels/referentiels.routes.j
 import agencyRoutes       from './modules/agency/agency.routes.js'
 import { brandRoutes, publicBrandRoutes } from './modules/platform/brand.routes.js'
 import demoRoutes from './modules/public/demo.routes.js'
-import signupRoutes from './modules/public/signup.routes.js'
 import { publicPlansRoutes, planOffersAdminRoutes } from './modules/platform/plan-offers.routes.js'
 import { billingAdminRoutes } from './modules/billing/billing-admin.routes.js'
 import { leadsRoutes } from './modules/platform/leads.routes.js'
@@ -466,7 +465,6 @@ export async function buildApp() {
   await fastify.register(billingTenantRoutes, { prefix: '/billing' })
   await fastify.register(publicBrandRoutes,  { prefix: '/public/brand' })
   await fastify.register(demoRoutes,          { prefix: '/public/demo' })
-  await fastify.register(signupRoutes,        { prefix: '/public/signup' })
   await fastify.register(publicPlansRoutes,   { prefix: '/public/plans' })
   await fastify.register(integrationsRoutes, { prefix: '/integrations' })
   await fastify.register(onboardingRoutes,   { prefix: '/onboarding' })

@@ -89,18 +89,6 @@ export interface CreateTenantOptions {
    * facture son client lui-même, la plateforme n'émet rien.
    */
   billingEnabled?: boolean
-  /**
-   * Empreinte bcrypt du mot de passe CHOISI par l'admin (inscription en ligne).
-   * Absent → mot de passe temporaire généré puis envoyé par l'email de bienvenue
-   * (comportement historique, inchangé).
-   */
-  adminPasswordHash?: string
-  /**
-   * Envoi de l'email de bienvenue (défaut : true). L'inscription en ligne passe
-   * false : l'utilisateur a déjà choisi son mot de passe, rien ne doit partir
-   * avec un secret en clair.
-   */
-  sendWelcomeEmail?: boolean
   /** Logger non bloquant pour les étapes best-effort (démo, email). */
   logger?: { warn: (obj: unknown, msg?: string) => void }
 }
@@ -112,8 +100,7 @@ export interface CreateTenantResult {
   name: string
   planType: string
   adminEmail: string
-  /** Null quand l'admin a choisi son mot de passe (`adminPasswordHash`). */
-  tempPassword: string | null
+  tempPassword: string
 }
 
 /** Levée quand le slug est déjà pris → le caller renvoie 409. */
@@ -190,9 +177,7 @@ export async function createTenantWithSchema(
   const schemaPreexisted = (await pool.query(
     `SELECT 1 FROM information_schema.schemata WHERE schema_name = $1`, [schemaName],
   )).rows.length > 0
-  const tempPassword = opts.adminPasswordHash
-    ? null
-    : `CI_${randomBytes(6).toString('base64url').toUpperCase()}!`
+  const tempPassword = `CI_${randomBytes(6).toString('base64url').toUpperCase()}!`
   try {
     // 2. Provisionner le schéma
     await provisionTenantSchema(schemaName)
@@ -202,7 +187,7 @@ export async function createTenantWithSchema(
     await seedAbsenceTypesCI(schemaName)
 
     // 4. Créer l'admin
-    const passwordHash = opts.adminPasswordHash ?? await bcrypt.hash(tempPassword ?? '', 12)
+    const passwordHash = await bcrypt.hash(tempPassword, 12)
     await pool.query(
       `INSERT INTO "${schemaName}".users
          (email, password_hash, first_name, last_name, role, is_active)
@@ -241,10 +226,7 @@ export async function createTenantWithSchema(
   }
 
   // 6. Email de bienvenue (non bloquant). Expéditeur cabinet si fourni, sinon
-  // OpenLab par défaut. Jamais quand l'admin a choisi son mot de passe.
-  if (opts.sendWelcomeEmail === false || tempPassword === null) {
-    return { id: tenantId, slug, schemaName, name: input.name, planType, adminEmail: input.adminEmail, tempPassword }
-  }
+  // OpenLab par défaut.
   const from = opts.sender?.email
     ? `${opts.sender.name ? `${opts.sender.name} ` : ''}<${opts.sender.email}>`
     : null

@@ -1,18 +1,18 @@
 /**
- * « Demandes et inscriptions » — écran super_admin (préfixe /platform/leads).
+ * « Demandes et partenaires » — écran super_admin (préfixe /platform/leads).
  *
- * Demandes de démonstration (déjà conservées dans `platform.demo_requests`),
- * inscriptions en ligne (`platform.signup_requests`) et codes partenaires
- * (`platform.partner_codes`). Tout est réservé au super_admin (A01) ; chaque
- * écriture est tracée (A09). Aucune commission n'est calculée ici : le code
- * partenaire n'est qu'une attribution, préparée pour l'étape 3.
+ * Demandes de démonstration (déjà conservées dans `platform.demo_requests`) et
+ * codes partenaires (`platform.partner_codes`). Il n'y a pas d'inscription
+ * publique : le super_admin crée lui-même les tenants et leur rattache un code.
+ * Tout est réservé au super_admin (A01) ; chaque écriture est tracée (A09).
+ * Aucune commission n'est calculée ici : le code n'est qu'une attribution.
  */
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { pool } from '../../db/pool.js'
 import { auditPlatform } from '../../utils/audit-log.js'
 import { ensurePlatformSchema } from '../../utils/schema-migrations.js'
-import { normalizePartnerCode, signupDisplayStatus } from '../../services/signup.service.js'
+import { normalizePartnerCode } from '../../services/partner-codes.service.js'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const idParams = z.object({ id: z.string().regex(UUID_RE) }).strict()
@@ -38,54 +38,8 @@ const patchCodeBody = z.object({
 
 const FAILED = { error: 'Opération impossible pour le moment.' }
 
-interface SignupDbRow {
-  id: string; company: string; country_code: string; city: string; headcount: string
-  first_name: string; last_name: string; email: string; phone: string | null; plan: string | null
-  partner_code_raw: string | null; partner_code: string | null; partner_label: string | null
-  status: string; expires_at: string; tenant_id: string | null; tenant_slug: string | null
-  created_at: string; confirmed_at: string | null; contacted_at: string | null
-}
-
 export const leadsRoutes: FastifyPluginAsync = async (fastify) => {
   const superAdmin = { preHandler: [fastify.authorize('super_admin')] }
-
-  fastify.get('/signups', {
-    ...superAdmin,
-    schema: { tags: ['platform'], summary: 'Inscriptions en ligne (essais)' },
-    handler: async (request, reply) => {
-      const q = listQuery.safeParse(request.query ?? {})
-      if (!q.success) return reply.status(400).send({ error: 'Paramètres invalides' })
-      try {
-        await ensurePlatformSchema()
-        const res = await pool.query<SignupDbRow>(
-          `SELECT s.id, s.company, s.country_code, s.city, s.headcount, s.first_name, s.last_name,
-                  s.email, s.phone, s.plan, s.partner_code_raw, pc.code AS partner_code, pc.label AS partner_label,
-                  s.status, s.expires_at, s.tenant_id, t.slug AS tenant_slug,
-                  s.created_at, s.confirmed_at, s.contacted_at
-             FROM platform.signup_requests s
-             LEFT JOIN platform.partner_codes pc ON pc.id = s.partner_code_id
-             LEFT JOIN platform.tenants t ON t.id = s.tenant_id
-            ORDER BY s.created_at DESC
-            LIMIT $1`,
-          [q.data.limit ?? 200],
-        )
-        const now = new Date()
-        return reply.send({
-          data: res.rows.map(r => ({
-            id: r.id, company: r.company, countryCode: r.country_code, city: r.city, headcount: r.headcount,
-            firstName: r.first_name, lastName: r.last_name, email: r.email, phone: r.phone, plan: r.plan,
-            partnerCodeRaw: r.partner_code_raw, partnerCode: r.partner_code, partnerLabel: r.partner_label,
-            status: signupDisplayStatus(r.status, r.expires_at, now),
-            tenantId: r.tenant_id, tenantSlug: r.tenant_slug,
-            createdAt: r.created_at, confirmedAt: r.confirmed_at, contactedAt: r.contacted_at,
-          })),
-        })
-      } catch (err) {
-        request.log.error({ err }, 'leads: lecture des inscriptions impossible')
-        return reply.status(500).send(FAILED)
-      }
-    },
-  })
 
   fastify.get('/demos', {
     ...superAdmin,
@@ -118,8 +72,8 @@ export const leadsRoutes: FastifyPluginAsync = async (fastify) => {
     },
   })
 
-  /** Marque (ou démarque) une demande comme « contactée ». Gestionnaire partagé par deux routes littérales. */
-  const contactedHandler = (table: 'signup_requests' | 'demo_requests', entity: string) =>
+  /** Marque (ou démarque) une demande de démo comme « contactée ». */
+  const contactedHandler = (table: 'demo_requests', entity: string) =>
     async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> => {
       const p = idParams.safeParse(request.params)
       const b = contactedBody.safeParse(request.body)
@@ -146,11 +100,6 @@ export const leadsRoutes: FastifyPluginAsync = async (fastify) => {
       }
     }
 
-  fastify.patch('/signups/:id', {
-    ...superAdmin,
-    schema: { tags: ['platform'], summary: 'Marquer une inscription contactée' },
-    handler: contactedHandler('signup_requests', 'signup_request'),
-  })
   fastify.patch('/demos/:id', {
     ...superAdmin,
     schema: { tags: ['platform'], summary: 'Marquer une demande de démo contactée' },
@@ -166,12 +115,11 @@ export const leadsRoutes: FastifyPluginAsync = async (fastify) => {
         const res = await pool.query<{
           id: string; code: string; label: string; agency_id: string | null; agency_name: string | null
           referrer_name: string | null; referrer_email: string | null; is_active: boolean
-          created_at: string; tenants_count: string; signups_count: string
+          created_at: string; tenants_count: string
         }>(
           `SELECT pc.id, pc.code, pc.label, pc.agency_id, a.name AS agency_name,
                   pc.referrer_name, pc.referrer_email, pc.is_active, pc.created_at,
-                  (SELECT count(*) FROM platform.tenants t WHERE t.partner_code_id = pc.id) AS tenants_count,
-                  (SELECT count(*) FROM platform.signup_requests s WHERE s.partner_code_id = pc.id) AS signups_count
+                  (SELECT count(*) FROM platform.tenants t WHERE t.partner_code_id = pc.id) AS tenants_count
              FROM platform.partner_codes pc
              LEFT JOIN platform.agencies a ON a.id = pc.agency_id
             ORDER BY pc.created_at DESC`,
@@ -180,7 +128,7 @@ export const leadsRoutes: FastifyPluginAsync = async (fastify) => {
           data: res.rows.map(r => ({
             id: r.id, code: r.code, label: r.label, agencyId: r.agency_id, agencyName: r.agency_name,
             referrerName: r.referrer_name, referrerEmail: r.referrer_email, isActive: r.is_active,
-            createdAt: r.created_at, tenantsCount: Number(r.tenants_count), signupsCount: Number(r.signups_count),
+            createdAt: r.created_at, tenantsCount: Number(r.tenants_count),
           })),
         })
       } catch (err) {

@@ -1,5 +1,5 @@
 /**
- * « Demandes et inscriptions » (/platform/leads) — super_admin uniquement.
+ * « Demandes et partenaires » (/platform/leads) — super_admin uniquement.
  */
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
@@ -61,9 +61,9 @@ const h = (role: string) => ({ authorization: `Bearer ${tok(role)}` })
 
 describe('RBAC', () => {
   it.each([
-    ['GET', '/platform/leads/signups'], ['GET', '/platform/leads/demos'], ['GET', '/platform/leads/partner-codes'],
+    ['GET', '/platform/leads/demos'], ['GET', '/platform/leads/partner-codes'],
     ['POST', '/platform/leads/partner-codes'], ['PATCH', `/platform/leads/partner-codes/${ID}`],
-    ['PATCH', `/platform/leads/signups/${ID}`], ['PATCH', `/platform/leads/demos/${ID}`],
+    ['PATCH', `/platform/leads/demos/${ID}`],
   ])('%s %s : 401 sans jeton, 403 pour un admin de tenant', async (method, url) => {
     const m = method as 'GET' | 'POST' | 'PATCH'
     expect((await app.inject({ method: m, url, payload: method === 'GET' ? undefined : {} })).statusCode).toBe(401)
@@ -72,34 +72,26 @@ describe('RBAC', () => {
   })
 })
 
-describe('GET /signups', () => {
-  it('statut affiché calculé : en attente expirée = abandonnée ; code partenaire brut et résolu', async () => {
-    const past = new Date(Date.now() - 3600_000).toISOString()
-    const future = new Date(Date.now() + 3600_000).toISOString()
-    const base = {
-      company: 'ACME', country_code: 'CIV', city: 'Abidjan', headcount: '1-20', first_name: 'A', last_name: 'B',
-      email: 'a@acme.ci', phone: null, plan: 'starter', partner_code_raw: 'CAB-01', partner_code: 'CAB-01',
-      partner_label: 'Cabinet', tenant_id: null, tenant_slug: null, created_at: past, confirmed_at: null, contacted_at: null,
-    }
-    queryMock.mockResolvedValueOnce({ rows: [
-      { ...base, id: '1', status: 'pending', expires_at: future },
-      { ...base, id: '2', status: 'pending', expires_at: past },
-      { ...base, id: '3', status: 'created', expires_at: past, tenant_id: 't', tenant_slug: 'acme' },
-    ] })
-    const res = await app.inject({ method: 'GET', url: '/platform/leads/signups', headers: h('super_admin') })
-    expect(res.statusCode).toBe(200)
-    const body = JSON.parse(res.body) as { data: Array<{ status: string; partnerCode: string; tenantSlug: string | null }> }
-    expect(body.data.map(d => d.status)).toEqual(['email_pending', 'abandoned', 'created'])
-    expect(body.data[2]!.tenantSlug).toBe('acme')
-    // Ni jeton ni empreinte ne sortent.
-    expect(res.body).not.toContain('token')
+describe('Routes d’inscription retirées', () => {
+  it('aucune route /signups n’est exposée (pas d’inscription publique)', async () => {
+    expect((await app.inject({ method: 'GET', url: '/platform/leads/signups', headers: h('super_admin') })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'PATCH', url: `/platform/leads/signups/${ID}`, headers: h('super_admin'), payload: { contacted: true } })).statusCode).toBe(404)
   })
+})
 
-  it('erreur base → 500 générique', async () => {
+describe('GET /demos', () => {
+  it('liste les demandes de démo, erreur base → 500 générique', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{
+      id: ID, full_name: 'Awa Koné', company: 'ACME', email: 'a@acme.ci', phone: null, headcount: '21-50',
+      message: null, plan: 'business', created_at: '2026-12-18T10:00:00Z', contacted_at: null,
+    }] })
+    const ok = await app.inject({ method: 'GET', url: '/platform/leads/demos', headers: h('super_admin') })
+    expect(ok.statusCode).toBe(200)
+    expect(JSON.parse(ok.body).data[0]).toMatchObject({ id: ID, fullName: 'Awa Koné', company: 'ACME', contactedAt: null })
     queryMock.mockRejectedValueOnce(new Error('relation x does not exist'))
-    const res = await app.inject({ method: 'GET', url: '/platform/leads/signups', headers: h('super_admin') })
-    expect(res.statusCode).toBe(500)
-    expect(res.body).not.toContain('relation')
+    const ko = await app.inject({ method: 'GET', url: '/platform/leads/demos', headers: h('super_admin') })
+    expect(ko.statusCode).toBe(500)
+    expect(ko.body).not.toContain('relation')
   })
 })
 
@@ -112,10 +104,10 @@ describe('PATCH contacté', () => {
     expect(queryMock.mock.calls[0]![1]).toEqual([ID, true, 'sa1'])
     expect(auditMock).toHaveBeenCalledWith(expect.objectContaining({ action: 'demo_request.contacted' }))
   })
-  it('inscription inconnue → 404 ; identifiant non UUID ou corps invalide → 400', async () => {
-    expect((await app.inject({ method: 'PATCH', url: `/platform/leads/signups/${ID}`, headers: h('super_admin'), payload: { contacted: true } })).statusCode).toBe(404)
-    expect((await app.inject({ method: 'PATCH', url: '/platform/leads/signups/abc', headers: h('super_admin'), payload: { contacted: true } })).statusCode).toBe(400)
-    expect((await app.inject({ method: 'PATCH', url: `/platform/leads/signups/${ID}`, headers: h('super_admin'), payload: { contacted: 'yes' } })).statusCode).toBe(400)
+  it('démo inconnue → 404 ; identifiant non UUID ou corps invalide → 400', async () => {
+    expect((await app.inject({ method: 'PATCH', url: `/platform/leads/demos/${ID}`, headers: h('super_admin'), payload: { contacted: true } })).statusCode).toBe(404)
+    expect((await app.inject({ method: 'PATCH', url: '/platform/leads/demos/abc', headers: h('super_admin'), payload: { contacted: true } })).statusCode).toBe(400)
+    expect((await app.inject({ method: 'PATCH', url: `/platform/leads/demos/${ID}`, headers: h('super_admin'), payload: { contacted: 'yes' } })).statusCode).toBe(400)
   })
 })
 

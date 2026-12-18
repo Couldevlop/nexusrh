@@ -1,27 +1,19 @@
 /**
- * « Demandes et inscriptions » — portail super_admin (/platform/leads).
+ * « Demandes et partenaires » — portail super_admin (/platform/leads).
  *
- * Trois onglets : inscriptions en ligne (essais), demandes de démonstration et
- * codes partenaires. Les droits sont vérifiés côté API (super_admin) ; cette
- * page n'est montée que sous PlatformGuard.
+ * Deux onglets : demandes de démonstration et codes partenaires. Il n'y a pas
+ * d'inscription publique : le super_admin crée les tenants et leur rattache un
+ * code (création ou fiche tenant). Les droits sont vérifiés côté API
+ * (super_admin) ; cette page n'est montée que sous PlatformGuard.
  */
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router-dom'
 import { Loader2 } from 'lucide-react'
 import { api } from '@/lib/api'
 
-type Tab = 'signups' | 'demos' | 'codes'
+type Tab = 'demos' | 'codes'
 
-interface Signup {
-  id: string; company: string; countryCode: string; city: string; headcount: string
-  firstName: string; lastName: string; email: string; phone: string | null; plan: string | null
-  partnerCodeRaw: string | null; partnerCode: string | null; partnerLabel: string | null
-  status: 'email_pending' | 'provisioning' | 'created' | 'rejected' | 'abandoned'
-  tenantId: string | null; tenantSlug: string | null
-  createdAt: string; confirmedAt: string | null; contactedAt: string | null
-}
 interface Demo {
   id: string; fullName: string; company: string; email: string; phone: string | null
   headcount: string | null; message: string | null; plan: string | null
@@ -30,17 +22,9 @@ interface Demo {
 interface PartnerCode {
   id: string; code: string; label: string; agencyId: string | null; agencyName: string | null
   referrerName: string | null; referrerEmail: string | null; isActive: boolean
-  tenantsCount: number; signupsCount: number
+  tenantsCount: number
 }
 interface Agency { id: string; name: string }
-
-const STATUS_STYLE: Record<Signup['status'], string> = {
-  email_pending: 'bg-amber-50 text-amber-700',
-  provisioning: 'bg-blue-50 text-blue-700',
-  created: 'bg-emerald-50 text-emerald-700',
-  rejected: 'bg-slate-100 text-slate-600',
-  abandoned: 'bg-red-50 text-red-700',
-}
 
 function fmtDate(iso: string | null, lang: string): string {
   if (!iso) return '—'
@@ -51,16 +35,11 @@ const th = 'px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide te
 const td = 'px-3 py-2 align-top text-sm text-slate-700'
 
 export default function PlatformLeads() {
-  const { t, i18n } = useTranslation('signup')
+  const { t, i18n } = useTranslation('platform')
   const qc = useQueryClient()
-  const [tab, setTab] = useState<Tab>('signups')
+  const [tab, setTab] = useState<Tab>('demos')
   const [error, setError] = useState<string | null>(null)
 
-  const signups = useQuery({
-    queryKey: ['platform-leads-signups'],
-    queryFn: () => api.get<{ data: Signup[] }>('/platform/leads/signups').then(r => r.data.data),
-    enabled: tab === 'signups',
-  })
   const demos = useQuery({
     queryKey: ['platform-leads-demos'],
     queryFn: () => api.get<{ data: Demo[] }>('/platform/leads/demos').then(r => r.data.data),
@@ -78,11 +57,11 @@ export default function PlatformLeads() {
   })
 
   const contacted = useMutation({
-    mutationFn: (v: { kind: 'signups' | 'demos'; id: string; contacted: boolean }) =>
-      api.patch(`/platform/leads/${v.kind}/${v.id}`, { contacted: v.contacted }),
-    onSuccess: (_r, v) => {
+    mutationFn: (v: { id: string; contacted: boolean }) =>
+      api.patch(`/platform/leads/demos/${v.id}`, { contacted: v.contacted }),
+    onSuccess: () => {
       setError(null)
-      void qc.invalidateQueries({ queryKey: [v.kind === 'signups' ? 'platform-leads-signups' : 'platform-leads-demos'] })
+      void qc.invalidateQueries({ queryKey: ['platform-leads-demos'] })
     },
     onError: () => setError(t('leads.updateError')),
   })
@@ -112,11 +91,11 @@ export default function PlatformLeads() {
 
   const lang = i18n.language ?? 'fr'
 
-  const contactedCell = (kind: 'signups' | 'demos', id: string, at: string | null) => (
+  const contactedCell = (id: string, at: string | null) => (
     <div className="flex flex-col items-start gap-1">
       {at && <span className="text-xs text-emerald-700">{t('leads.contactedOn', { date: fmtDate(at, lang) })}</span>}
       <button type="button" disabled={contacted.isPending}
-        onClick={() => contacted.mutate({ kind, id, contacted: !at })}
+        onClick={() => contacted.mutate({ id, contacted: !at })}
         className="text-xs font-semibold text-orange-700 hover:underline disabled:opacity-50">
         {at ? t('leads.unmarkContacted') : t('leads.markContacted')}
       </button>
@@ -140,7 +119,7 @@ export default function PlatformLeads() {
       </div>
 
       <div role="tablist" className="flex gap-2 border-b border-slate-200">
-        {(['signups', 'demos', 'codes'] as const).map(k => (
+        {(['demos', 'codes'] as const).map(k => (
           <button key={k} role="tab" aria-selected={tab === k} type="button" onClick={() => setTab(k)}
             className={`px-4 py-2 text-sm font-semibold ${tab === k ? 'border-b-2 border-orange-600 text-orange-700' : 'text-slate-500 hover:text-slate-800'}`}>
             {t(`leads.tabs.${k}`)}
@@ -149,44 +128,6 @@ export default function PlatformLeads() {
       </div>
 
       {error && <p role="alert" className="rounded-lg bg-red-50 px-4 py-2 text-sm text-red-700">{error}</p>}
-
-      {tab === 'signups' && (
-        <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-          {state(signups, signups.data?.length) ?? (
-            <table className="w-full">
-              <thead className="bg-slate-50"><tr>
-                <th className={th}>{t('leads.cols.date')}</th><th className={th}>{t('leads.cols.company')}</th>
-                <th className={th}>{t('leads.cols.contact')}</th><th className={th}>{t('leads.cols.country')}</th>
-                <th className={th}>{t('leads.cols.headcount')}</th><th className={th}>{t('leads.cols.plan')}</th>
-                <th className={th}>{t('leads.cols.partner')}</th><th className={th}>{t('leads.cols.status')}</th>
-                <th className={th}>{t('leads.cols.tenant')}</th><th className={th}>{t('leads.cols.contacted')}</th>
-              </tr></thead>
-              <tbody className="divide-y divide-slate-100">
-                {signups.data?.map(s => (
-                  <tr key={s.id}>
-                    <td className={td}>{fmtDate(s.createdAt, lang)}</td>
-                    <td className={td}><span className="font-semibold">{s.company}</span><br /><span className="text-xs text-slate-500">{s.city}</span></td>
-                    <td className={td}>{s.firstName} {s.lastName}<br /><span className="text-xs text-slate-500">{s.email}{s.phone ? ` · ${s.phone}` : ''}</span></td>
-                    <td className={td}>{t(`countries.${s.countryCode}`, { defaultValue: s.countryCode })}</td>
-                    <td className={td}>{s.headcount}</td>
-                    <td className={td}>{s.plan ? t(`form.planNames.${s.plan}`, { defaultValue: s.plan }) : '—'}</td>
-                    <td className={td}>
-                      {s.partnerCode
-                        ? <><span className="font-mono">{s.partnerCode}</span><br /><span className="text-xs text-slate-500">{s.partnerLabel}</span></>
-                        : s.partnerCodeRaw
-                          ? <span className="font-mono text-slate-500">{s.partnerCodeRaw} <span className="text-xs">({t('leads.unknownCode')})</span></span>
-                          : '—'}
-                    </td>
-                    <td className={td}><span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${STATUS_STYLE[s.status]}`}>{t(`leads.status.${s.status}`)}</span></td>
-                    <td className={td}>{s.tenantId ? <Link to={`/platform/tenants/${s.tenantId}`} className="text-orange-700 hover:underline">{s.tenantSlug ?? '→'}</Link> : '—'}</td>
-                    <td className={td}>{contactedCell('signups', s.id, s.contactedAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
 
       {tab === 'demos' && (
         <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
@@ -205,9 +146,9 @@ export default function PlatformLeads() {
                     <td className={td}><span className="font-semibold">{d.company}</span></td>
                     <td className={td}>{d.fullName}<br /><span className="text-xs text-slate-500">{d.email}{d.phone ? ` · ${d.phone}` : ''}</span></td>
                     <td className={td}>{d.headcount ?? '—'}</td>
-                    <td className={td}>{d.plan ? t(`form.planNames.${d.plan}`, { defaultValue: d.plan }) : '—'}</td>
+                    <td className={td}>{d.plan ? t(`plans.${d.plan}`, { defaultValue: d.plan }) : '—'}</td>
                     <td className={`${td} max-w-xs whitespace-pre-wrap`}>{d.message ?? '—'}</td>
-                    <td className={td}>{contactedCell('demos', d.id, d.contactedAt)}</td>
+                    <td className={td}>{contactedCell(d.id, d.contactedAt)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -270,7 +211,7 @@ export default function PlatformLeads() {
                         {c.agencyName ?? t('leads.freeReferrer')}
                         {(c.referrerName || c.referrerEmail) && <><br /><span className="text-xs text-slate-500">{[c.referrerName, c.referrerEmail].filter(Boolean).join(' · ')}</span></>}
                       </td>
-                      <td className={td}>{c.tenantsCount} / {c.signupsCount}</td>
+                      <td className={td}>{c.tenantsCount}</td>
                       <td className={td}>
                         <button type="button" disabled={toggleCode.isPending}
                           onClick={() => toggleCode.mutate({ id: c.id, isActive: !c.isActive })}
