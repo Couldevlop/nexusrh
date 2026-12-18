@@ -14,7 +14,7 @@ import { pool as rawPool } from '../../db/pool.js'
 import {
   DOCUMENT_TYPES, canSend, canCancel, canDelete, deriveStatus, canSignatorySign,
   documentDescriptorSha256, checkIntegrity,
-  type Signatory, type RequestStatus, type SignableDescriptor, type IntegritySignatory,
+  type Signatory, type RequestStatus, type SignableDescriptor, type IntegritySignatory, type DocumentFingerprint,
 } from './signature.service.js'
 import { auditTenant } from '../../utils/audit-log.js'
 import { badRequest } from '../../utils/http-errors.js'
@@ -99,15 +99,15 @@ const DESCRIPTOR_COLUMNS = 'id, title, document_type, document_id, document_url,
  * ses octets, en base (`sha256(bytes)`, sans rapatrier le fichier) ; sinon on
  * hache le descripteur canonique de la demande.
  */
-async function currentDocumentSha256(schema: string, d: SignableDescriptor): Promise<string> {
+async function currentDocumentSha256(schema: string, d: SignableDescriptor): Promise<DocumentFingerprint> {
   if (d.document_id) {
     const f = await rawPool.query<{ sha256: string }>(
       `SELECT encode(sha256(bytes), 'hex') AS sha256 FROM "${schema}".employee_documents WHERE id = $1`,
       [d.document_id],
     )
-    if (f.rows[0]?.sha256) return f.rows[0].sha256
+    if (f.rows[0]?.sha256) return { sha256: f.rows[0].sha256, source: 'file' }
   }
-  return documentDescriptorSha256(d)
+  return { sha256: documentDescriptorSha256(d), source: 'descriptor' }
 }
 
 /**
@@ -224,7 +224,7 @@ const signatureRoutes: FastifyPluginAsync = async (fastify) => {
         `SELECT id, status, document_sha256 FROM "${schema}".signature_signatories WHERE request_id = $1 ORDER BY order_index`, [id],
       )
       const current = await currentDocumentSha256(schema, row)
-      return reply.send({ data: checkIntegrity(row.document_sha256, current, sigs.rows) })
+      return reply.send({ data: { ...checkIntegrity(row.document_sha256, current.sha256, sigs.rows), source: current.source } })
     },
   })
 
@@ -242,13 +242,13 @@ const signatureRoutes: FastifyPluginAsync = async (fastify) => {
       const cnt = await rawPool.query(`SELECT COUNT(*)::int AS n FROM "${schema}".signature_signatories WHERE request_id = $1`, [id])
       if (!canSend(row.status as RequestStatus, cnt.rows[0].n)) return badRequest(reply, 'Demande non envoyable (statut ou signataires)')
       // Empreinte figée à l'envoi : c'est la référence de toutes les signatures.
-      const documentSha256 = await currentDocumentSha256(schema, row)
+      const fp = await currentDocumentSha256(schema, row)
       await rawPool.query(
-        `UPDATE "${schema}".signature_requests SET status = 'pending', document_sha256 = $2, document_hashed_at = now(), updated_at = now() WHERE id = $1`,
-        [id, documentSha256],
+        `UPDATE "${schema}".signature_requests SET status = 'pending', document_sha256 = $2, document_hash_source = $3, document_hashed_at = now(), updated_at = now() WHERE id = $1`,
+        [id, fp.sha256, fp.source],
       )
-      audit(schema, request.user.sub, 'signature.sent', id, { documentSha256 }, request.ip ?? null)
-      return reply.send({ data: { id, status: 'pending', documentSha256 } })
+      audit(schema, request.user.sub, 'signature.sent', id, { documentSha256: fp.sha256, source: fp.source }, request.ip ?? null)
+      return reply.send({ data: { id, status: 'pending', documentSha256: fp.sha256, documentHashSource: fp.source } })
     },
   })
 
@@ -334,15 +334,16 @@ const signatureRoutes: FastifyPluginAsync = async (fastify) => {
       }
       // Intégrité : le document doit être celui qui a été envoyé. Une demande
       // envoyée avant ce contrôle n'a pas d'empreinte figée : on la fige ici.
-      const documentSha256 = await currentDocumentSha256(schema, req)
+      const fp = await currentDocumentSha256(schema, req)
+      const documentSha256 = fp.sha256
       if (req.document_sha256 && req.document_sha256 !== documentSha256) {
         audit(schema, request.user.sub, 'signature.integrity_failed', id, { expected: req.document_sha256, actual: documentSha256 }, request.ip ?? null)
         return reply.status(409).send({ error: 'Le document a été modifié depuis son envoi : signature refusée', statusCode: 409 })
       }
       if (!req.document_sha256) {
         await rawPool.query(
-          `UPDATE "${schema}".signature_requests SET document_sha256 = $2, document_hashed_at = now() WHERE id = $1 AND document_sha256 IS NULL`,
-          [id, documentSha256],
+          `UPDATE "${schema}".signature_requests SET document_sha256 = $2, document_hash_source = $3, document_hashed_at = now() WHERE id = $1 AND document_sha256 IS NULL`,
+          [id, documentSha256, fp.source],
         )
       }
       await rawPool.query(

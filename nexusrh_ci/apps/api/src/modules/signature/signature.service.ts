@@ -106,6 +106,13 @@ export function documentDescriptorSha256(d: SignableDescriptor): string {
   return createHash('sha256').update(canonical, 'utf8').digest('hex')
 }
 
+/**
+ * Empreinte calculée et ce sur quoi elle porte. `descriptor` = l'intitulé, le
+ * type, le lien et le message de la demande, PAS le contenu d'un fichier :
+ * l'écran ne doit jamais le présenter comme l'empreinte d'un PDF.
+ */
+export interface DocumentFingerprint { sha256: string; source: 'file' | 'descriptor' }
+
 export interface IntegritySignatory { id: string; status: string; document_sha256: string | null }
 
 export interface IntegrityReport {

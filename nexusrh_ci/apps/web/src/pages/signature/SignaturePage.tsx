@@ -21,7 +21,10 @@ interface SignatoryRow {
   id: string; name: string; email: string | null; status: string; order_index: number
   signed_at: string | null; ip_address: string | null; document_sha256: string | null
 }
-interface RequestDetail extends RequestRow { signatories: SignatoryRow[]; document_sha256: string | null; document_hashed_at: string | null }
+interface RequestDetail extends RequestRow {
+  signatories: SignatoryRow[]; document_sha256: string | null; document_hashed_at: string | null
+  document_hash_source: 'file' | 'descriptor' | null
+}
 /** Résultat de GET /signature/requests/:id/integrity (empreintes SHA-256). */
 interface IntegrityReport {
   intact: boolean | null
@@ -69,9 +72,9 @@ export default function SignaturePage() {
   })
 
   const refresh = () => {
-    qc.invalidateQueries({ queryKey: ['signature', 'requests'] })
-    qc.invalidateQueries({ queryKey: ['signature', 'mine'] })
-    if (open) qc.invalidateQueries({ queryKey: ['signature', 'request', open] })
+    void qc.invalidateQueries({ queryKey: ['signature', 'requests'] })
+    void qc.invalidateQueries({ queryKey: ['signature', 'mine'] })
+    if (open) void qc.invalidateQueries({ queryKey: ['signature', 'request', open] })
   }
 
   // Erreur renvoyée par l'API sur une action (création, envoi, annulation, suppression).
@@ -242,7 +245,9 @@ export default function SignaturePage() {
                 {open === r.id && detailQ.data && (
                   <div className="mt-3 space-y-2 border-t border-border pt-3">
                     <div className="space-y-1 rounded-md bg-muted/40 p-2">
-                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{t('detail.fingerprint')}</p>
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        {t(detailQ.data.document_hash_source === 'file' ? 'detail.fingerprintFile' : 'detail.fingerprintDescriptor')}
+                      </p>
                       <p className="break-all font-mono text-[11px]">{detailQ.data.document_sha256 ?? t('detail.noFingerprint')}</p>
                       <div className="flex flex-wrap items-center gap-2">
                         <button type="button" disabled={checkIntegrity.isPending} onClick={() => checkIntegrity.mutate(r.id)}

@@ -107,6 +107,7 @@ describe('Workflow envoi / annulation', () => {
     expect(res.statusCode).toBe(200)
     const body = JSON.parse(res.body).data
     expect(body.status).toBe('pending')
+    expect(body.documentHashSource).toBe('descriptor')
     expect(body.documentSha256).toBe(documentDescriptorSha256({ id: ID, title: 'CDI', document_type: 'contract', document_id: null, document_url: null, message: null }))
     const update = queryMock.mock.calls.find((c) => String(c[0]).includes("SET status = 'pending'"))
     expect(String(update?.[0])).toContain('document_sha256')
@@ -124,6 +125,7 @@ describe('Workflow envoi / annulation', () => {
     const res = await app.inject({ method: 'POST', url: `/signature/requests/${ID}/send`, headers: { authorization: `Bearer ${token(app, 'hr_manager')}` } })
     expect(res.statusCode).toBe(200)
     expect(JSON.parse(res.body).data.documentSha256).toBe(fileHash)
+    expect(JSON.parse(res.body).data.documentHashSource).toBe('file')
     const hashQuery = queryMock.mock.calls.find((c) => String(c[0]).includes('sha256(bytes)'))
     expect(hashQuery?.[1]).toEqual([DOC])
   })

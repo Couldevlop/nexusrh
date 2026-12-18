@@ -761,6 +761,7 @@ export async function ensureTenantSchema(schemaName: string): Promise<void> {
     // Empreinte SHA-256 du document signé (loi CI n° 2013-546, art. 23 et 36).
     `ALTER TABLE "${schemaName}".signature_requests ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`,
     `ALTER TABLE "${schemaName}".signature_requests ADD COLUMN IF NOT EXISTS document_hashed_at timestamptz`,
+    `ALTER TABLE "${schemaName}".signature_requests ADD COLUMN IF NOT EXISTS document_hash_source varchar(12)`,
     `ALTER TABLE "${schemaName}".signature_signatories ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`,
 
     // ── Sécurité & conformité : SSO/AD + SIEM (config singleton par tenant) ───

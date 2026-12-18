@@ -1146,6 +1146,7 @@ export async function provisionTenantSchema(schemaName: string): Promise<void> {
   // l'envoi sur la demande, recopiée sur chaque signature.
   await q(`ALTER TABLE ${s}.signature_requests ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`)
   await q(`ALTER TABLE ${s}.signature_requests ADD COLUMN IF NOT EXISTS document_hashed_at timestamptz`)
+  await q(`ALTER TABLE ${s}.signature_requests ADD COLUMN IF NOT EXISTS document_hash_source varchar(12)`)
   await q(`ALTER TABLE ${s}.signature_signatories ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`)
 
   // Sécurité & conformité : SSO/AD + SIEM (config singleton par tenant)
