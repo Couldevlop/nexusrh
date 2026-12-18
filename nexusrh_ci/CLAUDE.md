@@ -396,6 +396,10 @@ Support NexusRH : WhatsApp +225 07 49 43 92 03 (wa.me/2250749439203) · waopron@
 
 ## INDEX DES RÉFÉRENCES (`docs/reference/` — lire à la demande)
 
+> **`docs/` est LOCAL, jamais versionné** (décision du 18/12/2026, dépôt GitHub public) :
+> ne jamais `git add -f` un fichier sous `docs/`. Les fichiers ci-dessous existent sur le poste,
+> pas sur le dépôt.
+
 | Fichier | Contenu |
 |---|---|
 | `docs/reference/specs-fonctionnelles.md` | Dashboards par rôle (détail), modules CI (CNPS/OHADA/Mobile Money/FDFP routes), portail super_admin + wizard, thématisation, ordre de génération, plans & tarification |
