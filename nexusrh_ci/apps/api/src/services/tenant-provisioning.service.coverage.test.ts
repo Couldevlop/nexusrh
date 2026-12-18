@@ -68,7 +68,14 @@ describe('createTenantWithSchema — seedDemoData', () => {
     expect(res.id).toBe('tenant-uuid-1')
     expect(seedDemoMock).toHaveBeenCalledTimes(1)
     // schéma + taux AT services (0.020) passés au seed démo
-    expect(seedDemoMock).toHaveBeenCalledWith(pool, 'tenant_demo', 0.02)
+    expect(seedDemoMock).toHaveBeenCalledWith(pool, 'tenant_demo', 0.02, { withPayslips: true })
+  })
+
+  it('tenant à filiales → seed démo SANS bulletins (aucune filiale à sa création)', async () => {
+    seedDemoMock.mockResolvedValue(undefined)
+    const pool = makePool()
+    await createTenantWithSchema(pool, { ...baseInput, seedDemoData: true, hasSubsidiaries: true })
+    expect(seedDemoMock).toHaveBeenCalledWith(pool, 'tenant_demo', 0.02, { withPayslips: false })
   })
 
   it('seedDemoData=true mais seedDemoTenant rejette → erreur captée par .catch (logger.warn)', async () => {
