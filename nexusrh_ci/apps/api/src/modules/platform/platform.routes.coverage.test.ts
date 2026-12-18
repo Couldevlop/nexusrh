@@ -193,6 +193,51 @@ describe('GET /platform/tenants/:id', () => {
   })
 })
 
+// ─── DELETE /platform/tenants/:id ─────────────────────────────────────────────
+describe('DELETE /platform/tenants/:id', () => {
+  const TENANT = { schema_name: 'tenant_newco', slug: 'newco', name: 'NewCo' }
+  const sqlCalls = () => queryMock.mock.calls.map(c => String(c[0]))
+  const isDrop = (q: string) => /^DROP SCHEMA/.test(q)
+  const isRowDelete = (q: string) => q.startsWith('DELETE FROM platform.tenants')
+
+  it('tenant avec factures → 409, schéma et ligne conservés', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [TENANT] })            // tenant
+      .mockResolvedValueOnce({ rows: [{ '?column?': 1 }] }) // une facture
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    expect(res.statusCode).toBe(409)
+    expect(JSON.parse(res.body).reason).toBe('has_invoices')
+    expect(sqlCalls().some(isDrop)).toBe(false)
+    expect(sqlCalls().some(isRowDelete)).toBe(false)
+  })
+  it('tenant sans facture → contrôle des factures AVANT la suppression du schéma → 200', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [TENANT] })
+      .mockResolvedValueOnce({ rows: [] })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    expect(res.statusCode).toBe(200)
+    const calls = sqlCalls()
+    const check = calls.findIndex(q => q.includes('FROM platform.invoices'))
+    const drop = calls.findIndex(isDrop)
+    expect(check).toBeGreaterThan(-1)
+    expect(drop).toBeGreaterThan(check)
+    expect(calls.some(isRowDelete)).toBe(true)
+  })
+  it('table des factures absente (42P01) → suppression permise', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [TENANT] })
+      .mockRejectedValueOnce(Object.assign(new Error('relation does not exist'), { code: '42P01' }))
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { confirmSlug: 'newco' } })
+    expect(res.statusCode).toBe(200)
+  })
+  it('confirmation absente → 400 sans lecture des factures', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [TENANT] })
+    const res = await app.inject({ method: 'DELETE', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: {} })
+    expect(res.statusCode).toBe(400)
+    expect(sqlCalls().some(q => q.includes('platform.invoices'))).toBe(false)
+  })
+})
+
 // ─── POST /platform/tenants ──────────────────────────────────────────────────
 describe('POST /platform/tenants', () => {
   const VALID = { name: 'NewCo', slug: 'newco', adminEmail: 'admin@newco.ci' }

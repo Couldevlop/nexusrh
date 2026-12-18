@@ -76,6 +76,27 @@ describe('PlatformBilling', () => {
     expect(screen.getByTestId('sub-reissue-t2')).toBeTruthy()
   })
 
+  it('onglet alertes : le type d’alerte est affiché par son libellé traduit (pending_activation compris)', async () => {
+    getMock.mockImplementation((url: string) => {
+      if (url === '/platform/billing/alerts') {
+        return Promise.resolve({ data: [{ id: 'al-1', tenantId: 't1', tenantName: 'SOTRA', kind: 'pending_activation', message: 'Abonnement jamais activé', createdAt: '2027-01-16T06:00:00.000Z' }] })
+      }
+      if (url.startsWith('/platform/billing/invoices')) return Promise.resolve({ data: [] })
+      return Promise.resolve({ data: [] })
+    })
+    wrap(<PlatformBilling />)
+    fireEvent.click(await screen.findByTestId('tab-alerts'))
+    const item = await screen.findByTestId('alert-al-1')
+    expect(item.textContent).toContain('billing.alerts.kinds.pending_activation')
+    const root = join(import.meta.dirname, '..', '..')
+    for (const lng of ['fr', 'en']) {
+      const json = JSON.parse(readFileSync(join(root, 'i18n', 'locales', lng, 'platform.json'), 'utf8')) as { billing: { alerts: { kinds: Record<string, string> } } }
+      for (const kind of ['missing_price', 'zero_amount', 'no_recipient', 'public_sector_over_limit', 'overpayment', 'pending_activation']) {
+        expect(json.billing.alerts.kinds[kind], `${lng}:${kind}`).toBeTruthy()
+      }
+    }
+  })
+
   it('la route /platform/billing et l’entrée de navigation existent', () => {
     const root = join(import.meta.dirname, '..', '..')
     expect(readFileSync(join(root, 'App.tsx'), 'utf8')).toContain('path="billing"')

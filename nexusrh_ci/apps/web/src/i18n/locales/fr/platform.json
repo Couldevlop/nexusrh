@@ -881,6 +881,7 @@
       "loadFailed": "Impossible de charger les offres. Rechargez la page ou réessayez dans un instant.",
       "invalid": "Les offres n'ont pas été enregistrées : une valeur est refusée (prix entier positif, une seule offre mise en avant). Vos saisies sont conservées.",
       "saveFailed": "Les offres n'ont pas pu être enregistrées. Vos saisies sont conservées, réessayez dans un instant.",
+      "tiersInUse": "Un abonnement Entreprise est en cours : le nombre et les bornes des paliers ne peuvent pas changer. Seuls les prix sont modifiables.",
       "notInteger": "Prix invalide pour l'offre {{plan}} : saisissez un nombre entier de FCFA, sans décimales.",
       "tooBig": "Prix trop élevé pour l'offre {{plan}} : le maximum accepté est {{max}} FCFA."
     },
@@ -984,6 +985,14 @@
     },
     "alerts": {
       "empty": "Aucune alerte en cours.",
+      "kinds": {
+        "missing_price": "Prix manquant",
+        "zero_amount": "Montant nul",
+        "no_recipient": "Aucun destinataire",
+        "public_sector_over_limit": "Secteur public au-delà du plafond",
+        "overpayment": "Trop-perçu",
+        "pending_activation": "Abonnement à activer"
+      },
       "platform": "Plateforme",
       "resolve": "Résolu"
     },

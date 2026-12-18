@@ -881,6 +881,7 @@
       "loadFailed": "Unable to load the offers. Reload the page or try again shortly.",
       "invalid": "The offers were not saved: a value was rejected (positive whole price, only one featured offer). Your input is kept.",
       "saveFailed": "The offers could not be saved. Your input is kept, please try again shortly.",
+      "tiersInUse": "An Enterprise subscription is running: the number and bounds of the tiers cannot change. Only prices can be edited.",
       "notInteger": "Invalid price for the {{plan}} offer: enter a whole number of FCFA, no decimals.",
       "tooBig": "Price too high for the {{plan}} offer: the maximum accepted is {{max}} FCFA."
     },
@@ -984,6 +985,14 @@
     },
     "alerts": {
       "empty": "No open alerts.",
+      "kinds": {
+        "missing_price": "Missing price",
+        "zero_amount": "Zero amount",
+        "no_recipient": "No recipient",
+        "public_sector_over_limit": "Public sector over its limit",
+        "overpayment": "Overpayment",
+        "pending_activation": "Subscription to activate"
+      },
       "platform": "Platform",
       "resolve": "Resolved"
     },

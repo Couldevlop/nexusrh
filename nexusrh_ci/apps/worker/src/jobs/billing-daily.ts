@@ -3,7 +3,7 @@ import { Queue } from 'bullmq'
 import { Pool, type PoolClient } from 'pg'
 import {
   resolveTier, isUpgrade, prorateFcfa, quarterlyInstallments, addYears, addDays, daysBetween,
-  quarterStarts, dueNotice, lockOn, lockGraceFor,
+  quarterStarts, dueNotice, lockOn, lockGraceFor, firstInvoiceSchedule, billingPlanOf,
   type PriceGrid, type ResolvedTier, type NoticeKind,
 } from '@nexusrhci/shared/billing'
 import { issueInvoice, type IssueInput, type IssueResult } from '@nexusrhci/shared/billing-store'
@@ -19,7 +19,8 @@ import { logger } from '../logger.js'
  *   1. compte les salariés actifs (seule lecture dans le schéma du tenant, avec
  *      l'e-mail de l'admin en repli de destinataire) ;
  *   2. convertit un essai : facture `first` émise `billing_trial_issue_days_before`
- *      jours avant `trial_ends_at`, échéance = fin d'essai ;
+ *      jours avant `trial_ends_at`, échéance = fin d'essai (essai déjà échu : période
+ *      à partir du jour même, échéance + délai de grâce — firstInvoiceSchedule) ;
  *   3. renouvellement : facture `renewal` `billing_issue_days_before` jours avant la
  *      date anniversaire, sur l'offre recalculée (seul moment où une baisse
  *      s'applique) ; à l'échéance, la période avance d'un an ;
@@ -77,6 +78,7 @@ interface SettingsRow {
 
 interface SubRow {
   tenant_status: string
+  tenant_plan: string | null
   trial_end: string | null
   plan_type: string | null
   tier_index: number | null
@@ -300,7 +302,8 @@ async function processTenant(
     [tenantId],
   )
   const sub = (await client.query<SubRow>(
-    `SELECT t.status AS tenant_status, to_char(t.trial_ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS trial_end,
+    `SELECT t.status AS tenant_status, t.plan_type AS tenant_plan,
+            to_char(t.trial_ends_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS trial_end,
             s.plan_type, s.tier_index, s.negotiated_price_fcfa, s.cycle,
             s.period_start::text AS period_start, s.period_end::text AS period_end, s.billing_email, s.state
        FROM platform.subscriptions s JOIN platform.tenants t ON t.id = s.tenant_id
@@ -368,7 +371,8 @@ async function processTenant(
     sub.state = 'active'
   }
 
-  const currentPlan = isPlanType(sub.plan_type) ? sub.plan_type : null
+  // Repli sur le plan du tenant (secteur public migré) : même règle que `/activate`.
+  const currentPlan = billingPlanOf(sub.plan_type, sub.tenant_plan)
 
   // ── 2. Fin d'essai ──
   if (sub.tenant_status === 'trial' && sub.state === 'pending' && sub.trial_end !== null
@@ -379,14 +383,16 @@ async function processTenant(
     )
     if (first.rows.length === 0) {
       const tier = resolveTier(employees, grid, currentPlan, sub.negotiated_price_fcfa)
-      const start = sub.trial_end
+      // Essai déjà échu (prix saisi ou facturation cochée après la fin d'essai) :
+      // période démarrant aujourd'hui avec délai de grâce, jamais rétroactive.
+      const { periodStart: start, dueDate } = firstInvoiceSchedule(today, sub.trial_end, st.lockGraceDays)
       const end = addYears(start, 1)
       const amount = tier.annualPriceFcfa === null ? null
         : quarterly ? quarterlyInstallments(tier.annualPriceFcfa, st.quarterlySurchargePct)[0] : tier.annualPriceFcfa
       // Trimestriel : la facture couvre son trimestre, l'abonnement couvre l'année.
       const invoiceEnd = quarterly ? quarterStarts(start)[1] : end
       const res = await issue({
-        reason: 'first', installmentNo: quarterly ? 1 : 0, periodStart: start, periodEnd: invoiceEnd, dueDate: start,
+        reason: 'first', installmentNo: quarterly ? 1 : 0, periodStart: start, periodEnd: invoiceEnd, dueDate,
         amountFcfa: amount, planType: tier.planType, tierIndex: tier.tierIndex,
         label: `Abonnement NexusRH ${planLabel(tier)} — du ${start} au ${invoiceEnd}${quarterly ? ' — trimestre 1/4' : ''}`,
       })
@@ -398,6 +404,15 @@ async function processTenant(
         })
       }
     }
+  }
+
+  // ── 2b. Abonnement facturable resté en attente hors essai (client payant créé
+  // par le super_admin sans « Activer ») : rien n'est émis automatiquement, mais
+  // le super_admin en est averti — une seule alerte ouverte par tenant.
+  if (sub.state === 'pending' && sub.tenant_status !== 'trial') {
+    const added = await alertOnce(client, tenantId, 'pending_activation',
+      `Facturation active mais abonnement jamais activé (tenant hors essai) : aucune facture n'est émise tant que « Activer » n'a pas été utilisé.`)
+    o.alerts += added
   }
 
   const running = (sub.state === 'active' || sub.state === 'locked') && sub.period_start !== null && sub.period_end !== null
@@ -693,7 +708,7 @@ export async function runBillingDaily(db: Pool, today: string, send: Send): Prom
       if (!SAFE_SCHEMA.test(row.schema_name)) throw new Error('invalid_schema')
       // Lectures dans le schéma du tenant, hors transaction (autre connexion du pool).
       const counted = await db.query<{ n: number | string }>(
-        `SELECT COUNT(*)::int AS n FROM "${row.schema_name}".employees WHERE status = 'active'`,
+        `SELECT COUNT(*)::int AS n FROM "${row.schema_name}".employees WHERE is_active = true AND deleted_at IS NULL`,
       )
       const employees = Number(counted.rows[0]?.n ?? 0)
       let adminEmail: string | null = null

@@ -762,6 +762,21 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
       if (body.confirmSlug !== t.slug) {
         return reply.status(400).send({ error: `Confirmation requise : renvoyez confirmSlug="${t.slug}" pour supprimer définitivement ce tenant.` })
       }
+      // Factures émises = pièces comptables à conserver (aucune cascade possible) :
+      // refus AVANT toute destruction, sans quoi le schéma partirait et la ligne du
+      // tenant resterait bloquée par la clé étrangère de platform.invoices.
+      // Table absente (base jamais migrée pour la facturation) = aucune facture.
+      const invoiced = await pool.query(`SELECT 1 FROM platform.invoices WHERE tenant_id = $1 LIMIT 1`, [id])
+        .catch((err: unknown) => {
+          if ((err as { code?: string }).code === '42P01') return { rows: [] }
+          throw err
+        })
+      if (invoiced.rows.length > 0) {
+        return reply.status(409).send({
+          error: 'Ce tenant a des factures : elles doivent être conservées, il ne peut pas être supprimé. Désactivez sa facturation et mettez-le hors ligne à la place.',
+          reason: 'has_invoices',
+        })
+      }
       const sc = t.schema_name
       if (sc && /^[a-z][a-z0-9_]{0,62}$/.test(sc)) {
         await pool.query(`DROP SCHEMA IF EXISTS "${sc}" CASCADE`)

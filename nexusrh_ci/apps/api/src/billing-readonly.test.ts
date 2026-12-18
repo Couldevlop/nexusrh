@@ -119,8 +119,13 @@ describe('Lecture seule (402) pour un tenant verrouillé', () => {
     expect(r.statusCode).not.toBe(402)
   })
 
-  it('POST /cnps/disa/generate (écrit en base) → 402', async () => {
-    const r = await app.inject({ method: 'POST', url: '/cnps/disa/generate', headers: h('admin'), payload: {} })
+  it('POST /cnps/disa/generate et /cnps/declarations/generate (obligations légales) → passent', async () => {
+    expect((await app.inject({ method: 'POST', url: '/cnps/disa/generate', headers: h('admin'), payload: {} })).statusCode).not.toBe(402)
+    expect((await app.inject({ method: 'POST', url: '/cnps/declarations/generate', headers: h('admin'), payload: {} })).statusCode).not.toBe(402)
+  })
+
+  it('POST /cnps/events/cessation (écriture RH) → 402', async () => {
+    const r = await app.inject({ method: 'POST', url: '/cnps/events/cessation', headers: h('admin'), payload: {} })
     expect(r.statusCode).toBe(402)
   })
 

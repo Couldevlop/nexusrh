@@ -443,7 +443,7 @@ function AlertsTab() {
       {data.map(a => (
         <li key={a.id} data-testid={`alert-${a.id}`} className="flex items-start justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
           <div className="text-sm">
-            <p className="font-medium text-slate-900">{a.tenantName ?? t('billing.alerts.platform')} <span className="text-xs text-slate-500">· {a.kind} · {a.createdAt.slice(0, 10)}</span></p>
+            <p className="font-medium text-slate-900">{a.tenantName ?? t('billing.alerts.platform')} <span className="text-xs text-slate-500">· {t(`billing.alerts.kinds.${a.kind}`, { defaultValue: a.kind })} · {a.createdAt.slice(0, 10)}</span></p>
             <p className="text-slate-700">{a.message}</p>
           </div>
           <button data-testid={`alert-resolve-${a.id}`} className={BTN} disabled={resolve.isPending} onClick={() => resolve.mutate(a.id)}>{t('billing.alerts.resolve')}</button>

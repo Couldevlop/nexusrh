@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useInRouterContext, useLocation } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
 import type {  } from 'i18next'
 import { api } from '@/lib/api'
@@ -134,6 +135,22 @@ const TAB_MODULE: Partial<Record<TabId, ModuleKey>> = {
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
+/**
+ * Suit `?tab=` APRÈS le montage : un lien vers `/settings?tab=billing` (bandeau
+ * de facturation) depuis `/settings` ne remonte pas la page, il change seulement
+ * l'URL. Rendu uniquement sous un routeur (les tests unitaires rendent la page
+ * seule) ; `location.key` change à chaque navigation, même vers la même URL.
+ */
+function TabFromLocation({ onTab }: { onTab: (tab: string | null) => void }) {
+  const { search, key } = useLocation()
+  const onTabRef = useRef(onTab)
+  useEffect(() => { onTabRef.current = onTab })
+  useEffect(() => {
+    onTabRef.current(new URLSearchParams(search).get('tab'))
+  }, [search, key])
+  return null
+}
+
 export default function SettingsPage() {
   const { t } = useTranslation('settings')
   const qc = useQueryClient()
@@ -153,12 +170,17 @@ export default function SettingsPage() {
     return visibleTabs.some(x => x.id === t) ? (t as TabId) : 'general'
   })()
   const [tabState, setTab] = useState<TabId>(initialTab)
+  const inRouter = useInRouterContext()
+  const selectTabFromUrl = (t: string | null): void => {
+    if (visibleTabs.some(x => x.id === t)) setTab(t as TabId)
+  }
   // Un module peut être désactivé pendant la session (rafraîchissement du
   // tenantConfig) alors que son onglet est ouvert → repli immédiat.
   const tab = visibleTabs.some(x => x.id === tabState) ? tabState : 'general'
 
   return (
     <div className="p-6 space-y-6">
+      {inRouter && <TabFromLocation onTab={selectTabFromUrl} />}
       <div>
         <h1 className="text-2xl font-bold">{t('title')}</h1>
         <p className="text-sm text-muted-foreground mt-1">{tenantConfig?.name}</p>

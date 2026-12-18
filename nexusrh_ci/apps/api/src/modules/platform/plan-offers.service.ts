@@ -67,6 +67,24 @@ export async function listEnterpriseTiers(client: Queryable = pool): Promise<Ent
 }
 
 /**
+ * Refus : la grille des paliers Entreprise (nombre ou bornes) ne peut pas changer
+ * tant qu'un abonnement Entreprise facturé est en cours — `subscriptions.tier_index`
+ * désigne un palier par sa POSITION, et le worker valorise les trimestrialités et
+ * compléments par cette position : la déplacer changerait un prix en silence.
+ * Les prix des paliers, eux, restent modifiables.
+ */
+export class EnterpriseTiersInUseError extends Error {
+  constructor() {
+    super('enterprise_tiers_in_use')
+  }
+}
+
+function sameTierBounds(a: EnterpriseTier[], b: EnterpriseTier[]): boolean {
+  return a.length === b.length
+    && a.every((t, i) => t.minEmployees === b[i]?.minEmployees && t.maxEmployees === b[i]?.maxEmployees)
+}
+
+/**
  * Remplace les 4 offres et les paliers Entreprise en une transaction
  * (un UPDATE par offre, paliers réécrits). Les plafonds ne sont pas modifiables ici.
  * Renvoie l'état relu après COMMIT.
@@ -80,6 +98,17 @@ export async function updatePlanOffers(
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
+    // Grille actuelle verrouillée : deux mises à jour concurrentes se sérialisent ici.
+    const current = (await client.query<TierDbRow>(
+      `SELECT min_employees, max_employees, price_fcfa FROM platform.enterprise_tiers ORDER BY position ASC FOR UPDATE`,
+    )).rows.map(r => ({ minEmployees: r.min_employees, maxEmployees: r.max_employees, priceFcfa: r.price_fcfa }))
+    if (!sameTierBounds(current, tiers)) {
+      const inUse = await client.query(
+        `SELECT 1 FROM platform.subscriptions
+          WHERE billing_enabled = true AND plan_type = 'enterprise' AND state IN ('active', 'locked') LIMIT 1`,
+      )
+      if (inUse.rows.length > 0) throw new EnterpriseTiersInUseError()
+    }
     for (const r of rows) {
       await client.query(
         `UPDATE platform.plan_offers

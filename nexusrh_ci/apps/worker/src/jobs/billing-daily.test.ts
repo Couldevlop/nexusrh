@@ -29,7 +29,7 @@ interface Sub {
   state: 'pending' | 'active' | 'locked'
   locked_at: string | null
 }
-interface Tenant { id: string; name: string; city: string | null; schema_name: string; status: string; trial_end: string | null }
+interface Tenant { id: string; name: string; city: string | null; schema_name: string; status: string; trial_end: string | null; plan_type?: string | null }
 interface Invoice {
   id: string; number: string; kind: string; tenant_id: string; reason: string; installment_no: number
   period_start: string; period_end: string; due_date: string; amount_fcfa: number; status: string; snapshot: unknown
@@ -117,10 +117,10 @@ class FakeDb {
       const x = sub(p[0])
       if (!x || !x.billing_enabled) return out([])
       const t = s.tenants.find(tt => tt.id === x.tenant_id) as Tenant
-      return out([{ ...x, tenant_status: t.status, trial_end: t.trial_end }])
+      return out([{ ...x, tenant_status: t.status, tenant_plan: t.plan_type ?? null, trial_end: t.trial_end }])
     }
 
-    let m = /FROM "([a-z0-9_]+)"\.employees WHERE status = 'active'/.exec(q)
+    let m = /FROM "([a-z0-9_]+)"\.employees WHERE is_active = true AND deleted_at IS NULL/.exec(q)
     if (m) {
       const n = s.employees[m[1] as string]
       if (n === 'boom') throw new Error('relation does not exist')
@@ -368,6 +368,42 @@ describe('runBillingDaily', () => {
     // Rejouer : plus de dépassement, aucune nouvelle facture.
     const again = await runBillingDaily(fakePool(db), today, mailer().send)
     expect(again.issued).toBe(0)
+  })
+
+  it('essai expiré il y a 10 jours : première facture datée du jour, échéance + grâce, aucun verrouillage au 1er passage', async () => {
+    const tid = addTenant(s, 'late',
+      { plan_type: null, period_start: null, period_end: null, state: 'pending' },
+      { status: 'trial', trial_end: '2027-01-21' })
+    const db = new FakeDb(s)
+    const r = await runBillingDaily(fakePool(db), '2027-01-31', mailer().send)
+    expect(r.issued).toBe(1)
+    expect(r.locked).toBe(0)
+    const inv = db.s.invoices.find(i => i.tenant_id === tid)
+    expect(inv).toMatchObject({ reason: 'first', period_start: '2027-01-31', period_end: '2028-01-31', due_date: '2027-02-15' })
+    expect(db.s.subs[0]).toMatchObject({ state: 'active', period_start: '2027-01-31', period_end: '2028-01-31' })
+  })
+
+  it('tenant secteur public migré (abonnement sans plan) : converti en secteur public, jamais classé par effectif', async () => {
+    addTenant(s, 'mairie',
+      { plan_type: null, period_start: null, period_end: null, state: 'pending' },
+      { status: 'trial', trial_end: '2027-01-31', plan_type: 'public_sector' })
+    s.employees['tenant_mairie'] = 10
+    const db = new FakeDb(s)
+    await runBillingDaily(fakePool(db), '2027-01-16', mailer().send)
+    expect(db.s.invoices[0]).toMatchObject({ reason: 'first', amount_fcfa: 1_200_000 })
+    expect(db.s.subs[0]?.plan_type).toBe('public_sector')
+  })
+
+  it('abonnement facturable resté en attente hors essai : une seule alerte pending_activation, aucune facture', async () => {
+    addTenant(s, 'paid', { plan_type: null, period_start: null, period_end: null, state: 'pending' })
+    const db = new FakeDb(s)
+    const r1 = await runBillingDaily(fakePool(db), '2027-01-16', mailer().send)
+    const r2 = await runBillingDaily(fakePool(db), '2027-01-17', mailer().send)
+    expect(r1.issued + r2.issued).toBe(0)
+    expect(r1.alerts).toBe(1)
+    expect(r2.alerts).toBe(0)
+    expect(db.s.alerts.filter(a => a.kind === 'pending_activation')).toHaveLength(1)
+    expect(db.s.subs[0]?.state).toBe('pending')
   })
 
   it('prix non renseigné : aucune facture, une seule alerte même en rejouant', async () => {

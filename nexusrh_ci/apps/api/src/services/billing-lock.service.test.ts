@@ -117,10 +117,15 @@ describe('BILLING_READONLY_POST_ALLOWLIST', () => {
     expect(v1.filter(r => !r.startsWith('get '))).toEqual([])
   })
 
+  it('autorise la génération des déclarations légales (DISA, e-CNPS), export « en POST » de la spec', () => {
+    expect(isReadonlyAllowedPost('/cnps/disa/generate')).toBe(true)
+    expect(isReadonlyAllowedPost('/cnps/declarations/generate')).toBe(true)
+    expect(isReadonlyAllowedPost('/cnps/declarations/generate?month=2027-01')).toBe(true)
+  })
+
   it('refuse les écritures, y compris celles qui commencent comme une entrée', () => {
     expect(isReadonlyAllowedPost('/employees')).toBe(false)
-    expect(isReadonlyAllowedPost('/cnps/disa/generate')).toBe(false)
-    expect(isReadonlyAllowedPost('/cnps/declarations/generate')).toBe(false)
+    expect(isReadonlyAllowedPost('/cnps/declarations/3f0c9a1e-0000-4000-8000-000000000000/submit')).toBe(false)
     expect(isReadonlyAllowedPost('/bank-transfer/send')).toBe(false)
     expect(isReadonlyAllowedPost('/bank-transfer/templates')).toBe(false)
     expect(isReadonlyAllowedPost('/ai/chatbot')).toBe(false)

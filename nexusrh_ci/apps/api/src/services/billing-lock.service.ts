@@ -76,11 +76,15 @@ export function invalidateBillingLockCache(): void {
 }
 
 /**
- * `POST` qui ne font que LIRE (relevés dans `modules/**`) : autorisés en
- * lecture seule. Les exports et téléchargements sont des `GET` (DISA, RNS,
- * déclarations CNPS, piste d'audit, fichiers de virement, bulletins) et passent
- * sans figurer ici. Sont volontairement EXCLUS : `/cnps/disa/generate` et
- * `/cnps/declarations/generate` (écrivent `disa_records` / `cnps_declarations`),
+ * `POST` autorisés en lecture seule : ceux qui ne font que LIRE (relevés dans
+ * `modules/**`), plus la GÉNÉRATION des obligations déclaratives du client (DISA,
+ * déclaration e-CNPS) — la spec autorise les exports « y compris s'ils sont en
+ * POST » : un client verrouillé doit pouvoir remplir ses obligations légales, et
+ * l'écriture se limite à sa propre déclaration (`disa_records`,
+ * `cnps_declarations`). Les exports et téléchargements en `GET` (DISA, RNS,
+ * déclarations CNPS, piste d'audit, fichiers de virement, bulletins) passent sans
+ * figurer ici. Sont volontairement EXCLUS : la soumission d'une déclaration
+ * (`/cnps/declarations/:id/submit`, identifiant dans le chemin),
  * `/bank-transfer/send` (envoie aux banques), les aperçus à identifiant dans le
  * chemin (`/bank-transfer/templates/:id/preview`,
  * `/recruitment/jobs/:id/screening/preview`) qu'un préfixe ne sait pas cibler
@@ -95,6 +99,8 @@ export const BILLING_READONLY_POST_ALLOWLIST: readonly string[] = [
   '/settings/payslip-template/preview', // aperçu PDF du modèle de bulletin
   '/bank-transfer/templates/import',   // analyse d'un fichier exemple (ne crée rien)
   '/onboarding/templates/generate',    // brouillon de parcours par IA, non enregistré
+  '/cnps/disa/generate',               // obligation légale : DISA annuelle du client
+  '/cnps/declarations/generate',       // obligation légale : déclaration e-CNPS mensuelle
 ]
 
 /** Vrai si ce chemin de `POST` est une lecture de la liste blanche (query string ignorée). */

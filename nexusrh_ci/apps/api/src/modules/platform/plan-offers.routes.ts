@@ -7,7 +7,7 @@ import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import { PLAN_OFFER_TYPES } from '@nexusrhci/shared/plan-offers'
 import { auditPlatform } from '../../utils/audit-log.js'
-import { listEnterpriseTiers, listPlanOffers, listPublicPlans, updatePlanOffers } from './plan-offers.service.js'
+import { EnterpriseTiersInUseError, listEnterpriseTiers, listPlanOffers, listPublicPlans, updatePlanOffers } from './plan-offers.service.js'
 
 export const publicPlansRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/', async (request, reply) => {
@@ -98,6 +98,12 @@ export const planOffersAdminRoutes: FastifyPluginAsync = async (fastify) => {
         })
         return reply.send(data)
       } catch (err) {
+        if (err instanceof EnterpriseTiersInUseError) {
+          return reply.status(409).send({
+            error: 'Un abonnement Entreprise est en cours : le nombre et les bornes des paliers ne peuvent pas changer (les prix, si).',
+            reason: 'enterprise_tiers_in_use',
+          })
+        }
         request.log.error({ err }, 'plan offers: mise à jour impossible')
         return reply.status(500).send({ error: 'Mise à jour des offres impossible.' })
       }

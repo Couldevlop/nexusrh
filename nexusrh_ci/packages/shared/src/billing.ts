@@ -4,7 +4,7 @@
  * Partagé entre l'API, le worker (job billing-daily) et le web. Montants en
  * FCFA entiers ; dates au format `YYYY-MM-DD`, arithmétique en UTC.
  */
-import { PLAN_OFFER_LIMITS, type PlanOfferType } from './plan-offers.js'
+import { PLAN_OFFER_LIMITS, PLAN_OFFER_TYPES, type PlanOfferType } from './plan-offers.js'
 
 export type BillingCycle = 'annual' | 'quarterly'
 
@@ -176,4 +176,34 @@ export function lockOn(dueDate: string, graceDays: number): string {
  */
 export function lockGraceFor(reason: string, dueDate: string, periodStart: string, graceDays: number): number {
   return reason === 'first' && dueDate === periodStart ? 0 : graceDays
+}
+
+/**
+ * Plan courant servant au classement. Celui de l'abonnement fait foi ; s'il est
+ * absent (tenants migrés : `subscriptions.plan_type` NULL), un tenant créé en
+ * secteur public le reste — il n'est JAMAIS reclassé au comptage des salariés.
+ * Partagé entre `/activate` (API) et la conversion d'essai du worker.
+ */
+export function billingPlanOf(subPlan: string | null, tenantPlan: string | null): PlanOfferType | null {
+  if (subPlan !== null && (PLAN_OFFER_TYPES as readonly string[]).includes(subPlan)) return subPlan as PlanOfferType
+  return tenantPlan === 'public_sector' ? 'public_sector' : null
+}
+
+export interface FirstInvoiceSchedule {
+  periodStart: string
+  dueDate: string
+}
+
+/**
+ * Début de période et échéance de la PREMIÈRE facture d'un abonnement.
+ *
+ * Essai encore en cours (`trialEnd` strictement après aujourd'hui) : la période
+ * démarre à la fin de l'essai, échéance le même jour. Essai absent ou déjà échu :
+ * la période démarre aujourd'hui — jamais rétroactive — avec une échéance à
+ * aujourd'hui + `lockGraceDays`, pour qu'une conversion tardive ne verrouille
+ * pas le tenant dès son émission. Règle unique de `/activate` et du worker.
+ */
+export function firstInvoiceSchedule(today: string, trialEnd: string | null, lockGraceDays: number): FirstInvoiceSchedule {
+  if (trialEnd !== null && trialEnd > today) return { periodStart: trialEnd, dueDate: trialEnd }
+  return { periodStart: today, dueDate: addDays(today, lockGraceDays) }
 }

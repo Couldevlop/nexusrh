@@ -281,6 +281,63 @@ describe('PUT /platform/plan-offers — écriture', () => {
   })
 })
 
+describe('PUT /platform/plan-offers — paliers Entreprise en cours d’usage', () => {
+  const withEnterpriseSub = (present: boolean) => queryMock.mockImplementation(async (sql: string) => {
+    if (/FROM platform\.subscriptions/i.test(sql)) return { rows: present ? [{ '?column?': 1 }] : [] }
+    return defaultQuery(sql)
+  })
+  const put = (body: unknown) => app.inject({ method: 'PUT', url: '/platform/plan-offers', headers: h('super_admin'), payload: body as object })
+  const rewritesTiers = () => queryMock.mock.calls.some(c => /INSERT INTO platform\.enterprise_tiers/i.test(String(c[0])))
+
+  it('bornes modifiées avec un abonnement Entreprise actif → 409, ROLLBACK, rien réécrit', async () => {
+    withEnterpriseSub(true)
+    const b = validBody()
+    b.enterpriseTiers = [
+      { minEmployees: 151, maxEmployees: 400, priceFcfa: 2_000_000 },
+      { minEmployees: 401, maxEmployees: 1000, priceFcfa: 3_500_000 },
+      { minEmployees: 1001, maxEmployees: null, priceFcfa: null },
+    ]
+    const res = await put(b)
+    expect(res.statusCode).toBe(409)
+    expect(JSON.parse(res.body).reason).toBe('enterprise_tiers_in_use')
+    expect(queryMock.mock.calls.map(c => String(c[0]))).toContain('ROLLBACK')
+    expect(rewritesTiers()).toBe(false)
+    expect(updates()).toHaveLength(0)
+    expect(auditMock).not.toHaveBeenCalled()
+  })
+  it('palier ajouté avec un abonnement Entreprise actif → 409', async () => {
+    withEnterpriseSub(true)
+    const b = validBody()
+    b.enterpriseTiers = [
+      { minEmployees: 151, maxEmployees: 500, priceFcfa: 2_000_000 },
+      { minEmployees: 501, maxEmployees: 1000, priceFcfa: 3_500_000 },
+      { minEmployees: 1001, maxEmployees: 2000, priceFcfa: null },
+      { minEmployees: 2001, maxEmployees: null, priceFcfa: null },
+    ]
+    expect((await put(b)).statusCode).toBe(409)
+  })
+  it('seuls les prix changent avec un abonnement Entreprise actif → 200', async () => {
+    withEnterpriseSub(true)
+    const b = validBody()
+    b.enterpriseTiers = b.enterpriseTiers.map(t => ({ ...t, priceFcfa: 9_000_000 }))
+    expect((await put(b)).statusCode).toBe(200)
+    expect(rewritesTiers()).toBe(true)
+  })
+  it('bornes modifiées sans abonnement Entreprise en cours → 200, requête ciblée', async () => {
+    withEnterpriseSub(false)
+    const b = validBody()
+    b.enterpriseTiers = [
+      { minEmployees: 151, maxEmployees: 400, priceFcfa: 2_000_000 },
+      { minEmployees: 401, maxEmployees: null, priceFcfa: 3_500_000 },
+    ]
+    expect((await put(b)).statusCode).toBe(200)
+    const sub = queryMock.mock.calls.map(c => String(c[0])).find(q => /FROM platform\.subscriptions/i.test(q))
+    expect(sub).toMatch(/plan_type = 'enterprise'/)
+    expect(sub).toMatch(/state IN \('active', 'locked'\)/)
+    expect(sub).toMatch(/billing_enabled = true/)
+  })
+})
+
 describe('estimateMrr', () => {
   const o = (planType: PlanOfferType, priceFcfa: number | null, priceUnit: PlanPriceUnit = 'per_year') =>
     ({ planType, priceFcfa, priceUnit, isPublished: true, isFeatured: false, updatedAt: null })

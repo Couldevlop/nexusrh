@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   resolveTier, isUpgrade, prorateFcfa, quarterlyInstallments, addYears, addDays, daysBetween,
-  quarterStarts, formatInvoiceNumber, dueNotice, lockOn, lockGraceFor,
+  quarterStarts, formatInvoiceNumber, dueNotice, lockOn, lockGraceFor, firstInvoiceSchedule, billingPlanOf,
   type PriceGrid,
 } from './billing.js'
 
@@ -111,5 +111,33 @@ describe('lockGraceFor', () => {
     expect(lockGraceFor('renewal', '2027-01-31', '2027-01-31', 15)).toBe(15)
     expect(lockGraceFor('installment', '2027-04-30', '2027-04-30', 10)).toBe(10)
     expect(lockGraceFor('upgrade', '2027-03-01', '2027-02-01', 15)).toBe(15)
+  })
+})
+
+describe('firstInvoiceSchedule', () => {
+  it('essai en cours : période et échéance à la fin de l’essai', () => {
+    expect(firstInvoiceSchedule('2027-01-10', '2027-01-25', 15)).toEqual({ periodStart: '2027-01-25', dueDate: '2027-01-25' })
+  })
+  it('essai échu : période à partir d’aujourd’hui, échéance aujourd’hui + grâce (jamais rétroactive)', () => {
+    expect(firstInvoiceSchedule('2027-01-10', '2026-12-31', 15)).toEqual({ periodStart: '2027-01-10', dueDate: '2027-01-25' })
+  })
+  it('essai qui finit aujourd’hui ou absent : même règle que l’activation hors essai', () => {
+    expect(firstInvoiceSchedule('2027-01-10', '2027-01-10', 15)).toEqual({ periodStart: '2027-01-10', dueDate: '2027-01-25' })
+    expect(firstInvoiceSchedule('2027-01-10', null, 7)).toEqual({ periodStart: '2027-01-10', dueDate: '2027-01-17' })
+  })
+  it('essai échu : aucune date de verrouillage atteinte le jour de l’émission', () => {
+    const s = firstInvoiceSchedule('2027-01-10', '2026-12-31', 15)
+    expect(lockOn(s.dueDate, lockGraceFor('first', s.dueDate, s.periodStart, 15)) > '2027-01-10').toBe(true)
+  })
+})
+
+describe('billingPlanOf', () => {
+  it('le plan de l’abonnement fait foi', () => {
+    expect(billingPlanOf('business', 'public_sector')).toBe('business')
+  })
+  it('abonnement sans plan : un tenant secteur public le reste, sinon aucun plan', () => {
+    expect(billingPlanOf(null, 'public_sector')).toBe('public_sector')
+    expect(billingPlanOf(null, 'trial')).toBeNull()
+    expect(billingPlanOf('inconnu', null)).toBeNull()
   })
 })

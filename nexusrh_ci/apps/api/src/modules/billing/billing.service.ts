@@ -54,7 +54,7 @@ interface SettingsDbRow {
 export async function countActiveEmployees(pool: Pool, schemaName: string): Promise<number> {
   if (!SCHEMA_RE.test(schemaName)) throw new Error('invalid_schema')
   const { rows } = await pool.query<{ n: number | string }>(
-    `SELECT COUNT(*)::int AS n FROM "${schemaName}".employees WHERE status = 'active'`,
+    `SELECT COUNT(*)::int AS n FROM "${schemaName}".employees WHERE is_active = true AND deleted_at IS NULL`,
   )
   return Number(rows[0]?.n ?? 0)
 }

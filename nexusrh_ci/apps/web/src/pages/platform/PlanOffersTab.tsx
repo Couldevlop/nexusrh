@@ -112,7 +112,7 @@ export default function PlanOffersTab() {
     onError: (err: unknown) => {
       setSaved(false)
       const status = (err as { response?: { status?: number } })?.response?.status
-      setError(status === 400 ? t('offers.errors.invalid') : t('offers.errors.saveFailed'))
+      setError(status === 400 ? t('offers.errors.invalid') : status === 409 ? t('offers.errors.tiersInUse') : t('offers.errors.saveFailed'))
     },
   })
 

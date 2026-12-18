@@ -32,7 +32,7 @@ describe('api — réponse 402 billingLocked', () => {
     const spy = vi.fn()
     window.addEventListener('nexusrh:billing-locked', spy)
     api.defaults.adapter = rejectWith(402, { error: 'autre' })
-    await expect(api.post('/x', {})).rejects.toBeTruthy()
+    await expect(api.post('/employees', {})).rejects.toBeTruthy()
     window.removeEventListener('nexusrh:billing-locked', spy)
     expect(spy).not.toHaveBeenCalled()
   })

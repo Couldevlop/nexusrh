@@ -10,9 +10,9 @@
 import type { FastifyPluginAsync, FastifyReply } from 'fastify'
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
-import { addDays, addYears, lockGraceFor, lockOn, quarterlyInstallments, quarterStarts, resolveTier, type ResolvedTier } from '@nexusrhci/shared/billing'
+import { addDays, addYears, billingPlanOf, firstInvoiceSchedule, lockGraceFor, lockOn, quarterlyInstallments, quarterStarts, resolveTier, type ResolvedTier } from '@nexusrhci/shared/billing'
 import { issueCreditNote, issueInvoice } from '@nexusrhci/shared/billing-store'
-import { PLAN_OFFER_TYPES, type PlanOfferType } from '@nexusrhci/shared/plan-offers'
+import { type PlanOfferType } from '@nexusrhci/shared/plan-offers'
 import { pool } from '../../db/pool.js'
 import { auditPlatform } from '../../utils/audit-log.js'
 import { ensurePlatformSchema } from '../../utils/schema-migrations.js'
@@ -28,19 +28,6 @@ const PLAN_LABELS: Record<PlanOfferType, string> = {
   public_sector: 'Secteur public',
 }
 
-function isPlanOfferType(v: unknown): v is PlanOfferType {
-  return typeof v === 'string' && (PLAN_OFFER_TYPES as readonly string[]).includes(v)
-}
-
-/**
- * Plan courant servant au classement. Celui de l'abonnement fait foi ; s'il est
- * absent (tenants migrés : `subscriptions.plan_type` NULL), un tenant créé en
- * secteur public le reste — il n'est JAMAIS reclassé au comptage des salariés.
- */
-function currentPlanOf(subPlan: string | null, tenantPlan: string | null): PlanOfferType | null {
-  if (isPlanOfferType(subPlan)) return subPlan
-  return tenantPlan === 'public_sector' ? 'public_sector' : null
-}
 
 function planLabelOf(tier: ResolvedTier): string {
   return `${PLAN_LABELS[tier.planType]}${tier.tierIndex !== null ? ` (palier ${tier.tierIndex + 1})` : ''}`
@@ -397,12 +384,11 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
 
           const grid = await loadPriceGrid(client)
           const settings = await loadBillingSettings(client)
-          const tier = resolveTier(employees, grid, currentPlanOf(sub.plan_type, tenant.plan_type), sub.negotiated_price_fcfa)
+          const tier = resolveTier(employees, grid, billingPlanOf(sub.plan_type, tenant.plan_type), sub.negotiated_price_fcfa)
 
-          const trialAhead = tenant.trial_end !== null && tenant.trial_end > today
-          const periodStart = trialAhead && tenant.trial_end !== null ? tenant.trial_end : today
+          // Règle partagée avec la conversion d'essai du worker (@nexusrhci/shared/billing).
+          const { periodStart, dueDate } = firstInvoiceSchedule(today, tenant.trial_end, settings.lockGraceDays)
           const periodEnd = addYears(periodStart, 1)
-          const dueDate = trialAhead ? periodStart : addDays(today, settings.lockGraceDays)
           const quarterly = sub.cycle === 'quarterly'
           const amount = tier.annualPriceFcfa === null ? null
             : quarterly ? quarterlyInstallments(tier.annualPriceFcfa, settings.quarterlySurchargePct)[0]
@@ -411,6 +397,15 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
           // trimestriel (l'abonnement, lui, court toujours sur un an).
           const invoiceEnd = quarterly ? quarterStarts(periodStart)[1] : periodEnd
           const label = `Abonnement NexusRH ${planLabelOf(tier)} — du ${periodStart} au ${invoiceEnd}${quarterly ? ' — trimestre 1/4' : ''}`
+
+          // Prix absent et alerte `missing_price` déjà ouverte : ne pas la dupliquer à chaque clic.
+          if (amount === null) {
+            const open = await client.query(
+              `SELECT 1 FROM platform.billing_alerts WHERE tenant_id = $1 AND kind = 'missing_price' AND resolved_at IS NULL LIMIT 1`,
+              [tenantId],
+            )
+            if (open.rows.length > 0) return { kind: 'skipped' as const, reason: 'no_price' as const }
+          }
 
           const issued = await issueInvoice(client, {
             tenantId,
@@ -532,7 +527,7 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
 
           const grid = await loadPriceGrid(client)
           const settings = await loadBillingSettings(client)
-          const tier = resolveTier(employees, grid, currentPlanOf(sub.plan_type, tenant.plan_type), sub.negotiated_price_fcfa)
+          const tier = resolveTier(employees, grid, billingPlanOf(sub.plan_type, tenant.plan_type), sub.negotiated_price_fcfa)
 
           // Facture d'ouverture (first/renewal) : modalité ACTUELLE de l'abonnement.
           // Trimestrialité n° 2 à 4 : même numéro et même période que l'annulée.

@@ -118,6 +118,9 @@ async function route(sql: string, params: unknown[] = []): Promise<{ rows: unkno
   st.params.push(params)
   if (/^(BEGIN|COMMIT|ROLLBACK)$/.test(s)) return res([])
   if (/pg_advisory_xact_lock/.test(s)) return res([{}])
+  if (/SELECT 1 FROM platform\.billing_alerts WHERE tenant_id = \$1 AND kind = 'missing_price' AND resolved_at IS NULL/.test(s)) {
+    return res(st.alerts.filter(a => a.kind === 'missing_price').map(() => ({ '?column?': 1 })).slice(0, 1))
+  }
   if (/INSERT INTO platform\.billing_alerts/.test(s)) {
     st.alerts.push({ kind: String(params[1]), message: String(params[2]) })
     return res([], 1)
@@ -131,7 +134,7 @@ async function route(sql: string, params: unknown[] = []): Promise<{ rows: unkno
     return res([{ min_employees: 151, max_employees: null, price_fcfa: st.prices.enterprise }])
   }
   if (/FROM platform\.platform_settings/.test(s)) return res([SETTINGS_ROW])
-  if (/\.employees WHERE status = 'active'/.test(s)) return res([{ n: st.employees }])
+  if (/\.employees WHERE is_active = true AND deleted_at IS NULL/.test(s)) return res([{ n: st.employees }])
   if (/FROM platform\.tenants t LEFT JOIN platform\.subscriptions s/.test(s)) {
     return res([{
       tenant_id: TENANT, tenant_name: 'SOTRA', tenant_plan_type: st.tenantPlan, billing_enabled: st.sub.billing_enabled,
@@ -282,6 +285,23 @@ describe('POST /subscriptions/:tenantId/activate', () => {
     expect(st.sql).not.toContain('ROLLBACK')
     expect(st.invoices).toHaveLength(0)
     expect(st.sub.state).toBe('pending')
+  })
+
+  it('sans prix, deux clics : une seule alerte missing_price ouverte', async () => {
+    const url = `/platform/billing/subscriptions/${TENANT}/activate`
+    expect((await app.inject({ method: 'POST', url, headers: h('super_admin') })).statusCode).toBe(409)
+    const again = await app.inject({ method: 'POST', url, headers: h('super_admin') })
+    expect(again.statusCode).toBe(409)
+    expect(JSON.parse(again.body)).toMatchObject({ reason: 'no_price' })
+    expect(st.alerts.filter(a => a.kind === 'missing_price')).toHaveLength(1)
+  })
+
+  it('essai expiré il y a 10 jours : période à partir d’aujourd’hui, échéance aujourd’hui + grâce (règle partagée)', async () => {
+    st.prices.starter = 300_000
+    st.trialEnd = '2027-02-19'
+    const r = await app.inject({ method: 'POST', url: `/platform/billing/subscriptions/${TENANT}/activate`, headers: h('super_admin') })
+    expect(r.statusCode).toBe(200)
+    expect(st.invoices[0]).toMatchObject({ reason: 'first', period_start: TODAY, due_date: '2027-03-16' })
   })
 
   it('annuel, hors essai : facture first au prix Starter, échéance = aujourd’hui + grâce, état actif', async () => {
