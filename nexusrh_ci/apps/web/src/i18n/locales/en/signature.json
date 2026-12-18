@@ -3,8 +3,14 @@
   "subtitle": "Get your HR documents signed electronically with an audit trail.",
   "loading": "Loading…",
   "loadError": "Unable to load requests.",
-  "errors": { "generic": "Something went wrong. Please try again.", "dismiss": "Dismiss" },
-  "tabs": { "requests": "Requests", "mine": "To sign" },
+  "errors": {
+    "generic": "Something went wrong. Please try again.",
+    "dismiss": "Dismiss"
+  },
+  "tabs": {
+    "requests": "Requests",
+    "mine": "To sign"
+  },
   "statuses": {
     "draft": "Draft",
     "pending": "In progress",
@@ -51,7 +57,13 @@
     "declined": "Declined",
     "pending": "Pending",
     "order": "Order",
-    "ip": "IP"
+    "ip": "IP",
+    "fingerprint": "Document SHA-256 fingerprint (frozen when sent)",
+    "noFingerprint": "Not computed yet (computed when sent)",
+    "verify": "Verify integrity",
+    "intact": "Document intact: fingerprints match",
+    "altered": "Warning: the document no longer matches what was signed",
+    "notVerifiable": "Cannot verify: no fingerprint was frozen for this request"
   },
   "mine": {
     "empty": "No document awaiting your signature.",

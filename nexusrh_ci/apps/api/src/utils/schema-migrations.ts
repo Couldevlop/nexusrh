@@ -758,6 +758,10 @@ export async function ensureTenantSchema(schemaName: string): Promise<void> {
     `CREATE INDEX IF NOT EXISTS "${schemaName}_sig_req_status_idx" ON "${schemaName}".signature_requests(status, created_at DESC)`,
     `CREATE INDEX IF NOT EXISTS "${schemaName}_sig_signatory_req_idx" ON "${schemaName}".signature_signatories(request_id)`,
     `CREATE INDEX IF NOT EXISTS "${schemaName}_sig_signatory_emp_idx" ON "${schemaName}".signature_signatories(employee_id)`,
+    // Empreinte SHA-256 du document signé (loi CI n° 2013-546, art. 23 et 36).
+    `ALTER TABLE "${schemaName}".signature_requests ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`,
+    `ALTER TABLE "${schemaName}".signature_requests ADD COLUMN IF NOT EXISTS document_hashed_at timestamptz`,
+    `ALTER TABLE "${schemaName}".signature_signatories ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`,
 
     // ── Sécurité & conformité : SSO/AD + SIEM (config singleton par tenant) ───
     `CREATE TABLE IF NOT EXISTS "${schemaName}".sso_config (

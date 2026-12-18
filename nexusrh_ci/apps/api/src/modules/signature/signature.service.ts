@@ -9,6 +9,7 @@
  * Conforme à l'exigence DAO « signature électronique » : piste d'audit par
  * signataire (qui, quand, IP) gérée côté routes (OWASP A09).
  */
+import { createHash } from 'node:crypto'
 
 export const REQUEST_STATUSES = ['draft', 'pending', 'signed', 'declined', 'cancelled', 'expired'] as const
 export type RequestStatus = (typeof REQUEST_STATUSES)[number]
@@ -76,4 +77,57 @@ export function canSignatorySign(
   if (!signatory || signatory.status !== 'pending') return false
   const next = nextSignatoryOrder(allSignatories, sequential)
   return next === null || signatory.orderIndex === next
+}
+
+// ── Empreinte du document (loi CI n° 2013-546, art. 23 et 36) ─────────────────
+// Le lien entre la signature et l'acte doit pouvoir se prouver. L'empreinte
+// SHA-256 est figée à l'envoi sur la demande, puis recopiée sur chaque
+// signataire au moment où il signe : une signature porte ainsi la trace exacte
+// de ce qui a été signé.
+//  - document du dossier salarié (document_id) : SHA-256 des octets du fichier ;
+//  - sinon : SHA-256 d'un descripteur canonique de la demande (identifiant,
+//    intitulé, type, lien, message), qui est ce que le signataire voit.
+
+/** Champs d'une demande qui décrivent l'acte soumis à signature. */
+export interface SignableDescriptor {
+  id: string
+  title: string
+  document_type: string
+  document_id: string | null
+  document_url: string | null
+  message: string | null
+}
+
+/** SHA-256 hexadécimal du descripteur canonique (ordre des clés fixe). */
+export function documentDescriptorSha256(d: SignableDescriptor): string {
+  const canonical = JSON.stringify([
+    'nexusrh-signature-v1', d.id, d.title, d.document_type, d.document_id ?? null, d.document_url ?? null, d.message ?? null,
+  ])
+  return createHash('sha256').update(canonical, 'utf8').digest('hex')
+}
+
+export interface IntegritySignatory { id: string; status: string; document_sha256: string | null }
+
+export interface IntegrityReport {
+  /** true = intact ; false = altéré ; null = aucune empreinte figée (demande antérieure). */
+  intact: boolean | null
+  frozenSha256: string | null
+  currentSha256: string
+  signatories: Array<{ id: string; status: string; signedSha256: string | null; matches: boolean | null }>
+}
+
+/** Compare l'empreinte courante à l'empreinte figée et à celle de chaque signature. */
+export function checkIntegrity(
+  frozenSha256: string | null, currentSha256: string, signatories: IntegritySignatory[],
+): IntegrityReport {
+  const rows = signatories.map((s) => ({
+    id: s.id,
+    status: s.status,
+    signedSha256: s.document_sha256,
+    matches: s.document_sha256 ? s.document_sha256 === (frozenSha256 ?? currentSha256) : null,
+  }))
+  const intact = frozenSha256 === null
+    ? null
+    : frozenSha256 === currentSha256 && rows.every((r) => r.matches !== false)
+  return { intact, frozenSha256, currentSha256, signatories: rows }
 }

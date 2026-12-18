@@ -1142,6 +1142,11 @@ export async function provisionTenantSchema(schemaName: string): Promise<void> {
   await q(`CREATE INDEX IF NOT EXISTS "${schemaName}_sig_req_status_idx" ON ${s}.signature_requests(status, created_at DESC)`)
   await q(`CREATE INDEX IF NOT EXISTS "${schemaName}_sig_signatory_req_idx" ON ${s}.signature_signatories(request_id)`)
   await q(`CREATE INDEX IF NOT EXISTS "${schemaName}_sig_signatory_emp_idx" ON ${s}.signature_signatories(employee_id)`)
+  // Empreinte SHA-256 du document (loi CI n° 2013-546, art. 23 et 36) : figée à
+  // l'envoi sur la demande, recopiée sur chaque signature.
+  await q(`ALTER TABLE ${s}.signature_requests ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`)
+  await q(`ALTER TABLE ${s}.signature_requests ADD COLUMN IF NOT EXISTS document_hashed_at timestamptz`)
+  await q(`ALTER TABLE ${s}.signature_signatories ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`)
 
   // Sécurité & conformité : SSO/AD + SIEM (config singleton par tenant)
   await q(`CREATE TABLE IF NOT EXISTS ${s}.sso_config (

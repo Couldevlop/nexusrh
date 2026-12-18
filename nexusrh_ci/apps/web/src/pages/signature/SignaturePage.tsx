@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { FileSignature, Plus, Trash2, Send, X, Check, PenLine } from 'lucide-react'
+import { FileSignature, Plus, Trash2, Send, X, Check, PenLine, ShieldCheck } from 'lucide-react'
 import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/authStore'
 import { cn } from '@/lib/utils'
@@ -19,9 +19,16 @@ interface RequestRow {
 }
 interface SignatoryRow {
   id: string; name: string; email: string | null; status: string; order_index: number
-  signed_at: string | null; ip_address: string | null
+  signed_at: string | null; ip_address: string | null; document_sha256: string | null
 }
-interface RequestDetail extends RequestRow { signatories: SignatoryRow[] }
+interface RequestDetail extends RequestRow { signatories: SignatoryRow[]; document_sha256: string | null; document_hashed_at: string | null }
+/** Résultat de GET /signature/requests/:id/integrity (empreintes SHA-256). */
+interface IntegrityReport {
+  intact: boolean | null
+  frozenSha256: string | null
+  currentSha256: string
+  signatories: Array<{ id: string; status: string; signedSha256: string | null; matches: boolean | null }>
+}
 interface MineRow { id: string; title: string; document_type: string; status: string; my_status: string; signatory_id: string }
 
 const STATUS_STYLE: Record<string, string> = {
@@ -52,6 +59,13 @@ export default function SignaturePage() {
   const detailQ = useQuery({
     queryKey: ['signature', 'request', open], enabled: !!open,
     queryFn: async () => (await api.get(`/signature/requests/${open}`)).data.data as RequestDetail,
+  })
+
+  const [integrity, setIntegrity] = useState<{ id: string; report: IntegrityReport } | null>(null)
+  const checkIntegrity = useMutation({
+    mutationFn: async (id: string) => (await api.get(`/signature/requests/${id}/integrity`)).data.data as IntegrityReport,
+    onError: (e: unknown) => setActionError(apiErrorMessage(e, t('errors.generic'))),
+    onSuccess: (report, id) => { setActionError(null); setIntegrity({ id, report }) },
   })
 
   const refresh = () => {
@@ -227,6 +241,22 @@ export default function SignaturePage() {
 
                 {open === r.id && detailQ.data && (
                   <div className="mt-3 space-y-2 border-t border-border pt-3">
+                    <div className="space-y-1 rounded-md bg-muted/40 p-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{t('detail.fingerprint')}</p>
+                      <p className="break-all font-mono text-[11px]">{detailQ.data.document_sha256 ?? t('detail.noFingerprint')}</p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button type="button" disabled={checkIntegrity.isPending} onClick={() => checkIntegrity.mutate(r.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs hover:bg-accent disabled:opacity-50">
+                          <ShieldCheck className="h-3.5 w-3.5" /> {t('detail.verify')}
+                        </button>
+                        {integrity?.id === r.id && (
+                          <span className={cn('text-xs font-medium',
+                            integrity.report.intact === true ? 'text-emerald-700' : integrity.report.intact === false ? 'text-rose-700' : 'text-muted-foreground')}>
+                            {t(integrity.report.intact === true ? 'detail.intact' : integrity.report.intact === false ? 'detail.altered' : 'detail.notVerifiable')}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                     <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('detail.signatories')}</p>
                     {detailQ.data.signatories.map((s) => (
                       <div key={s.id} className="flex items-center justify-between gap-2 text-sm">
