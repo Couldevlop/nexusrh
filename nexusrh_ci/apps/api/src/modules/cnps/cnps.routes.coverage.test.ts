@@ -177,7 +177,7 @@ describe('POST /cnps/declarations/generate — branches restantes', () => {
         total_cnps_sal: '15000', total_cnps_pat: '20000',
         cnps_retraite_sal: '10000', cnps_retraite_pat: '14000',
         cnps_pf_pat: '4000', cnps_at_pat: '2000',
-        gross_salary: '200000', net_payable: '170000',
+        gross_salary: '200000', net_payable: '170000', closed_slips: '3',
       }] }) // slipsRes
       .mockResolvedValueOnce({ rows: [] }) // UPDATE
       .mockResolvedValueOnce({ rows: [] }) // audit_log
@@ -218,7 +218,7 @@ describe('POST /cnps/declarations/generate — branches restantes', () => {
         total_cnps_sal: '15000', total_cnps_pat: '20000',
         cnps_retraite_sal: '0', cnps_retraite_pat: '0',
         cnps_pf_pat: '0', cnps_at_pat: '0',
-        gross_salary: '200000', net_payable: '170000',
+        gross_salary: '200000', net_payable: '170000', closed_slips: '3',
       }] }) // slipsRes
       .mockRejectedValueOnce(new Error('colonne legal_entity_id inconnue')) // INSERT main -> catch
       .mockResolvedValueOnce({ rows: [{ id: 'decl-ins-fb' }] }) // INSERT fallback
@@ -400,9 +400,10 @@ describe('POST /cnps/disa/generate — branches restantes', () => {
       .mockResolvedValueOnce({ rows: [{ has_subsidiaries: true }] }) // tenant
       .mockResolvedValueOnce({ rows: [{ id: UUID_A }] }) // legal_entity valide
       .mockResolvedValueOnce({ rows: [{
-        employee_id: UUID_A, first_name: 'A', last_name: 'D',
-        cnps_number: 'C', nni: 'N', job_title: 'Dev',
-        total_sal: '1200000', total_cnps_sal: '75600', total_its: '12000',
+        employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C',
+        birth_date: '1990-01-01', hire_date: '2020-01-01', exit_date: null,
+        period_id: 'p1', period_status: 'closed', month: '2024-01',
+        gross_salary: '1200000', total_cnps_sal: '75600', its: '12000', lines: [],
       }] }) // empsRes
       .mockResolvedValueOnce({ rows: [] }) // INSERT/UPDATE
       .mockResolvedValueOnce({ rows: [] }) // audit
@@ -418,9 +419,10 @@ describe('POST /cnps/disa/generate — branches restantes', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false }] }) // tenant
       .mockResolvedValueOnce({ rows: [{
-        employee_id: UUID_A, first_name: 'A', last_name: 'D',
-        cnps_number: 'C', nni: 'N', job_title: 'Dev',
-        total_sal: '1200000', total_cnps_sal: '75600', total_its: '12000',
+        employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C',
+        birth_date: '1990-01-01', hire_date: '2020-01-01', exit_date: null,
+        period_id: 'p1', period_status: 'closed', month: '2024-01',
+        gross_salary: '1200000', total_cnps_sal: '75600', its: '12000', lines: [],
       }] }) // empsRes
       .mockRejectedValueOnce(new Error('colonne legal_entity_id inconnue')) // INSERT main -> catch
       .mockResolvedValueOnce({ rows: [] }) // INSERT fallback
@@ -924,9 +926,12 @@ describe('GET /cnps/disa/:year/export — branches restantes', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [] }) // tenant absent
       .mockResolvedValueOnce({ rows: [{
-        data: [{ employee_id: UUID_A, first_name: 'A', last_name: 'D',
-                 nni: 'N', cnps_number: 'C', job_title: 'Dev',
-                 total_sal: '1200000', total_cnps_sal: '75600', total_its: '12000' }],
+        data: [{ format: 'EN-GIC-11-v04', employee_id: UUID_A, numero_ordre: 1,
+                 nom: 'D', prenoms: 'A', cnps_number: 'C', annee_naissance: '1990',
+                 date_embauche: '01/01/2020', date_depart: '', type_salarie: 'M',
+                 duree_travaillee: 12, salaire_brut_annuel: 1200000,
+                 salaire_soumis_am_pf_at: 900000, salaire_soumis_retraite: 1200000,
+                 codes_branches: '1-2-3-4', observations: '' }],
         year: 2024, employees_count: 1,
         masse_salariale: '1200000', total_cnps: '75600', total_its: '12000',
       }] })
@@ -936,8 +941,9 @@ describe('GET /cnps/disa/:year/export — branches restantes', () => {
       headers: authHeaders(app, 'hr_officer'),
     })
     expect(res.statusCode).toBe(200)
-    expect(res.body).toContain('DÉCLARATION INDIVIDUELLE')
-    expect(res.body).toContain('TOTAL GÉNÉRAL')
+    // CSV données seules : en-tête EN-GIC-11 en première ligne, ni préambule ni TOTAL
+    expect(res.body.replace(/^\uFEFF/, '').split('\r\n')[0]).toMatch(/^N_ORDRE;NOM;PRENOMS;N_CNPS;/)
+    expect(res.body).not.toContain('TOTAL')
   })
 
   it('refuse employee (403)', async () => {
