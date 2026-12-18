@@ -111,6 +111,8 @@ const PREFIX: Record<string, string> = {
   'habilitations/fiche.routes.ts': '/habilitations',
   'habilitations/delegation.routes.ts': '/habilitations',
   'habilitations/audit.routes.ts': '/habilitations',
+  // Droit d'accès / portabilité (loi CI 2013-450, art. 38), ajouté le 18/12/2026.
+  'privacy/data-export.routes.ts': '/me',
   'interims/interims.routes.ts': '/settings',
   'payroll/ci-2023-impact.routes.ts': '/payroll',
   'recruitment/funnel-stats.routes.ts': '/recruitment',

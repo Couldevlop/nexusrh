@@ -758,6 +758,11 @@ export async function ensureTenantSchema(schemaName: string): Promise<void> {
     `CREATE INDEX IF NOT EXISTS "${schemaName}_sig_req_status_idx" ON "${schemaName}".signature_requests(status, created_at DESC)`,
     `CREATE INDEX IF NOT EXISTS "${schemaName}_sig_signatory_req_idx" ON "${schemaName}".signature_signatories(request_id)`,
     `CREATE INDEX IF NOT EXISTS "${schemaName}_sig_signatory_emp_idx" ON "${schemaName}".signature_signatories(employee_id)`,
+    // Empreinte SHA-256 du document signé (loi CI n° 2013-546, art. 23 et 36).
+    `ALTER TABLE "${schemaName}".signature_requests ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`,
+    `ALTER TABLE "${schemaName}".signature_requests ADD COLUMN IF NOT EXISTS document_hashed_at timestamptz`,
+    `ALTER TABLE "${schemaName}".signature_requests ADD COLUMN IF NOT EXISTS document_hash_source varchar(12)`,
+    `ALTER TABLE "${schemaName}".signature_signatories ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`,
 
     // ── Sécurité & conformité : SSO/AD + SIEM (config singleton par tenant) ───
     `CREATE TABLE IF NOT EXISTS "${schemaName}".sso_config (
@@ -1124,6 +1129,11 @@ export async function ensurePlatformSchema(): Promise<void> {
     // Seuil d'anonymat des enquêtes climat social (nb minimal de réponses avant
     // restitution des résultats). NULL = défaut applicatif (5, climate.service).
     `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS climate_min_responses int CHECK (climate_min_responses IS NULL OR climate_min_responses BETWEEN 2 AND 100)`,
+    // Candidatures (loi CI 2013-450, art. 16, 28, 43) : durée de conservation des
+    // candidatures non retenues, NULL = 24 mois (packages/shared/application-retention),
+    // purgées chaque jour par le worker ; contact affiché au candidat pour ses droits.
+    `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS application_retention_months int CHECK (application_retention_months IS NULL OR application_retention_months BETWEEN 1 AND 120)`,
+    `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS recruitment_privacy_contact varchar(180)`,
 
     // ── IA : autorisation d'usage de la clé plateforme par tenant ─────────────
     // true (défaut) = le tenant sans sa propre clé bénéficie du repli sur la clé

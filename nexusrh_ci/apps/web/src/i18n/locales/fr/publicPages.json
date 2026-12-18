@@ -68,5 +68,16 @@
   "interviewSim": {
     "trainButton": "S'entraîner à l'entretien",
     "trainUnavailable": "L'entraînement n'est pas disponible pour cette offre."
+  },
+  "privacy": {
+    "title": "Vos données personnelles",
+    "controller": "Responsable du traitement : {{company}}, l'entreprise qui recrute. Vos données (identité, coordonnées, CV, lettre, réponses, prétention salariale) servent uniquement à traiter votre candidature.",
+    "recipients": "Destinataires : l'équipe RH et les responsables du recrutement de l'entreprise, ainsi que l'éditeur du logiciel NexusRH (OpenLab Consulting), sous-traitant technique.",
+    "ai": "Votre CV peut être analysé par un service d'intelligence artificielle pour aider au pré-tri, éventuellement situé hors de Côte d'Ivoire. Aucune décision n'est prise sans examen par une personne.",
+    "retention_one": "Durée de conservation : si votre candidature n’est pas retenue, elle est supprimée {{count}} mois après la fin du processus.",
+    "retention_other": "Durée de conservation : si votre candidature n’est pas retenue, elle est supprimée {{count}} mois après la fin du processus.",
+    "rightsWithContact": "Vous disposez d'un droit d'accès, de rectification, d'opposition et de suppression de vos données (loi CI n° 2013-450) : écrivez à {{email}}.",
+    "rightsNoContact": "Vous disposez d'un droit d'accès, de rectification, d'opposition et de suppression de vos données (loi CI n° 2013-450) : adressez votre demande à {{company}}.",
+    "consent": "J'ai pris connaissance de ces informations et j'accepte le traitement de mes données pour cette candidature."
   }
 }

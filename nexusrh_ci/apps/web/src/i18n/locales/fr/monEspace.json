@@ -93,7 +93,11 @@
       "readonly": "Lecture seule",
       "dg": "Direction générale",
       "raf_site": "RAF de site"
-    }
+    },
+    "dataExport": "Télécharger mes données",
+    "dataExportBusy": "Préparation…",
+    "dataExportHint": "Fichier JSON de vos données personnelles (droit d’accès et de portabilité).",
+    "dataExportError": "Téléchargement impossible. Réessayez."
   },
   "absences": {
     "title": "Mes absences",

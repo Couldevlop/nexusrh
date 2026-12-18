@@ -60,7 +60,8 @@
     "delete": "Delete",
     "deleteConfirm": "Permanently delete \"{{title}}\"?\nAssociated applications will be lost.",
     "emptyAll": "No job openings",
-    "emptyFiltered": "No \"{{filter}}\" job"
+    "emptyFiltered": "No \"{{filter}}\" job",
+    "deleteError": "Could not delete the job offer."
   },
   "jobStatus": {
     "open": "Open",
@@ -245,7 +246,11 @@
     "gaps": "Gaps",
     "attentionPoints": "Points of attention",
     "errorUpload": "Upload error",
-    "errorAnalysis": "AI analysis error"
+    "errorAnalysis": "AI analysis error",
+    "delete": "Delete permanently",
+    "deleteHint": "Erases the application, its CV and related documents (CI law No. 2013-450)",
+    "deleteConfirm": "Permanently delete {{name}}'s application? The CV, cover letter, answers and any contract proposal will be erased. This cannot be undone.",
+    "deleteError": "Could not delete. Try again."
   },
   "countries": {
     "CI": "Côte d'Ivoire",
@@ -495,7 +500,10 @@
     "paymentIban": "Bank account / IBAN (optional)",
     "paymentBankRequired": "Enter the bank name.",
     "paymentHint": "Payment method to be filled in on the employee record",
-    "warnings": { "invalid_email": "The candidate’s email is not valid: the record was created without an email. Enter a valid address on the employee record.", "payment_not_applied": "Payment method not applied: existing employee record — edit it on the record." },
+    "warnings": {
+      "invalid_email": "The candidate’s email is not valid: the record was created without an email. Enter a valid address on the employee record.",
+      "payment_not_applied": "Payment method not applied: existing employee record — edit it on the record."
+    },
     "confirmHire": "Hire and create the record",
     "confirmHireLink": "Hire and link the record",
     "viewEmployee": "View employee record",

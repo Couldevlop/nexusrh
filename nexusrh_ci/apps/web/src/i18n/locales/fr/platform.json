@@ -572,7 +572,7 @@
         "https": "Utiliser HTTPS en production (certificat Let's Encrypt)",
         "mfa": "Activer MFA pour tous les comptes super_admin",
         "backup": "Configurer un backup PostgreSQL quotidien",
-        "sovereign": "Hébergement souverain CI pour clients secteur public"
+        "sovereign": "Étudier un hébergement en Côte d'Ivoire (ou on-premise) pour les clients du secteur public"
       }
     },
     "notifications": {
@@ -632,7 +632,7 @@
       "defaultAddress": "Cocody, Rivièra Faya Lauriers 8, Abidjan, Côte d'Ivoire",
       "complianceTitle": "Conformité réglementaire CI",
       "compliance": {
-        "dataLaw": "Données hébergées conformément à la loi CI 2013-450 sur la protection des données personnelles",
+        "dataLaw": "Traitement des données soumis à la loi CI n° 2013-450 — formalités ARTCI à la charge de l'employeur et de l'éditeur",
         "labourCode": "Respect du Code du Travail CI (loi n°2015-532 du 20 juillet 2015)",
         "cnps": "Déclarations CNPS conformes à la réglementation 2024",
         "disa": "Génération DISA conforme loi 99-477 du 2 août 1999",

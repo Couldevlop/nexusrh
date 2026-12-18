@@ -113,7 +113,7 @@ describe('POST /public/:slug/jobs/:jobId/apply', () => {
     primeDeposit()
     const r = await app.inject({
       method: 'POST', url: `/recruitment/public/sotra/jobs/${JOB}/apply`,
-      payload: { first_name: 'Awa', last_name: 'Koné', email: 'awa@example.ci', answers: { q1: 2 } },
+      payload: { first_name: 'Awa', last_name: 'Koné', email: 'awa@example.ci', answers: { q1: 2 }, privacy_consent: true },
     })
     expect(r.statusCode).toBe(201)
 
@@ -130,7 +130,7 @@ describe('POST /public/:slug/jobs/:jobId/apply', () => {
     primeDeposit()
     const r = await app.inject({
       method: 'POST', url: `/recruitment/public/sotra/jobs/${JOB}/apply`,
-      payload: { first_name: 'Awa', last_name: 'Koné', email: 'awa2@example.ci', answers: { q1: 7 } },
+      payload: { first_name: 'Awa', last_name: 'Koné', email: 'awa2@example.ci', answers: { q1: 7 }, privacy_consent: true },
     })
     expect(r.statusCode).toBe(201)
     const insert = queryMock.mock.calls.find(c => /INSERT INTO .*applications/.test(String(c[0])))
@@ -141,7 +141,7 @@ describe('POST /public/:slug/jobs/:jobId/apply', () => {
     primeDeposit()
     const r = await app.inject({
       method: 'POST', url: `/recruitment/public/sotra/jobs/${JOB}/apply`,
-      payload: { first_name: 'Awa', last_name: 'Koné', email: 'awa3@example.ci', answers: {} },
+      payload: { first_name: 'Awa', last_name: 'Koné', email: 'awa3@example.ci', answers: {}, privacy_consent: true },
     })
     expect(r.statusCode).toBe(400)
     expect(r.json().error).toMatch(/obligatoires/i)
@@ -152,7 +152,7 @@ describe('POST /public/:slug/jobs/:jobId/apply', () => {
     primeDeposit()
     await app.inject({
       method: 'POST', url: `/recruitment/public/sotra/jobs/${JOB}/apply`,
-      payload: { first_name: 'Awa', last_name: 'Koné', email: 'awa4@example.ci', answers: { q1: 7 } },
+      payload: { first_name: 'Awa', last_name: 'Koné', email: 'awa4@example.ci', answers: { q1: 7 }, privacy_consent: true },
     })
     const insert = queryMock.mock.calls.find(c => /INSERT INTO .*applications/.test(String(c[0])))
     // screening_decision n'est pas renseignée à l'insertion : elle reste NULL,

@@ -173,6 +173,8 @@ export const EXACT_ROUTES: Readonly<Record<string, RoutePermission>> = {
   'GET /employees/:id/check-delete': { fn: 'employees', action: 'delete' },
   'GET /settings/termination-rules': { fn: 'hr_settings', action: 'configure' },
   'GET /settings/leave-policy': { fn: 'hr_settings', action: 'configure' },
+  // Conservation des candidatures (loi CI 2013-450) : même règle que les autres réglages DRH.
+  'GET /settings/recruitment-privacy': { fn: 'hr_settings', action: 'configure' },
   'GET /settings/absence-types': { fn: 'hr_settings', action: 'configure' },
   'GET /settings/payroll-rules': { fn: 'hr_settings', action: 'configure' },
   'GET /settings/workflow': { fn: 'hr_settings', action: 'configure' },

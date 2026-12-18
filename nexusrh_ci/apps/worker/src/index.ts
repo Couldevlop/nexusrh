@@ -11,6 +11,7 @@ import { processAttendancePollJob } from './jobs/attendance-poll.js'
 import { processAttendanceEvaluateJob } from './jobs/attendance-evaluate.js'
 import { processAttendanceCronJob } from './jobs/attendance-cron.js'
 import { processInterviewSimConsentPurgeJob } from './jobs/interview-sim-consent-purge.js'
+import { processRecruitmentRetentionPurgeJob } from './jobs/recruitment-retention-purge.js'
 import { processHabilitationsDailyJob } from './jobs/habilitations-daily.js'
 import { processPasswordExpiryNoticeJob } from './jobs/password-expiry-notice.js'
 import { processPlatformReportJob } from './jobs/platform-report.js'
@@ -142,6 +143,20 @@ async function scheduleInterviewSimConsentPurgeCron(): Promise<void> {
   logger.info({ pattern }, 'interview-sim-consent-purge: cron quotidien programmé')
 }
 
+// Candidatures non retenues : purge quotidienne au-delà de la durée de
+// conservation du tenant (24 mois par défaut ; loi CI 2013-450, art. 16 et 43).
+// 03h45 Africa/Abidjan, après la purge des consentements d'entretien.
+async function scheduleRecruitmentRetentionPurgeCron(): Promise<void> {
+  const pattern = process.env['RECRUITMENT_PURGE_CRON'] ?? '45 3 * * *'
+  const q = new Queue('recruitment-retention-purge', { connection })
+  await q.upsertJobScheduler(
+    'recruitment-retention-purge-daily',
+    { pattern, tz: 'Africa/Abidjan' },
+    { name: 'recruitment-retention-purge-daily', data: {} },
+  )
+  logger.info({ pattern }, 'recruitment-retention-purge: cron quotidien programmé')
+}
+
 // Rappels avant expiration du mot de passe (J-7, J-2, J-1). Programmé tôt le
 // matin, heure d'Abidjan : le salarié trouve l'avertissement en arrivant, et
 // non le soir quand il ne peut plus rien faire. La politique a expiré en
@@ -227,6 +242,7 @@ async function registerSchedulers(): Promise<void> {
   await scheduleLegislationWatchCron()
   await scheduleAttendanceCron()
   await scheduleInterviewSimConsentPurgeCron()
+  await scheduleRecruitmentRetentionPurgeCron()
   await scheduleHabilitationsDailyCron()
   await schedulePasswordExpiryCron()
   await scheduleBillingDailyCron()
@@ -264,6 +280,7 @@ async function start(): Promise<void> {
   workers.push(createWorker('attendance-evaluate', processAttendanceEvaluateJob as JobHandler))
   workers.push(createWorker('attendance-cron', processAttendanceCronJob as JobHandler))
   workers.push(createWorker('interview-sim-consent-purge', processInterviewSimConsentPurgeJob as JobHandler))
+  workers.push(createWorker('recruitment-retention-purge', processRecruitmentRetentionPurgeJob as JobHandler))
   workers.push(createWorker('habilitations-daily', processHabilitationsDailyJob as JobHandler))
   workers.push(createWorker('password-expiry-notice', processPasswordExpiryNoticeJob as JobHandler))
   workers.push(createWorker('platform-report', processPlatformReportJob as JobHandler))
@@ -277,7 +294,7 @@ async function start(): Promise<void> {
       queues: [
         'email', 'payroll-ci', 'cnps-declaration', 'ai-scoring-ci',
         'legal-watch', 'legislation-watch', 'attendance-poll', 'attendance-evaluate',
-        'attendance-cron', 'interview-sim-consent-purge', 'habilitations-daily',
+        'attendance-cron', 'interview-sim-consent-purge', 'recruitment-retention-purge', 'habilitations-daily',
         'platform-report', 'billing-daily',
       ],
     },

@@ -91,6 +91,44 @@ describe('GOLDEN IA hybride — executeAiTool (defense in depth, OWASP A01)', ()
     }
   })
 
+  // Loi CI 2013-450 art. 21 et 26 (étude ARTCI du 18/12/2026, écart B-03) : le
+  // risque de burn-out est une inférence relative à la santé. L'outil ne doit
+  // JAMAIS transmettre au fournisseur d'IA une identité associée à ce risque.
+  it('salariés à surveiller : agrégats par département, aucune identité nominative', async () => {
+    let capturedSql = ''
+    const rows = [
+      { department: 'Exploitation', assessed: '12', burnout_high: '2', departure_high: '3' },
+      { department: 'Finance', assessed: '2', burnout_high: '1', departure_high: '0' },
+      { department: null, assessed: '1', burnout_high: '0', departure_high: '1' },
+    ]
+    const spyPool = {
+      query: (sql: string) => { capturedSql = sql; return Promise.resolve({ rows }) },
+    } as unknown as Pool
+    const r = await executeAiTool(spyPool, { schemaName: 'tenant_x', role: 'admin', hrScope: () => 'TRUE' }, 'get_employees_at_risk', {})
+
+    // Aucune colonne d'identité n'est seulement lue.
+    expect(capturedSql).not.toMatch(/first_name|last_name|job_title|matricule|email/)
+    expect(capturedSql).toMatch(/GROUP BY/)
+    // Aucune clé nominative dans la réponse envoyée au modèle.
+    const serialized = JSON.stringify(r)
+    expect(serialized).not.toMatch(/"employee"|jobTitle|firstName|lastName|employeesAtRisk/)
+
+    const byDept = r['byDepartment'] as Array<Record<string, unknown>>
+    expect(byDept[0]).toEqual({ department: 'Exploitation', assessed: 12, burnoutRiskHigh: 2, departureRiskHigh: 3 })
+    // Petits effectifs (< 3) regroupés : un département de 2 personnes ne doit pas
+    // permettre de retrouver qui est concerné.
+    expect(byDept.some(d => d['department'] === 'Finance')).toBe(false)
+    const others = byDept.find(d => String(d['department']).startsWith('Autres'))
+    expect(others).toEqual({ department: 'Autres (effectif < 3)', assessed: 3, burnoutRiskHigh: 1, departureRiskHigh: 1 })
+    expect(r['totals']).toEqual({ assessed: 15, burnoutRiskHigh: 3, departureRiskHigh: 4 })
+  })
+
+  it('salariés à surveiller : la description de l\'outil n\'annonce plus de liste nominative', () => {
+    const tool = buildToolsForRole('admin').find(t => t.name === 'get_employees_at_risk')
+    expect(tool?.description).not.toMatch(/top 5/i)
+    expect(tool?.description).toMatch(/département/i)
+  })
+
   it('statut paie : closed = validée, avec le nom du valideur', async () => {
     const rows = [{
       month: '2026-05', status: 'closed', closed_at: '2026-06-05T10:00:00Z',

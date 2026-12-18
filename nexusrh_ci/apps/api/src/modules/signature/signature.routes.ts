@@ -13,7 +13,8 @@ import { z } from 'zod'
 import { pool as rawPool } from '../../db/pool.js'
 import {
   DOCUMENT_TYPES, canSend, canCancel, canDelete, deriveStatus, canSignatorySign,
-  type Signatory, type RequestStatus,
+  documentDescriptorSha256, checkIntegrity,
+  type Signatory, type RequestStatus, type SignableDescriptor, type IntegritySignatory, type DocumentFingerprint,
 } from './signature.service.js'
 import { auditTenant } from '../../utils/audit-log.js'
 import { badRequest } from '../../utils/http-errors.js'
@@ -87,6 +88,26 @@ async function recomputeStatus(schema: string, requestId: string, expiresAt: str
     [status, requestId],
   )
   return status
+}
+
+/** Colonnes de la demande qui décrivent l'acte (cf. SignableDescriptor). */
+const DESCRIPTOR_COLUMNS = 'id, title, document_type, document_id, document_url, message'
+
+/**
+ * Empreinte SHA-256 COURANTE de l'acte soumis à signature (loi CI n° 2013-546,
+ * art. 23 et 36). Un document du dossier salarié (document_id) est haché sur
+ * ses octets, en base (`sha256(bytes)`, sans rapatrier le fichier) ; sinon on
+ * hache le descripteur canonique de la demande.
+ */
+async function currentDocumentSha256(schema: string, d: SignableDescriptor): Promise<DocumentFingerprint> {
+  if (d.document_id) {
+    const f = await rawPool.query<{ sha256: string }>(
+      `SELECT encode(sha256(bytes), 'hex') AS sha256 FROM "${schema}".employee_documents WHERE id = $1`,
+      [d.document_id],
+    )
+    if (f.rows[0]?.sha256) return { sha256: f.rows[0].sha256, source: 'file' }
+  }
+  return { sha256: documentDescriptorSha256(d), source: 'descriptor' }
 }
 
 /**
@@ -184,6 +205,29 @@ const signatureRoutes: FastifyPluginAsync = async (fastify) => {
     },
   })
 
+  // GET /signature/requests/:id/integrity — vérifie que le document n'a pas
+  // changé depuis l'envoi et que chaque signature porte la même empreinte.
+  fastify.get('/requests/:id/integrity', {
+    preHandler: [fastify.authorize(...READ_ROLES)],
+    schema: { tags: ['signature'], summary: 'Vérifier l\'intégrité du document signé' },
+    handler: async (request, reply) => {
+      const schema = request.user.schemaName
+      const { id } = request.params as { id: string }
+      if (!UUID_RE.test(id)) return badRequest(reply, 'id invalide')
+      const r = await rawPool.query<SignableDescriptor & { document_sha256: string | null }>(
+        `SELECT document_sha256, ${DESCRIPTOR_COLUMNS} FROM "${schema}".signature_requests WHERE id = $1 AND ${await signatureScope(request, schema, 'signature_requests.id', 'signature_requests.created_by')}`,
+        [id],
+      )
+      const row = r.rows[0]
+      if (!row) return reply.status(404).send({ error: 'Demande introuvable' })
+      const sigs = await rawPool.query<IntegritySignatory>(
+        `SELECT id, status, document_sha256 FROM "${schema}".signature_signatories WHERE request_id = $1 ORDER BY order_index`, [id],
+      )
+      const current = await currentDocumentSha256(schema, row)
+      return reply.send({ data: { ...checkIntegrity(row.document_sha256, current.sha256, sigs.rows), source: current.source } })
+    },
+  })
+
   // POST /signature/requests/:id/send — brouillon → en cours
   fastify.post('/requests/:id/send', {
     preHandler: [fastify.authorize(...WRITE_ROLES)],
@@ -192,13 +236,19 @@ const signatureRoutes: FastifyPluginAsync = async (fastify) => {
       const schema = request.user.schemaName
       const { id } = request.params as { id: string }
       if (!UUID_RE.test(id)) return badRequest(reply, 'id invalide')
-      const r = await rawPool.query(`SELECT status FROM "${schema}".signature_requests WHERE id = $1 AND ${await signatureScope(request, schema, 'signature_requests.id', 'signature_requests.created_by')}`, [id])
-      if (!r.rows[0]) return reply.status(404).send({ error: 'Demande introuvable' })
+      const r = await rawPool.query<SignableDescriptor & { status: string }>(`SELECT status, ${DESCRIPTOR_COLUMNS} FROM "${schema}".signature_requests WHERE id = $1 AND ${await signatureScope(request, schema, 'signature_requests.id', 'signature_requests.created_by')}`, [id])
+      const row = r.rows[0]
+      if (!row) return reply.status(404).send({ error: 'Demande introuvable' })
       const cnt = await rawPool.query(`SELECT COUNT(*)::int AS n FROM "${schema}".signature_signatories WHERE request_id = $1`, [id])
-      if (!canSend(r.rows[0].status as RequestStatus, cnt.rows[0].n)) return badRequest(reply, 'Demande non envoyable (statut ou signataires)')
-      await rawPool.query(`UPDATE "${schema}".signature_requests SET status = 'pending', updated_at = now() WHERE id = $1`, [id])
-      audit(schema, request.user.sub, 'signature.sent', id, {}, request.ip ?? null)
-      return reply.send({ data: { id, status: 'pending' } })
+      if (!canSend(row.status as RequestStatus, cnt.rows[0].n)) return badRequest(reply, 'Demande non envoyable (statut ou signataires)')
+      // Empreinte figée à l'envoi : c'est la référence de toutes les signatures.
+      const fp = await currentDocumentSha256(schema, row)
+      await rawPool.query(
+        `UPDATE "${schema}".signature_requests SET status = 'pending', document_sha256 = $2, document_hash_source = $3, document_hashed_at = now(), updated_at = now() WHERE id = $1`,
+        [id, fp.sha256, fp.source],
+      )
+      audit(schema, request.user.sub, 'signature.sent', id, { documentSha256: fp.sha256, source: fp.source }, request.ip ?? null)
+      return reply.send({ data: { id, status: 'pending', documentSha256: fp.sha256, documentHashSource: fp.source } })
     },
   })
 
@@ -271,21 +321,38 @@ const signatureRoutes: FastifyPluginAsync = async (fastify) => {
       const empId = request.user.employeeId ?? null
       if (!empId) return reply.status(403).send({ error: 'Aucun profil salarié rattaché', statusCode: 403 })
 
-      const r = await rawPool.query(`SELECT status, sequential, expires_at FROM "${schema}".signature_requests WHERE id = $1`, [id])
-      if (!r.rows[0]) return reply.status(404).send({ error: 'Demande introuvable' })
+      const r = await rawPool.query<SignableDescriptor & {
+        status: string; sequential: boolean; expires_at: string | null; document_sha256: string | null
+      }>(`SELECT status, sequential, expires_at, document_sha256, ${DESCRIPTOR_COLUMNS} FROM "${schema}".signature_requests WHERE id = $1`, [id])
+      const req = r.rows[0]
+      if (!req) return reply.status(404).send({ error: 'Demande introuvable' })
       const sigs = await rawPool.query<SignatoryRow>(`SELECT id, status, order_index, employee_id FROM "${schema}".signature_signatories WHERE request_id = $1`, [id])
       const mine = sigs.rows.find((s) => s.employee_id === empId)
       if (!mine) return reply.status(403).send({ error: 'Vous n\'êtes pas signataire de ce document', statusCode: 403 })
-      if (!canSignatorySign(r.rows[0].status as RequestStatus, toSig(mine), sigs.rows.map(toSig), !!r.rows[0].sequential)) {
+      if (!canSignatorySign(req.status as RequestStatus, toSig(mine), sigs.rows.map(toSig), !!req.sequential)) {
         return badRequest(reply, 'Signature impossible (statut, tour de signature ou déjà signé)')
       }
+      // Intégrité : le document doit être celui qui a été envoyé. Une demande
+      // envoyée avant ce contrôle n'a pas d'empreinte figée : on la fige ici.
+      const fp = await currentDocumentSha256(schema, req)
+      const documentSha256 = fp.sha256
+      if (req.document_sha256 && req.document_sha256 !== documentSha256) {
+        audit(schema, request.user.sub, 'signature.integrity_failed', id, { expected: req.document_sha256, actual: documentSha256 }, request.ip ?? null)
+        return reply.status(409).send({ error: 'Le document a été modifié depuis son envoi : signature refusée', statusCode: 409 })
+      }
+      if (!req.document_sha256) {
+        await rawPool.query(
+          `UPDATE "${schema}".signature_requests SET document_sha256 = $2, document_hash_source = $3, document_hashed_at = now() WHERE id = $1 AND document_sha256 IS NULL`,
+          [id, documentSha256, fp.source],
+        )
+      }
       await rawPool.query(
-        `UPDATE "${schema}".signature_signatories SET status = 'signed', signed_at = now(), signature_text = $1, ip_address = $2 WHERE id = $3`,
-        [parsed.data.signatureText, request.ip ?? null, mine.id],
+        `UPDATE "${schema}".signature_signatories SET status = 'signed', signed_at = now(), signature_text = $1, ip_address = $2, document_sha256 = $4 WHERE id = $3`,
+        [parsed.data.signatureText, request.ip ?? null, mine.id, documentSha256],
       )
-      const status = await recomputeStatus(schema, id, r.rows[0].expires_at)
-      audit(schema, request.user.sub, 'signature.signed', id, { signatoryId: mine.id }, request.ip ?? null)
-      return reply.send({ data: { id, status } })
+      const status = await recomputeStatus(schema, id, req.expires_at)
+      audit(schema, request.user.sub, 'signature.signed', id, { signatoryId: mine.id, documentSha256 }, request.ip ?? null)
+      return reply.send({ data: { id, status, documentSha256 } })
     },
   })
 

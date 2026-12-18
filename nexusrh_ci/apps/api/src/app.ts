@@ -89,6 +89,7 @@ import habilitationStructureRoutes from './modules/habilitations/structure.route
 import habilitationFicheRoutes from './modules/habilitations/fiche.routes.js'
 import habilitationDelegationRoutes from './modules/habilitations/delegation.routes.js'
 import habilitationAuditRoutes from './modules/habilitations/audit.routes.js'
+import dataExportRoutes from './modules/privacy/data-export.routes.js'
 
 export async function buildApp() {
   const fastify = Fastify({
@@ -507,6 +508,8 @@ export async function buildApp() {
   await fastify.register(habilitationAuditRoutes, { prefix: '/habilitations' })
   await fastify.register(interviewSimRoutes, { prefix: '/interview-sim' })
   await fastify.register(interviewSimPublicRoutes, { prefix: '/public/interview-sim' })
+  // Droit d'accès / portabilité (loi CI 2013-450, art. 29 et 38) : export de SES données.
+  await fastify.register(dataExportRoutes, { prefix: '/me' })
 
   // ── 404 handler ───────────────────────────────────────────────────────────────
   fastify.setNotFoundHandler((_request, reply) => {

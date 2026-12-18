@@ -42,6 +42,7 @@ const BOUNDARY = '----nexusrhCvTest'
 function multipart(fileBytes: Buffer, mime: string, filename: string): Buffer {
   const fields: Array<[string, string]> = [
     ['first_name', 'Awa'],
+    ['privacy_consent', 'true'],
     ['last_name', 'Koné'],
     ['email', 'awa.kone@example.ci'],
   ]

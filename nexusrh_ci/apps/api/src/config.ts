@@ -62,6 +62,10 @@ const envSchema = z.object({
   CLAMAV_HOST:       z.string().optional(),
   CLAMAV_PORT:       z.coerce.number().default(3310),
   CLAMAV_TIMEOUT_MS: z.coerce.number().default(15_000),
+  // Archive de restitution d'un tenant (GET /platform/tenants/:id/export?includeFiles=true) :
+  // taille maximale d'un fichier embarqué et du total embarqué, en Mo.
+  TENANT_EXPORT_MAX_FILE_MB:    z.coerce.number().int().positive().default(50),
+  TENANT_EXPORT_MAX_ARCHIVE_MB: z.coerce.number().int().positive().default(2048),
   JWT_EXPIRES_IN:        z.string().default('7d'),
   JWT_REFRESH_EXPIRES_IN: z.string().default('30d'),
   MFA_ISSUER:            z.string().default('NexusRH'),
@@ -236,6 +240,10 @@ if (env.NODE_ENV === 'production') {
 }
 
 export const config = {
+  tenantExport: {
+    maxFileBytes:    env.TENANT_EXPORT_MAX_FILE_MB * 1024 * 1024,
+    maxArchiveBytes: env.TENANT_EXPORT_MAX_ARCHIVE_MB * 1024 * 1024,
+  },
   env:      env.NODE_ENV,
   appName:  env.APP_NAME,
   appUrl:   env.APP_URL,

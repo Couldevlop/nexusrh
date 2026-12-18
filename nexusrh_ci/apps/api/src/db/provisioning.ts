@@ -5,6 +5,7 @@ import { payrollReminderTableStatements } from './payroll-reminders.js'
 import { disaPerEntityStatements } from './disa-records.js'
 import { employeeDocumentsTableStatements } from './employee-documents.js'
 import { contractProposalsTableStatements } from './contract-proposals.js'
+import { applicationPrivacyStatements } from './application-privacy.js'
 import { habilitationTableStatements } from './habilitations.js'
 import { interimTableStatements } from './interims.js'
 import { auditChainStatements, auditPurgeFunctionStatements } from './audit-chain.js'
@@ -1142,6 +1143,12 @@ export async function provisionTenantSchema(schemaName: string): Promise<void> {
   await q(`CREATE INDEX IF NOT EXISTS "${schemaName}_sig_req_status_idx" ON ${s}.signature_requests(status, created_at DESC)`)
   await q(`CREATE INDEX IF NOT EXISTS "${schemaName}_sig_signatory_req_idx" ON ${s}.signature_signatories(request_id)`)
   await q(`CREATE INDEX IF NOT EXISTS "${schemaName}_sig_signatory_emp_idx" ON ${s}.signature_signatories(employee_id)`)
+  // Empreinte SHA-256 du document (loi CI n° 2013-546, art. 23 et 36) : figée à
+  // l'envoi sur la demande, recopiée sur chaque signature.
+  await q(`ALTER TABLE ${s}.signature_requests ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`)
+  await q(`ALTER TABLE ${s}.signature_requests ADD COLUMN IF NOT EXISTS document_hashed_at timestamptz`)
+  await q(`ALTER TABLE ${s}.signature_requests ADD COLUMN IF NOT EXISTS document_hash_source varchar(12)`)
+  await q(`ALTER TABLE ${s}.signature_signatories ADD COLUMN IF NOT EXISTS document_sha256 varchar(64)`)
 
   // Sécurité & conformité : SSO/AD + SIEM (config singleton par tenant)
   await q(`CREATE TABLE IF NOT EXISTS ${s}.sso_config (
@@ -1508,6 +1515,8 @@ export async function provisionTenantSchema(schemaName: string): Promise<void> {
   await q(`CREATE INDEX IF NOT EXISTS idx_${schemaName}_decisions_recent ON ${s}.recruitment_decisions(decided_at DESC)`)
   await q(`CREATE INDEX IF NOT EXISTS idx_${schemaName}_decisions_job ON ${s}.recruitment_decisions(job_id, decided_at DESC)`)
   await applyFunnelColumns(s, schemaName, q)
+  // Candidatures : consentement horodaté + clé étrangère vers l'offre (loi 2013-450)
+  for (const stmt of applicationPrivacyStatements(schemaName)) await q(stmt)
 
   // ── Cycle de vie du mot de passe (OWASP A07) ─────────────────────────────────
   // ⚠️ Doit rester aligné avec ensureTenantSchema (utils/schema-migrations.ts).
@@ -1718,6 +1727,9 @@ export async function ensureRecruitmentSchemaMigrated(schemaName: string): Promi
   await applyFunnelColumns(s, schemaName, q)
   // Propositions de contrat versionnées (POST/PUT /applications/:id/contract…)
   for (const stmt of contractProposalsTableStatements(schemaName)) await q(stmt)
+  // Candidatures : consentement horodaté + clé étrangère vers l'offre (loi 2013-450).
+  // APRÈS contract_proposals : le nettoyage des orphelins y efface les PDF liés.
+  for (const stmt of applicationPrivacyStatements(schemaName)) await q(stmt)
 }
 
 /**

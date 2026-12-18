@@ -6,6 +6,8 @@ import {
   deriveStatus,
   nextSignatoryOrder,
   canSignatorySign,
+  documentDescriptorSha256,
+  checkIntegrity,
   type Signatory,
 } from './signature.service.js'
 
@@ -64,5 +66,39 @@ describe('signature.service — ordre & droit de signer', () => {
     expect(canSignatorySign('draft', list[1], list, true)).toBe(false)
     expect(canSignatorySign('pending', list[0], list, true)).toBe(false) // déjà signé
     expect(canSignatorySign('pending', undefined, list, true)).toBe(false)
+  })
+})
+
+// Loi CI n° 2013-546 art. 23 et 36 (étude ARTCI du 18/12/2026, écart E-03) :
+// le lien entre la signature et l'acte doit pouvoir se prouver. L'empreinte
+// SHA-256 du document est figée à l'envoi et recopiée sur chaque signature.
+describe('signature.service — empreinte du document', () => {
+  const base = {
+    id: '11111111-1111-1111-1111-111111111111', title: 'CDI Kouassi', document_type: 'contract',
+    document_id: null, document_url: null, message: null,
+  }
+  it('empreinte descriptive : SHA-256 hexadécimal (64 car.), déterministe', () => {
+    const a = documentDescriptorSha256(base)
+    expect(a).toMatch(/^[0-9a-f]{64}$/)
+    expect(documentDescriptorSha256({ ...base })).toBe(a)
+  })
+  it('toute modification du titre, du lien ou du message change l\'empreinte', () => {
+    const a = documentDescriptorSha256(base)
+    expect(documentDescriptorSha256({ ...base, title: 'CDI Kouassi bis' })).not.toBe(a)
+    expect(documentDescriptorSha256({ ...base, document_url: 'https://x/doc.pdf' })).not.toBe(a)
+    expect(documentDescriptorSha256({ ...base, message: 'Merci' })).not.toBe(a)
+  })
+  it('vérification : intact seulement si l\'empreinte courante égale l\'empreinte figée et celle de chaque signature', () => {
+    const h = 'a'.repeat(64)
+    const ok = checkIntegrity(h, h, [{ id: 's1', status: 'signed', document_sha256: h }, { id: 's2', status: 'pending', document_sha256: null }])
+    expect(ok.intact).toBe(true)
+    expect(ok.signatories).toEqual([
+      { id: 's1', status: 'signed', signedSha256: h, matches: true },
+      { id: 's2', status: 'pending', signedSha256: null, matches: null },
+    ])
+    expect(checkIntegrity(h, 'b'.repeat(64), []).intact).toBe(false)
+    expect(checkIntegrity(h, h, [{ id: 's1', status: 'signed', document_sha256: 'c'.repeat(64) }]).intact).toBe(false)
+    // Aucune empreinte figée (demande antérieure au correctif) : non vérifiable.
+    expect(checkIntegrity(null, h, []).intact).toBe(null)
   })
 })
