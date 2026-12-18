@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify'
 import { z } from 'zod'
+import type { PoolClient } from 'pg'
 import { ensureRecruitmentSchemaMigrated } from '../../db/provisioning.js'
 import {
   analyzeCV, isModelAvailable,
@@ -37,6 +38,9 @@ import {
   CONTRACT_GENERATION_DISABLED, isContractGenerationEnabled, loadContractEmployer,
   saveContractProposal, proposalFileName,
 } from './contract-proposal.service.js'
+import {
+  clampApplicationRetentionMonths, deleteApplicationsCascade,
+} from '@nexusrhci/shared/application-retention'
 
 // `extractCvText` et `isMagicByteConsistent` viennent de
 // services/cv-extraction.service.ts. Ce fichier en hébergeait une COPIE locale
@@ -59,7 +63,53 @@ const publicApplySchema = z.object({
   cv_text:      z.string().max(50000).optional(),
   /** Réponses aux questions éliminatoires de l'offre, indexées par id de question. */
   answers:      z.record(z.string(), z.union([z.boolean(), z.number(), z.string().max(200)])).optional(),
+  /**
+   * Acceptation de la notice d'information (loi CI n° 2013-450, art. 28).
+   * Booléen en JSON, chaîne « true » / « on » en multipart (case à cocher).
+   * Obligatoire : contrôlée explicitement après le parse pour un message clair.
+   */
+  privacy_consent: z.union([z.literal(true), z.literal('true'), z.literal('on')]).optional(),
 })
+
+/**
+ * Version de la notice d'information candidat affichée par la page carrières.
+ * Stockée avec l'horodatage du consentement : si la notice change, on sait
+ * laquelle chaque candidat a acceptée.
+ */
+const PRIVACY_NOTICE_VERSION = '2026-12-18'
+const PRIVACY_CONSENT_REQUIRED = 'Vous devez prendre connaissance de la notice sur le traitement de vos données personnelles et l\'accepter pour postuler.'
+
+interface PrivacyNotice {
+  controller: string
+  retentionMonths: number
+  contactEmail: string | null
+  aiProcessing: boolean
+  version: string
+}
+
+/**
+ * Contenu de la notice d'information (art. 28) : le responsable du traitement
+ * est l'entreprise qui recrute ; la durée de conservation est celle de son
+ * réglage (24 mois par défaut) ; l'IA est mentionnée dès que le module est actif
+ * (analyse des CV et pré-tri). En cas de doute sur les modules, on l'annonce :
+ * mieux vaut une information de trop qu'un transfert tu.
+ */
+async function buildPrivacyNotice(
+  t: { name: string; schema_name: string; application_retention_months: number | null; recruitment_privacy_contact: string | null },
+): Promise<PrivacyNotice> {
+  let aiProcessing = true
+  try {
+    const modules = await getModulesForSchema(pool, t.schema_name)
+    aiProcessing = modules.ai !== false
+  } catch { /* information maximale par défaut */ }
+  return {
+    controller: t.name,
+    retentionMonths: clampApplicationRetentionMonths(t.application_retention_months),
+    contactEmail: t.recruitment_privacy_contact ?? null,
+    aiProcessing,
+    version: PRIVACY_NOTICE_VERSION,
+  }
+}
 
 // Limite de taille du CV déposé via la page carrières publique (5 Mo) — plus
 // stricte que l'upload RH authentifié (10 Mo) pour limiter l'abus anonyme.
@@ -533,12 +583,90 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
       const schema = request.user.schemaName
       const { id } = request.params as { id: string }
       if (!(await jobInHrScope(request, schema, id))) return reply.status(404).send({ error: JOB_NOT_FOUND })
+      // Règle (loi CI 2013-450, art. 16) : une offre ne part jamais seule. Avant,
+      // ses candidatures restaient en base, CV compris, sans offre pour les voir.
+      //  - une candidature en cours OU embauchée bloque la suppression (409) :
+      //    la première attend une réponse, la seconde est l'historique d'une
+      //    embauche — il faut clôturer l'offre, pas la supprimer ;
+      //  - sinon (aucune candidature, ou seulement des rejets), les candidatures
+      //    sont effacées avec l'offre, dans la même transaction.
+      let client: PoolClient | null = null
       try {
-        await pool.query(`DELETE FROM "${schema}".recruitment_jobs WHERE id = $1`, [id])
-        return reply.send({ success: true })
+        const counts = await pool.query<{ active: number; total: number }>(
+          `SELECT count(*) FILTER (WHERE COALESCE(stage, 'new') <> 'rejected')::int AS active,
+                  count(*)::int AS total
+             FROM "${schema}".applications WHERE job_id = $1`,
+          [id],
+        )
+        const active = counts.rows[0]?.active ?? 0
+        if (active > 0) {
+          return reply.status(409).send({
+            error: `Cette offre a ${active} candidature(s) en cours ou embauchée(s) : clôturez-la plutôt que de la supprimer, ou rejetez d'abord les candidatures en cours.`,
+            reason: 'active_applications',
+          })
+        }
+        client = await pool.connect()
+        await client.query('BEGIN')
+        const ids = await client.query<{ id: string }>(`SELECT id FROM "${schema}".applications WHERE job_id = $1`, [id])
+        const deletedApplications = await deleteApplicationsCascade(client, schema, ids.rows.map((r) => r.id))
+        await client.query(`DELETE FROM "${schema}".recruitment_jobs WHERE id = $1`, [id])
+        await client.query('COMMIT')
+        auditTenant(schema, {
+          userId: request.user.sub, action: 'recruitment.job_deleted', entity: 'recruitment_job', entityId: id,
+          changes: { deletedApplications }, ip: request.ip ?? null,
+        })
+        return reply.send({ success: true, deletedApplications })
       } catch (err) {
+        if (client) await client.query('ROLLBACK').catch(() => undefined)
         fastify.log.error(err)
         return reply.status(500).send({ error: 'Erreur serveur' })
+      } finally {
+        client?.release()
+      }
+    },
+  })
+
+  // DELETE /applications/:id — effacement définitif d'une candidature (droit à
+  // l'effacement, loi CI 2013-450 art. 33 ; conservation limitée, art. 16).
+  // CV (bytea), texte, lettre, réponses, proposition de contrat et décisions
+  // liées partent ensemble. Une candidature embauchée est devenue un dossier
+  // salarié : elle n'est pas effaçable ici (409).
+  fastify.delete('/applications/:id', {
+    preHandler: [fastify.authorize('admin', 'hr_manager')],
+    handler: async (request, reply) => {
+      const schema = request.user.schemaName
+      const { id } = request.params as { id: string }
+      if (!UUID_PARAM_RE.test(id)) return reply.status(400).send({ error: 'Identifiant invalide' })
+      if (!(await applicationInHrScope(request, schema, id))) return reply.status(404).send({ error: 'Candidature introuvable' })
+      let client: PoolClient | null = null
+      try {
+        const found = await pool.query<{ id: string; stage: string | null }>(
+          `SELECT id, stage FROM "${schema}".applications WHERE id = $1`, [id],
+        )
+        const row = found.rows[0]
+        if (!row) return reply.status(404).send({ error: 'Candidature introuvable' })
+        if (row.stage === 'hired') {
+          return reply.status(409).send({
+            error: 'Candidature embauchée : elle fait partie du dossier du salarié et ne peut pas être effacée ici.',
+            reason: 'hired',
+          })
+        }
+        client = await pool.connect()
+        await client.query('BEGIN')
+        await deleteApplicationsCascade(client, schema, [id])
+        await client.query('COMMIT')
+        // Journal : identifiant seulement, jamais l'identité du candidat effacé.
+        auditTenant(schema, {
+          userId: request.user.sub, action: 'recruitment.application_deleted', entity: 'application', entityId: id,
+          changes: { stage: row.stage }, ip: request.ip ?? null,
+        })
+        return reply.send({ success: true })
+      } catch (err) {
+        if (client) await client.query('ROLLBACK').catch(() => undefined)
+        fastify.log.error(err)
+        return reply.status(500).send({ error: 'Erreur serveur' })
+      } finally {
+        client?.release()
       }
     },
   })
@@ -1620,9 +1748,10 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
         schema_name: string; name: string; slug: string
         primary_color: string | null; secondary_color: string | null
         logo_url: string | null; city: string | null; sector: string | null
+        application_retention_months: number | null; recruitment_privacy_contact: string | null
       }>(
         `SELECT schema_name, name, slug, primary_color, secondary_color,
-                logo_url, city, sector
+                logo_url, city, sector, application_retention_months, recruitment_privacy_contact
            FROM platform.tenants
           WHERE slug = $1 AND status IN ('active','trial')
           LIMIT 1`,
@@ -1650,6 +1779,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
           secondaryColor: t.secondary_color ?? '#F48C06',
           logoUrl: t.logo_url,
         },
+        privacyNotice: await buildPrivacyNotice(t),
         data: jobs.rows,
         count: jobs.rowCount ?? 0,
       })
@@ -1665,9 +1795,10 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
         schema_name: string; name: string; slug: string
         primary_color: string | null; secondary_color: string | null
         logo_url: string | null; city: string | null
+        application_retention_months: number | null; recruitment_privacy_contact: string | null
       }>(
         `SELECT schema_name, name, slug, primary_color, secondary_color,
-                logo_url, city
+                logo_url, city, application_retention_months, recruitment_privacy_contact
            FROM platform.tenants
           WHERE slug = $1 AND status IN ('active','trial')
           LIMIT 1`,
@@ -1722,6 +1853,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
           secondaryColor: t.secondary_color ?? '#F48C06',
           logoUrl: t.logo_url,
         },
+        privacyNotice: await buildPrivacyNotice(t),
         data: { ...jobPublic, screeningQuestions, interviewSim },
       })
     },
@@ -1790,6 +1922,12 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
         })
       }
       const body = parsed.data
+      if (!body.privacy_consent) {
+        return reply.status(400).send({
+          error: PRIVACY_CONSENT_REQUIRED,
+          issues: [{ field: 'privacy_consent', message: PRIVACY_CONSENT_REQUIRED }],
+        })
+      }
 
       // Prétention salariale optionnelle (string en multipart, number en JSON).
       let expectedSalary: number | null = null
@@ -1872,9 +2010,10 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
           (job_id, first_name, last_name, email, phone, cover_letter, cv_text,
            cv_blob, cv_mime_type, cv_filename, cv_size_bytes, cv_url, expected_salary,
            stage, source,
-           screening_answers, screening_verdict, screening_failed_rules, screened_at)
+           screening_answers, screening_verdict, screening_failed_rules, screened_at,
+           privacy_consent_at, privacy_notice_version)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'new','careers_page',
-                $14,$15,$16,now())
+                $14,$15,$16,now(),now(),$17)
         RETURNING id, stage
       `, 'NULL'), [
         jobId, body.first_name, body.last_name, body.email,
@@ -1883,6 +2022,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
         JSON.stringify(answers),
         screening.verdict,
         JSON.stringify(screening.failedRules),
+        PRIVACY_NOTICE_VERSION,
       ])
 
       // Audit log non-bloquant (OWASP A09). Candidature ANONYME : pas d'auteur

@@ -60,7 +60,8 @@
     "delete": "Supprimer",
     "deleteConfirm": "Supprimer définitivement \"{{title}}\" ?\nLes candidatures associées seront perdues.",
     "emptyAll": "Aucune offre de recrutement",
-    "emptyFiltered": "Aucune offre \"{{filter}}\""
+    "emptyFiltered": "Aucune offre \"{{filter}}\"",
+    "deleteError": "Suppression de l'offre impossible."
   },
   "jobStatus": {
     "open": "Ouverte",
@@ -245,7 +246,11 @@
     "gaps": "Lacunes",
     "attentionPoints": "Points d'attention",
     "errorUpload": "Erreur upload",
-    "errorAnalysis": "Erreur analyse IA"
+    "errorAnalysis": "Erreur analyse IA",
+    "delete": "Supprimer définitivement",
+    "deleteHint": "Efface la candidature, son CV et les documents liés (loi CI n° 2013-450)",
+    "deleteConfirm": "Supprimer définitivement la candidature de {{name}} ? Le CV, la lettre, les réponses et la proposition de contrat éventuelle seront effacés. Action irréversible.",
+    "deleteError": "Suppression impossible. Réessayez."
   },
   "countries": {
     "CI": "Côte d'Ivoire",
@@ -495,7 +500,10 @@
     "paymentIban": "RIB / IBAN (facultatif)",
     "paymentBankRequired": "Renseignez la banque.",
     "paymentHint": "Mode de paiement à renseigner dans la fiche",
-    "warnings": { "invalid_email": "L’email du candidat n’est pas valide : la fiche a été créée sans email. Saisissez une adresse valide dans la fiche employé.", "payment_not_applied": "Mode de paiement non appliqué : fiche employé existante — à modifier dans la fiche." },
+    "warnings": {
+      "invalid_email": "L’email du candidat n’est pas valide : la fiche a été créée sans email. Saisissez une adresse valide dans la fiche employé.",
+      "payment_not_applied": "Mode de paiement non appliqué : fiche employé existante — à modifier dans la fiche."
+    },
     "confirmHire": "Recruter et créer la fiche",
     "confirmHireLink": "Recruter et relier la fiche",
     "viewEmployee": "Voir la fiche employé",

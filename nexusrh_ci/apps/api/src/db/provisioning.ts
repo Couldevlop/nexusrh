@@ -5,6 +5,7 @@ import { payrollReminderTableStatements } from './payroll-reminders.js'
 import { disaPerEntityStatements } from './disa-records.js'
 import { employeeDocumentsTableStatements } from './employee-documents.js'
 import { contractProposalsTableStatements } from './contract-proposals.js'
+import { applicationPrivacyStatements } from './application-privacy.js'
 import { habilitationTableStatements } from './habilitations.js'
 import { interimTableStatements } from './interims.js'
 import { auditChainStatements, auditPurgeFunctionStatements } from './audit-chain.js'
@@ -1514,6 +1515,8 @@ export async function provisionTenantSchema(schemaName: string): Promise<void> {
   await q(`CREATE INDEX IF NOT EXISTS idx_${schemaName}_decisions_recent ON ${s}.recruitment_decisions(decided_at DESC)`)
   await q(`CREATE INDEX IF NOT EXISTS idx_${schemaName}_decisions_job ON ${s}.recruitment_decisions(job_id, decided_at DESC)`)
   await applyFunnelColumns(s, schemaName, q)
+  // Candidatures : consentement horodaté + clé étrangère vers l'offre (loi 2013-450)
+  for (const stmt of applicationPrivacyStatements(schemaName)) await q(stmt)
 
   // ── Cycle de vie du mot de passe (OWASP A07) ─────────────────────────────────
   // ⚠️ Doit rester aligné avec ensureTenantSchema (utils/schema-migrations.ts).
@@ -1724,6 +1727,9 @@ export async function ensureRecruitmentSchemaMigrated(schemaName: string): Promi
   await applyFunnelColumns(s, schemaName, q)
   // Propositions de contrat versionnées (POST/PUT /applications/:id/contract…)
   for (const stmt of contractProposalsTableStatements(schemaName)) await q(stmt)
+  // Candidatures : consentement horodaté + clé étrangère vers l'offre (loi 2013-450).
+  // APRÈS contract_proposals : le nettoyage des orphelins y efface les PDF liés.
+  for (const stmt of applicationPrivacyStatements(schemaName)) await q(stmt)
 }
 
 /**

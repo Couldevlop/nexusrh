@@ -112,7 +112,7 @@ describe('POST /recruitment/public/:slug/jobs/:id/apply — réception CV', () =
     const res = await app.inject({
       method: 'POST',
       url: `/recruitment/public/${SLUG}/jobs/${JOB}/apply`,
-      payload: { first_name: 'Awa', last_name: 'Kone', email: 'awa.kone@example.com' },
+      payload: { first_name: 'Awa', last_name: 'Kone', email: 'awa.kone@example.com', privacy_consent: true },
     })
     expect(res.statusCode).toBe(201)
     const params = applicationsInsertCall()?.[1] as unknown[]
@@ -127,7 +127,7 @@ describe('POST /recruitment/public/:slug/jobs/:id/apply — réception CV', () =
     const boundary = '----nexustest1234'
     const payload = multipartBody(
       boundary,
-      { first_name: 'Jean', last_name: 'Brou', email: 'jean.brou@example.com', expected_salary: '450000' },
+      { first_name: 'Jean', last_name: 'Brou', email: 'jean.brou@example.com', expected_salary: '450000', privacy_consent: 'true' },
       { name: 'cv', filename: 'cv_jean.txt', type: 'text/plain', content: 'Developpeur 5 ans React Node CNPS Abidjan' },
     )
     const res = await app.inject({
@@ -151,7 +151,7 @@ describe('POST /recruitment/public/:slug/jobs/:id/apply — réception CV', () =
     const boundary = '----nexustest5678'
     const payload = multipartBody(
       boundary,
-      { first_name: 'Mal', last_name: 'Ware', email: 'mal.ware@example.com' },
+      { first_name: 'Mal', last_name: 'Ware', email: 'mal.ware@example.com', privacy_consent: 'true' },
       { name: 'cv', filename: 'evil.exe', type: 'application/x-msdownload', content: 'MZ...' },
     )
     const res = await app.inject({

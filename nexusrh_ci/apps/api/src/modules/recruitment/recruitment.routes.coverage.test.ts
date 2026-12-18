@@ -427,7 +427,9 @@ describe('GET/PUT /recruitment/jobs/:id/screening-criteria', () => {
 // ── DELETE /jobs/:id ───────────────────────────────────────────────────────────
 describe('DELETE /recruitment/jobs/:id', () => {
   it('supprime une offre (success)', async () => {
-    queryMock.mockResolvedValueOnce({ rows: [] })
+    queryMock.mockResolvedValue({ rows: [] }) // audit_log
+    queryMock.mockResolvedValueOnce({ rows: [{ active: 0, total: 0 }] }) // aucune candidature
+    clientQueryMock.mockResolvedValue({ rows: [], rowCount: 0 }) // transaction
     const token = tokenFor(app, 'admin')
     const res = await app.inject({
       method: 'DELETE',
@@ -1359,7 +1361,7 @@ describe('POST /recruitment/public/:slug/jobs/:jobId/apply — branches restante
     const res = await app.inject({
       method: 'POST',
       url: `/recruitment/public/${SLUG}/jobs/${JOB}/apply`,
-      payload: { first_name: 'Awa', last_name: 'Kone', email: 'awa@example.com' },
+      payload: { first_name: 'Awa', last_name: 'Kone', email: 'awa@example.com', privacy_consent: true },
     })
     expect(res.statusCode).toBe(409)
     expect(JSON.parse(res.body).applicationId).toBe('existing-app')
@@ -1372,6 +1374,7 @@ describe('POST /recruitment/public/:slug/jobs/:jobId/apply — branches restante
     const boundary = '----pub1'
     const parts: Buffer[] = []
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="first_name"\r\n\r\nJean\r\n`, 'utf-8'))
+    parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="privacy_consent"\r\n\r\ntrue\r\n`, 'utf-8'))
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="last_name"\r\n\r\nBrou\r\n`, 'utf-8'))
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="email"\r\n\r\njean@example.com\r\n`, 'utf-8'))
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="autre"; filename="x.txt"\r\nContent-Type: text/plain\r\n\r\nignored\r\n`, 'utf-8'))
@@ -1424,6 +1427,7 @@ describe('POST /recruitment/public/:slug/jobs/:jobId/apply — branches restante
     const boundary = '----pub4'
     const parts: Buffer[] = []
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="first_name"\r\n\r\nMimi\r\n`, 'utf-8'))
+    parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="privacy_consent"\r\n\r\ntrue\r\n`, 'utf-8'))
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="last_name"\r\n\r\nKone\r\n`, 'utf-8'))
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="email"\r\n\r\nmimi@example.com\r\n`, 'utf-8'))
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="cv"; filename="cv.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-broken\r\n`, 'utf-8'))
@@ -1445,7 +1449,7 @@ describe('POST /recruitment/public/:slug/jobs/:jobId/apply — branches restante
     const res = await app.inject({
       method: 'POST',
       url: `/recruitment/public/inconnu/jobs/${JOB}/apply`,
-      payload: { first_name: 'A', last_name: 'B', email: 'a@b.com' },
+      payload: { first_name: 'A', last_name: 'B', email: 'a@b.com', privacy_consent: true },
     })
     expect(res.statusCode).toBe(404)
   })
@@ -1460,7 +1464,7 @@ describe('POST /recruitment/public/:slug/jobs/:jobId/apply — branches restante
     const res = await app.inject({
       method: 'POST',
       url: `/recruitment/public/${SLUG}/jobs/${JOB}/apply`,
-      payload: { first_name: 'A', last_name: 'B', email: 'a@b.com' },
+      payload: { first_name: 'A', last_name: 'B', email: 'a@b.com', privacy_consent: true },
     })
     expect(res.statusCode).toBe(404)
   })
