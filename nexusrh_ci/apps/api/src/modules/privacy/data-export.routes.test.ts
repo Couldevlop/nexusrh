@@ -131,12 +131,44 @@ describe('GET /me/data-export', () => {
 
   it('compte sans fiche salarié : seul le compte est exporté', async () => {
     wire()
+    const base = queryMock.getMockImplementation() as (sql: string, p?: unknown[]) => Promise<unknown>
+    queryMock.mockImplementation((sql: string, p?: unknown[]) =>
+      String(sql).includes('.employees WHERE email') ? Promise.resolve({ rows: [] }) : base(sql, p))
     const res = await app.inject({ method: 'GET', url: '/me/data-export', headers: { authorization: `Bearer ${token(null, 'hr_manager')}` } })
     expect(res.statusCode).toBe(200)
     const body = res.json()
     expect(body.account.email).toBe('employe@sotra.ci')
     expect(body.profile).toBeNull()
-    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('.employees'))).toBe(false)
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('.contracts'))).toBe(false)
+  })
+
+  it('jeton sans employeeId : fiche retrouvée par l\'email DU JETON (repli des routes self-service)', async () => {
+    wire()
+    const res = await app.inject({ method: 'GET', url: '/me/data-export', headers: { authorization: `Bearer ${token(null)}` } })
+    expect(res.statusCode).toBe(200)
+    const lookup = queryMock.mock.calls.find((c) => String(c[0]).includes('.employees WHERE email'))
+    expect(lookup?.[1]).toEqual(['employe@sotra.ci'])
+    expect(res.json().profile.nni).toBe('CI123')
+  })
+
+  it('toute colonne chiffrée est rendue en clair, pas seulement NNI/IBAN ; compte en liste fermée', async () => {
+    wire()
+    const base = queryMock.getMockImplementation() as (sql: string, p?: unknown[]) => Promise<unknown>
+    queryMock.mockImplementation((sql: string, p?: unknown[]) =>
+      String(sql).includes('.contracts') ? Promise.resolve({ rows: [{ id: 'c1', bank_ref: 'enc:SECRETCLAIR' }] }) : base(sql, p))
+    const res = await app.inject({ method: 'GET', url: '/me/data-export', headers: { authorization: `Bearer ${token(MY_EMP)}` } })
+    expect(res.json().contracts[0].bank_ref).toBe('SECRETCLAIR')
+    const usersSql = String(queryMock.mock.calls.find((c) => String(c[0]).includes('.users'))?.[0])
+    expect(usersSql).not.toContain('SELECT *')
+  })
+
+  it('colonne inexistante (42703) → 500, jamais une section vide en silence', async () => {
+    wire()
+    const base = queryMock.getMockImplementation() as (sql: string, p?: unknown[]) => Promise<unknown>
+    queryMock.mockImplementation((sql: string, p?: unknown[]) =>
+      String(sql).includes('.absences') ? Promise.reject(Object.assign(new Error('col'), { code: '42703' })) : base(sql, p))
+    const res = await app.inject({ method: 'GET', url: '/me/data-export', headers: { authorization: `Bearer ${token(MY_EMP)}` } })
+    expect(res.statusCode).toBe(500)
   })
 
   it('journalise l\'export (sections seulement, aucune donnée)', async () => {

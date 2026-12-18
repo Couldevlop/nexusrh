@@ -29,20 +29,9 @@ type Row = Record<string, unknown>
 /** Clés jamais exportées : secrets d'authentification et valeurs chiffrées techniques. */
 const SECRET_KEY_RE = /password|mfa_secret|mfa_backup|totp|secret|token|_enc$|api_key/i
 
-/** Retire secrets et binaires d'une ligne (un Buffer = octets de fichier). */
-function sanitizeRow(row: Row): Row {
-  const out: Row = {}
-  for (const [k, v] of Object.entries(row)) {
-    if (SECRET_KEY_RE.test(k)) continue
-    if (Buffer.isBuffer(v) || v instanceof Uint8Array) continue
-    out[k] = v
-  }
-  return out
-}
-
 /** Déchiffre une colonne mixte clair/chiffré ; jamais de cryptogramme dans l'export. */
-function readable(value: unknown): string | null {
-  if (typeof value !== 'string') return null
+function readable(value: unknown): unknown {
+  if (typeof value !== 'string') return value
   try {
     return decryptStoredValue(value)
   } catch {
@@ -50,20 +39,41 @@ function readable(value: unknown): string | null {
   }
 }
 
-const PG_UNDEFINED_TABLE = '42P01'
-const PG_UNDEFINED_COLUMN = '42703'
+/**
+ * Retire secrets et binaires d'une ligne (un Buffer = octets de fichier) et rend
+ * en clair TOUTE valeur chiffrée au repos (NNI, IBAN… : la forme décide, cf.
+ * decryptStoredValue) — une colonne chiffrée ajoutée demain sera couverte.
+ */
+function sanitizeRow(row: Row): Row {
+  const out: Row = {}
+  for (const [k, v] of Object.entries(row)) {
+    if (SECRET_KEY_RE.test(k)) continue
+    if (Buffer.isBuffer(v) || v instanceof Uint8Array) continue
+    out[k] = readable(v)
+  }
+  return out
+}
 
-/** Requête tolérante : une table jamais créée pour ce tenant = section vide. */
+const PG_UNDEFINED_TABLE = '42P01'
+
+/**
+ * Requête tolérante à une table jamais créée pour ce tenant (section vide).
+ * Une colonne inexistante (42703) reste une ERREUR : l'avaler rendrait une
+ * section silencieusement vide, donc un droit d'accès faussé.
+ */
 async function rows(sql: string, params: unknown[]): Promise<Row[]> {
   try {
     const r = await pool.query<Row>(sql, params)
     return r.rows.map(sanitizeRow)
   } catch (err) {
-    const code = (err as { code?: string }).code
-    if (code === PG_UNDEFINED_TABLE || code === PG_UNDEFINED_COLUMN) return []
+    if ((err as { code?: string }).code === PG_UNDEFINED_TABLE) return []
     throw err
   }
 }
+
+/** Colonnes du compte restituées : liste fermée (une colonne ajoutée par migration n'y entre pas d'office). */
+const ACCOUNT_COLUMNS = 'id, email, first_name, last_name, role, employee_id, is_active, mfa_enabled, last_login_at, created_at, updated_at'
+
 
 const dataExportRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get('/data-export', {
@@ -72,7 +82,7 @@ const dataExportRoutes: FastifyPluginAsync = async (fastify) => {
     handler: async (request, reply) => {
       const schema = request.user.schemaName
       const userId = request.user.sub
-      const employeeId = request.user.employeeId ?? null
+      const tokenEmployeeId = request.user.employeeId ?? null
       if (!schema || schema === 'platform') {
         return reply.status(403).send({ error: 'Action hors de votre périmètre' })
       }
@@ -85,8 +95,16 @@ const dataExportRoutes: FastifyPluginAsync = async (fastify) => {
         const on = (key: string): boolean => modules[key] !== false
 
         const account = (await rows(
-          `SELECT * FROM ${s}.users WHERE id = $1`, [userId],
+          `SELECT ${ACCOUNT_COLUMNS} FROM ${s}.users WHERE id = $1`, [userId],
         ))[0] ?? null
+
+        // Même repli que les routes self-service (bulletins) : jeton sans
+        // employeeId → fiche retrouvée par l'email DU JETON, jamais d'un paramètre.
+        let employeeId = tokenEmployeeId
+        if (!employeeId && request.user.email) {
+          const me = await rows(`SELECT id FROM ${s}.employees WHERE email = $1 LIMIT 1`, [request.user.email])
+          employeeId = typeof me[0]?.['id'] === 'string' ? me[0]['id'] : null
+        }
 
         let profile: Row | null = null
         const sections: Record<string, Row[] | null> = {
@@ -95,9 +113,7 @@ const dataExportRoutes: FastifyPluginAsync = async (fastify) => {
         }
         if (employeeId) {
           const emp = (await rows(`SELECT * FROM ${s}.employees WHERE id = $1`, [employeeId]))[0]
-          if (emp) {
-            profile = { ...emp, nni: readable(emp['nni']), iban: readable(emp['iban']) }
-          }
+          if (emp) profile = emp
           if (on('contracts')) {
             sections['contracts'] = await rows(`SELECT * FROM ${s}.contracts WHERE employee_id = $1 ORDER BY start_date`, [employeeId])
           }
@@ -115,8 +131,11 @@ const dataExportRoutes: FastifyPluginAsync = async (fastify) => {
           }
           if (on('training')) {
             sections['trainings'] = await rows(
-              `SELECT e.*, t.title AS training_title FROM ${s}.training_enrollments e
-                 LEFT JOIN ${s}.trainings t ON t.id = e.training_id
+              `SELECT e.*, ts.start_date AS session_start_date, ts.end_date AS session_end_date,
+                      t.title AS training_title
+                 FROM ${s}.training_enrollments e
+                 LEFT JOIN ${s}.training_sessions ts ON ts.id = e.session_id
+                 LEFT JOIN ${s}.trainings t ON t.id = ts.training_id
                 WHERE e.employee_id = $1`,
               [employeeId],
             )
