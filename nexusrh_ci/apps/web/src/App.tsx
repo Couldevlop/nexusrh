@@ -26,6 +26,8 @@ const LegalPage          = lazy(() => import('@/pages/public/LegalPage'))
 const SeoContentPage     = lazy(() => import('@/pages/public/SeoContentPage'))
 const PublicCareersPage  = lazy(() => import('@/pages/public/PublicCareersPage'))
 const PublicInterviewSimPage = lazy(() => import('@/pages/public/PublicInterviewSimPage'))
+const SignupPage         = lazy(() => import('@/pages/public/SignupPage'))
+const SignupConfirmPage  = lazy(() => import('@/pages/public/SignupConfirmPage'))
 
 // ── Platform (super_admin) ────────────────────────────────────────────────────
 const PlatformDashboard   = lazy(() => import('@/pages/platform/PlatformDashboard'))
@@ -40,6 +42,7 @@ const PlatformLegislation   = lazy(() => import('@/pages/platform/PlatformLegisl
 const PlatformAgencies      = lazy(() => import('@/pages/platform/PlatformAgencies'))
 const PlatformAgencyDetail  = lazy(() => import('@/pages/platform/PlatformAgencyDetail'))
 const PlatformBilling       = lazy(() => import('@/pages/platform/PlatformBilling'))
+const PlatformLeads         = lazy(() => import('@/pages/platform/PlatformLeads'))
 
 // ── Cabinet de recrutement ─────────────────────────────────────────────────────
 const AgencyDashboard  = lazy(() => import('@/pages/agency/AgencyDashboard'))
@@ -217,6 +220,9 @@ export default function App() {
 
           {/* ── Pages légales publiques (sans auth) ────────────────── */}
           <Route path="/legal/:doc" element={<LegalPage />} />
+          {/* ── Inscription en ligne : essai de 30 jours (sans auth) ── */}
+          <Route path="/inscription" element={<SignupPage />} />
+          <Route path="/inscription/confirmer" element={<SignupConfirmPage />} />
           {/* ── Pages de contenu publiques (pré-générées, indexables) ── */}
           {SEO_PATHS.map((p) => <Route key={p} path={p} element={<SeoContentPage />} />)}
 
@@ -242,6 +248,7 @@ export default function App() {
             <Route path="agencies"     element={<PlatformAgencies />} />
             <Route path="agencies/:id" element={<PlatformAgencyDetail />} />
             <Route path="billing"      element={<PlatformBilling />} />
+            <Route path="leads"        element={<PlatformLeads />} />
           </Route>
 
           {/* ── Portail cabinet de recrutement ───────────────────── */}

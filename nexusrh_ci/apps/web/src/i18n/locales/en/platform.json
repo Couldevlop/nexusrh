@@ -11,7 +11,8 @@
     "portal": "Platform portal",
     "superAdmin": "Super Admin",
     "logout": "Log out",
-    "billing": "Billing"
+    "billing": "Billing",
+    "leads": "Requests and sign-ups"
   },
   "common": {
     "loading": "Loading...",

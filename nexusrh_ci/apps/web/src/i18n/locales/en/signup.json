@@ -1,0 +1,161 @@
+{
+  "meta": {
+    "title": "Free 30-day trial — NexusRH",
+    "description": "Create your NexusRH space and try payroll and HR compliant with your country for 30 days."
+  },
+  "page": {
+    "eyebrow": "30-day trial",
+    "title": "Try NexusRH with your own data",
+    "lead": "Your space is created as soon as you confirm your email address. No commitment: at the end of the trial, we offer you the plan that fits your company.",
+    "points": {
+      "p1": "Payroll compliant with your country's labour law",
+      "p2": "Up to 20 employees and 10 users during the trial",
+      "p3": "An advisor helps you on request"
+    },
+    "back": "Back to home",
+    "preferDemo": "Prefer a guided demo?",
+    "demoLink": "Request a demo"
+  },
+  "form": {
+    "sectionCompany": "Your company",
+    "sectionAdmin": "Account administrator",
+    "company": "Company name",
+    "country": "Country",
+    "city": "City",
+    "headcount": "Estimated headcount",
+    "headcountPh": "Choose",
+    "headcounts": {
+      "1-20": "1 to 20 employees",
+      "21-50": "21 to 50 employees",
+      "51-150": "51 to 150 employees",
+      "151-500": "151 to 500 employees",
+      "500+": "More than 500 employees"
+    },
+    "firstName": "First name",
+    "lastName": "Last name",
+    "email": "Work email",
+    "phone": "Phone",
+    "optional": "optional",
+    "partnerCode": "Partner code",
+    "partnerCodeHint": "If a firm or a partner recommended NexusRH to you.",
+    "planChosen": "Plan considered: {{plan}}",
+    "planNames": {
+      "starter": "Starter",
+      "business": "Business",
+      "enterprise": "Enterprise",
+      "public_sector": "Public sector"
+    },
+    "captcha": "Anti-robot test",
+    "captchaLoading": "Loading the test…",
+    "captchaReload": "New test",
+    "acceptTermsBefore": "I accept the",
+    "acceptTermsLink": "general subscription terms",
+    "acceptDataBefore": "I agree to the processing of my data to create and follow up the trial, under the",
+    "acceptDataLink": "privacy policy",
+    "submit": "Create my trial space",
+    "sending": "Sending…",
+    "errorGeneric": "The request could not be sent. Check the fields and try again.",
+    "errorConsent": "Please accept the terms and the data processing.",
+    "closed": "Online sign-ups are temporarily closed. Request a demo: we will open your space ourselves."
+  },
+  "sent": {
+    "title": "Check your inbox",
+    "text": "If the address is valid, you will receive a confirmation link, valid for 24 hours. Open it to choose your password and create your space.",
+    "spam": "Nothing after a few minutes? Check your spam folder or try again in 10 minutes."
+  },
+  "confirm": {
+    "title": "Choose your password",
+    "lead": "Last step: your trial space is created as soon as you confirm.",
+    "password": "Password",
+    "passwordConfirm": "Confirm password",
+    "rules": "At least 12 characters, with three kinds among: lowercase, uppercase, digits, symbols.",
+    "mismatch": "The two passwords do not match.",
+    "submit": "Create my space",
+    "sending": "Creating your space…",
+    "noToken": "This link is incomplete. Open the link received by email, or sign up again.",
+    "expired": "This link is invalid, expired or already used.",
+    "restart": "Sign up again",
+    "already": "A NexusRH account already exists for this address.",
+    "login": "Sign in",
+    "forgot": "Forgot password",
+    "errorGeneric": "Creating your space failed. Try again in a few minutes with the same link.",
+    "doneTitle": "Your trial space is ready",
+    "doneText": "Sign in with {{email}} and the password you just chose. Depending on the security policy, an authenticator app will be required at first sign-in.",
+    "doneCta": "Sign in"
+  },
+  "countries": {
+    "CIV": "Côte d'Ivoire",
+    "BEN": "Benin",
+    "TGO": "Togo",
+    "BFA": "Burkina Faso",
+    "SEN": "Senegal",
+    "MLI": "Mali",
+    "NER": "Niger",
+    "TCD": "Chad",
+    "NGA": "Nigeria",
+    "CMR": "Cameroon",
+    "GAB": "Gabon",
+    "COG": "Congo",
+    "CAF": "Central African Republic",
+    "GNQ": "Equatorial Guinea",
+    "GNB": "Guinea-Bissau",
+    "GHA": "Ghana"
+  },
+  "leads": {
+    "title": "Requests and sign-ups",
+    "subtitle": "Trials created online, demo requests and partner codes.",
+    "tabs": {
+      "signups": "Sign-ups",
+      "demos": "Demos",
+      "codes": "Partner codes"
+    },
+    "empty": "Nothing yet.",
+    "loadError": "Loading failed.",
+    "cols": {
+      "date": "Date",
+      "company": "Company",
+      "contact": "Contact",
+      "country": "Country",
+      "headcount": "Headcount",
+      "plan": "Plan",
+      "partner": "Partner code",
+      "status": "Status",
+      "tenant": "Space",
+      "contacted": "Contacted",
+      "message": "Message",
+      "code": "Code",
+      "label": "Label",
+      "owner": "Owner",
+      "usage": "Trials / sign-ups",
+      "active": "Active"
+    },
+    "status": {
+      "email_pending": "Email to verify",
+      "provisioning": "Being created",
+      "created": "Created",
+      "rejected": "Rejected (existing customer)",
+      "abandoned": "Abandoned"
+    },
+    "unknownCode": "not recognised",
+    "markContacted": "Mark contacted",
+    "unmarkContacted": "Undo",
+    "contactedOn": "Contacted on {{date}}",
+    "freeReferrer": "Independent referrer",
+    "newCode": "New partner code",
+    "fields": {
+      "code": "Code (letters, digits, dashes)",
+      "label": "Label",
+      "agency": "Firm",
+      "noAgency": "None (independent referrer)",
+      "referrerName": "Referrer name",
+      "referrerEmail": "Referrer email"
+    },
+    "create": "Create code",
+    "created": "Code created.",
+    "createError": "Creation failed (code already taken or invalid fields).",
+    "activate": "Activate",
+    "deactivate": "Deactivate",
+    "updateError": "Update failed.",
+    "noCommission": "No commission is computed at this stage: the code is used to attribute trials."
+  }
+}

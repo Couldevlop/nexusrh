@@ -289,6 +289,9 @@ export default function HomePage() {
                 <a href="#demo" className="rounded-lg bg-[#C43C08] px-7 py-4 text-sm font-bold text-white transition-all hover:bg-[#9E3007] hover:shadow-[0_14px_30px_-12px_#F04E10]">
                   {t('hero.ctaDemo')}
                 </a>
+                <Link to="/inscription" className="rounded-lg border-2 border-[#C43C08] bg-white px-7 py-4 text-sm font-bold text-[#C43C08] transition-colors hover:bg-[#FFF3EE]">
+                  {t('hero.ctaTrial')}
+                </Link>
                 <Link to="/login" className="rounded-lg border-2 border-[#0F1214] px-7 py-4 text-sm font-bold transition-colors hover:bg-[#0F1214] hover:text-white">
                   {t('hero.ctaApp')}
                 </Link>

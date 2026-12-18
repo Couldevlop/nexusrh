@@ -11,7 +11,8 @@
     "portal": "Portail plateforme",
     "superAdmin": "Super Admin",
     "logout": "Déconnexion",
-    "billing": "Facturation"
+    "billing": "Facturation",
+    "leads": "Demandes et inscriptions"
   },
   "common": {
     "loading": "Chargement...",
