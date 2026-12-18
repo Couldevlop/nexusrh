@@ -21,6 +21,9 @@ import {
 } from '../../utils/hr-scope.js'
 import { isSelfAction, SELF_ACTION_ERROR } from '../../services/habilitation.service.js'
 import { loadPayslipMentions } from '../../services/payslip-mentions.service.js'
+import {
+  employeesWithoutLegalEntity, payslipWithoutLegalEntityError, PAYSLIP_LEGAL_ENTITY_WRITE_ERROR,
+} from '../../db/payslip-legal-entity.js'
 import { notifyPayrollValidators } from '../../services/payroll-validation-alerts.service.js'
 import {
   buildPayrollCircuitView, decideOnPayrollPeriod, describePendingPeriods, loadPayrollCircuit, loadPayrollUsers, loadPeriodApprovals,
@@ -449,6 +452,16 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
       if (await countEmployeesOutOfScope(schema, emps.rows.map(e => e.id), await requestHrScope(request, 'e')) > 0) {
         return reply.status(409).send({ error: SHARED_PERIOD_ERROR })
       }
+      // Tenant à filiales : aucun bulletin sans filiale. La population est déjà
+      // scopée à la filiale demandée ; contrôle de défense en profondeur AVANT
+      // toute écriture (les INSERT ne sont pas transactionnels).
+      const orphans = employeesWithoutLegalEntity(tenant.has_subsidiaries, emps.rows)
+      if (orphans.length > 0) {
+        return reply.status(409).send({
+          error: payslipWithoutLegalEntityError(orphans),
+          employeesWithoutLegalEntity: orphans.map(e => e.id),
+        })
+      }
       const { year, monthNum } = parsed
       const workingDaysMonth = getWorkingDays(year, monthNum)
 
@@ -538,10 +551,20 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         // Sérialiser le bordereau CNPS s'il existe
         const bordereauJson = result.bordereauCnps ? JSON.stringify(result.bordereauCnps) : null
 
-        // Persist le legal_entity_id résolu (peut être null en mono-filiale).
-        // Si la colonne n'est pas encore migrée, on retombe sur l'INSERT
+        // Tenant à filiales : la filiale résolue est obligatoire (jamais NULL) —
+        // un employé d'une autre filiale que celle de la clôture y aboutit aussi.
+        if (tenant.has_subsidiaries && !resolved.legalEntityId) {
+          return reply.status(409).send({
+            error: payslipWithoutLegalEntityError([emp]),
+            employeesWithoutLegalEntity: [emp.id],
+          })
+        }
+        // Persist le legal_entity_id résolu (null en mono-filiale). Mono-entité
+        // seulement : si la colonne n'est pas encore migrée, repli sur l'INSERT
         // sans cette colonne (backward compat période de transition).
-        const slip = await rawPool.query(
+        let slip: { rows: Array<{ id: string }> }
+        try {
+          slip = await rawPool.query<{ id: string }>(
           `INSERT INTO "${schema}".pay_slips
              (employee_id, period_id, month, base_salary, gross_salary,
               cnps_retraite_sal, cnps_retraite_pat, cnps_pf_pat, cnps_at_pat,
@@ -563,9 +586,17 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
             resolved.legalEntityId,
             result.currency,
           ]
-        ).catch(async () => {
-          // Fallback si legal_entity_id pas encore migrée
-          return rawPool.query(
+          )
+        } catch (err) {
+          // Tenant à filiales : JAMAIS de repli sans la colonne legal_entity_id
+          // (le repli attrape toute erreur, pas seulement une colonne absente,
+          // et écrirait un bulletin invisible de la DISA de la filiale).
+          if (tenant.has_subsidiaries) {
+            request.log.error({ err, employeeId: emp.id, month }, 'Bulletin non enregistré avec sa filiale')
+            return reply.status(409).send({ error: PAYSLIP_LEGAL_ENTITY_WRITE_ERROR })
+          }
+          // Mono-entité : fallback si legal_entity_id pas encore migrée
+          slip = await rawPool.query<{ id: string }>(
             `INSERT INTO "${schema}".pay_slips
                (employee_id, period_id, month, base_salary, gross_salary,
                 cnps_retraite_sal, cnps_retraite_pat, cnps_pf_pat, cnps_at_pat,
@@ -586,7 +617,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
               result.currency,
             ],
           )
-        })
+        }
         // Solde de tout compte porté sur ce bulletin : marqué payé
         if (slip.rows[0] && emp.offboarding_id && result.settlementTotal) {
           await markSettlementPaid(schema, emp.offboarding_id, month, slip.rows[0].id)

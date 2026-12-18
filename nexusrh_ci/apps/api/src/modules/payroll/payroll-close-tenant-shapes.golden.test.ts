@@ -314,3 +314,96 @@ describe('Clôture paie — Tenant AVEC filiales (multi-entités)', () => {
     expect(atFiliale.cnpsAtPat).toBeGreaterThan(atTenant.cnpsAtPat)
   })
 })
+
+// ════════════════════════════════════════════════════════════════════════════════
+// Tenant à filiales : AUCUN bulletin sans filiale (DISA / déclarations CNPS de la
+// filiale ne lisent que `ps.legal_entity_id = <filiale>`).
+describe('Clôture paie — jamais de bulletin sans filiale dans un tenant à filiales', () => {
+  const TENANT_GRP  = { id: 't-grp', has_subsidiaries: true, at_rate: '0.020', default_country_code: 'CIV' }
+  const TENANT_MONO = { id: 't-mono', has_subsidiaries: false, at_rate: '0.020', default_country_code: 'CIV' }
+  const LE_ROW = { id: LE_CI, at_rate: '0.030', legislation_pack_code: 'CIV-2024', country_code: 'CIV', name: 'Filiale Abidjan' }
+
+  const slipInserts = () => queryMock.mock.calls
+    .map((c) => ({ sql: String(c[0]), params: (c[1] ?? []) as unknown[] }))
+    .filter((c) => /INSERT INTO\s+"[^"]+"\.pay_slips/i.test(c.sql))
+
+  /** Comme routeQueries, mais l'INSERT pay_slips AVEC legal_entity_id échoue. */
+  function routeWithFailingSlipInsert(tenant: typeof TENANT_GRP, employees: EmpRow[]) {
+    routeQueries({ tenant, legalEntityRows: [LE_ROW], employees })
+    const base = queryMock.getMockImplementation()!
+    queryMock.mockImplementation(async (sql: unknown, params?: unknown) => {
+      const q = String(sql)
+      if (/INSERT INTO\s+"[^"]+"\.pay_slips/i.test(q) && q.includes('legal_entity_id')) {
+        throw Object.assign(new Error('panne'), { code: '57014' })
+      }
+      return base(sql, params)
+    })
+  }
+
+  it('chaque bulletin écrit porte la filiale de la clôture', async () => {
+    routeQueries({
+      tenant: TENANT_GRP, legalEntityRows: [LE_ROW],
+      employees: [emp({ id: 'f1', base_salary: '300000', legal_entity_id: LE_CI })],
+    })
+    const res = await app.inject({
+      method: 'POST', url: `/payroll/periods/${MONTH}/close`,
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+      payload: { legalEntityId: LE_CI },
+    })
+    expect(res.statusCode).toBe(200)
+    const inserts = slipInserts()
+    expect(inserts).toHaveLength(1)
+    expect(inserts[0]!.sql).toContain('legal_entity_id')
+    expect(inserts[0]!.params).toContain(LE_CI)
+  })
+
+  it('salarié sans filiale dans le lot → 409 nommant le salarié, AUCUNE écriture', async () => {
+    routeQueries({
+      tenant: TENANT_GRP, legalEntityRows: [LE_ROW],
+      employees: [
+        emp({ id: 'f1', base_salary: '300000', legal_entity_id: LE_CI }),
+        emp({ id: 'f2', base_salary: '250000', legal_entity_id: null, first_name: 'Yao', last_name: 'Kouassi' }),
+      ],
+    })
+    const res = await app.inject({
+      method: 'POST', url: `/payroll/periods/${MONTH}/close`,
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+      payload: { legalEntityId: LE_CI },
+    })
+    expect(res.statusCode).toBe(409)
+    const body = JSON.parse(res.body)
+    expect(body.error).toContain('Ce tenant gère des filiales')
+    expect(body.error).toContain('Yao Kouassi')
+    expect(body.employeesWithoutLegalEntity).toEqual(['f2'])
+    expect(slipInserts()).toHaveLength(0)
+    expect(queryMock.mock.calls.some((c) => /INSERT INTO\s+"[^"]+"\.pay_periods/i.test(String(c[0])))).toBe(false)
+  })
+
+  it("échec de l'INSERT avec filiale → 409, PAS de repli sans legal_entity_id", async () => {
+    routeWithFailingSlipInsert(TENANT_GRP, [emp({ id: 'f1', base_salary: '300000', legal_entity_id: LE_CI })])
+    const res = await app.inject({
+      method: 'POST', url: `/payroll/periods/${MONTH}/close`,
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+      payload: { legalEntityId: LE_CI },
+    })
+    expect(res.statusCode).toBe(409)
+    expect(JSON.parse(res.body).error).toContain("aucun bulletin n'est écrit sans filiale")
+    expect(slipInserts().every((c) => c.sql.includes('legal_entity_id'))).toBe(true)
+    // La période n'est pas passée en validation
+    expect(queryMock.mock.calls.some((c) => /UPDATE\s+"[^"]+"\.pay_periods SET\s+status = 'pending_validation'/i.test(String(c[0])))).toBe(false)
+  })
+
+  it('tenant mono-entité : le repli historique sans la colonne reste actif (non-régression)', async () => {
+    routeWithFailingSlipInsert(TENANT_MONO, [emp({ id: 'e1', base_salary: '300000' })])
+    const res = await app.inject({
+      method: 'POST', url: `/payroll/periods/${MONTH}/close`,
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+      payload: {},
+    })
+    expect(res.statusCode).toBe(200)
+    const inserts = slipInserts()
+    expect(inserts).toHaveLength(2)
+    expect(inserts[1]!.sql).not.toContain('legal_entity_id')
+    expect(JSON.parse(res.body).paySlips).toHaveLength(1)
+  })
+})
