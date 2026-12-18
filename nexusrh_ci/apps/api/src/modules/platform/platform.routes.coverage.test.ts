@@ -74,6 +74,7 @@ vi.mock('../../config.js', () => ({
     jwt: { secret: 'test-secret-minimum-32-characters-ok!', expiresIn: '1h' },
     database: { url: 'postgresql://test' }, redis: { url: 'redis://localhost:6380' },
     ai: { apiKey: '' }, smtp: { user: '' },
+    tenantExport: { maxFileBytes: 50 * 1024 * 1024, maxArchiveBytes: 2048 * 1024 * 1024 },
   },
 }))
 
@@ -1031,5 +1032,28 @@ describe('GET /platform/tenants/:id/export', () => {
     expect(res.statusCode).toBe(200)
     expect(JSON.parse(res.body).filesIncluded).toBe(true)
     expect(clientQueryMock.mock.calls.some(c => String(c[0]).includes("encode(\"bytes\", 'base64')"))).toBe(true)
+  })
+
+  it('connexion rendue saine : ROLLBACK de sûreté puis release() normal', async () => {
+    queryMock.mockResolvedValue({ rows: [] })
+    queryMock.mockResolvedValueOnce({ rows: [TENANT] })
+    clientQueryMock.mockResolvedValue({ rows: [] })
+    const res = await app.inject({ method: 'GET', url: `/platform/tenants/${TID}/export`, headers: hSuper() })
+    expect(res.statusCode).toBe(200)
+    expect(clientQueryMock.mock.calls.some(c => c[0] === 'ROLLBACK')).toBe(true)
+    expect(releaseMock).toHaveBeenCalledWith(undefined)
+  })
+  it('erreur en cours d\'export et ROLLBACK impossible → connexion DÉTRUITE (release(true)), pas rendue au pool', async () => {
+    queryMock.mockResolvedValue({ rows: [] })
+    queryMock.mockResolvedValueOnce({ rows: [TENANT] })
+    clientQueryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('information_schema.columns')) return { rows: [{ table_name: 'employees', column_name: 'id', data_type: 'uuid' }] }
+      if (sql.startsWith('FETCH')) throw new Error('connexion perdue')
+      if (sql === 'ROLLBACK') throw new Error('connexion perdue')
+      return { rows: [] }
+    })
+    const res = await app.inject({ method: 'GET', url: `/platform/tenants/${TID}/export`, headers: hSuper() }).catch(() => null)
+    if (res) expect(res.body).not.toContain('"complete":true')
+    await vi.waitFor(() => expect(releaseMock).toHaveBeenCalledWith(true))
   })
 })

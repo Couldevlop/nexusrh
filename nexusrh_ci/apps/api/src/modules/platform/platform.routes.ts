@@ -801,11 +801,26 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
       }
       auditLogPlatform((request.user as { sub: string }).sub, 'tenant.export', 'tenant', id, { slug, includeFiles }, request.ip ?? null)
       const conn = client
+      const limits = {
+        maxFileBytes: config.tenantExport.maxFileBytes,
+        maxArchiveBytes: config.tenantExport.maxArchiveBytes,
+      }
       async function* guarded(): AsyncGenerator<string> {
+        let poisoned = false
         try {
-          yield* streamTenantExport(conn as unknown as ExportClient, sc, { tenant: t ?? {}, includeFiles })
+          yield* streamTenantExport(conn as unknown as ExportClient, sc, { tenant: t ?? {}, includeFiles, ...limits })
+        } catch (err) {
+          // Le ROLLBACK du générateur a pu échouer lui aussi : on ne sait plus
+          // dans quel état est la connexion.
+          poisoned = true
+          throw err
         } finally {
-          conn.release()
+          // Ceinture et bretelles contre l'empoisonnement du pool : ROLLBACK sans
+          // effet si la transaction est déjà terminée ; s'il échoue, la connexion
+          // est détruite (release(true)) au lieu d'être rendue. Aucun SET
+          // search_path n'est fait ici (noms qualifiés « schéma ». « table »).
+          const ok = await conn.query('ROLLBACK').then(() => true, () => false)
+          conn.release(poisoned || !ok ? true : undefined)
         }
       }
       const stream = Readable.from(guarded())

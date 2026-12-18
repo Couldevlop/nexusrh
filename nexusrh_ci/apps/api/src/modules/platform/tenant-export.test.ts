@@ -112,6 +112,7 @@ describe('streamTenantExport', () => {
     const doc = JSON.parse(await collect(streamTenantExport(inc.client, 'tenant_x', { tenant: {}, includeFiles: true })))
     const sel2 = inc.calls.find((c) => c.sql.includes('"employee_documents"'))?.sql ?? ''
     expect(sel2).toContain("encode(\"bytes\", 'base64')")
+    expect(sel2).toMatch(/CASE WHEN octet_length\("bytes"\) <= \d+ THEN/)
     expect(doc.tables.employee_documents.rows[0].bytes).toEqual({ size: 3, sha256: 'abc', base64: 'eA==' })
     expect(doc.filesIncluded).toBe(true)
   })
@@ -139,5 +140,64 @@ describe('streamTenantExport', () => {
     await expect((async () => { for await (const c of streamTenantExport(client, 'tenant_x', { tenant: {}, includeFiles: false })) out += c })()).rejects.toThrow('boom')
     expect(out).not.toContain('"complete":true')
     expect(calls.some((c) => c.sql === 'ROLLBACK')).toBe(true)
+  })
+
+  it('flux coupé par le client (return() du générateur) → ROLLBACK, transaction jamais laissée ouverte', async () => {
+    const { client, calls } = fakeClient(COLS, { employees: [{ id: 'e1', nni: null, iban: null }] })
+    const gen = streamTenantExport(client, 'tenant_x', { tenant: {}, includeFiles: false })
+    await gen.next()
+    await gen.return(undefined)
+    expect(calls.some((c) => c.sql === 'ROLLBACK')).toBe(true)
+    expect(calls.some((c) => c.sql === 'COMMIT')).toBe(false)
+  })
+
+  it('export complet → COMMIT et aucun ROLLBACK', async () => {
+    const { client, calls } = fakeClient(COLS, {})
+    await collect(streamTenantExport(client, 'tenant_x', { tenant: {}, includeFiles: false }))
+    expect(calls.some((c) => c.sql === 'COMMIT')).toBe(true)
+    expect(calls.some((c) => c.sql === 'ROLLBACK')).toBe(false)
+  })
+})
+
+describe('streamTenantExport — mémoire bornée avec includeFiles', () => {
+  it('table à fichiers : FETCH 1, une ligne émise par morceau ; tables sans fichier : FETCH 500', async () => {
+    const { client, calls } = fakeClient(COLS, {})
+    const chunks: string[] = []
+    for await (const c of streamTenantExport(client, 'tenant_x', { tenant: {}, includeFiles: true })) chunks.push(c)
+    const fetches = calls.filter((c) => c.sql.startsWith('FETCH')).map((c) => c.sql)
+    expect(fetches).toContain('FETCH 1 FROM export_cur')
+    expect(fetches).toContain('FETCH 500 FROM export_cur')
+  })
+
+  it('chaque ligne est un morceau distinct (pas d\'accumulation du lot)', async () => {
+    const rows = [{ id: 'e1', nni: null, iban: null }, { id: 'e2', nni: null, iban: null }]
+    const { client } = fakeClient(COLS, { employees: rows })
+    const chunks: string[] = []
+    for await (const c of streamTenantExport(client, 'tenant_x', { tenant: {}, includeFiles: false })) chunks.push(c)
+    expect(chunks.filter((c) => c.includes('"id":"e1"'))).toHaveLength(1)
+    expect(chunks.some((c) => c.includes('"id":"e1"') && c.includes('"id":"e2"'))).toBe(false)
+  })
+
+  it('fichier au-delà de maxFileBytes : non embarqué, signalé file_too_large', async () => {
+    const { client, calls } = fakeClient(COLS, { employee_documents: [{ id: 'd1', bytes__size: 900, bytes__sha256: 'h', bytes__base64: null }] })
+    const doc = JSON.parse(await collect(streamTenantExport(client, 'tenant_x', { tenant: {}, includeFiles: true, maxFileBytes: 100 })))
+    expect(calls.find((c) => c.sql.includes('"employee_documents"'))?.sql).toContain('<= 100 THEN')
+    expect(doc.tables.employee_documents.rows[0].bytes).toEqual({ size: 900, sha256: 'h', omitted: 'file_too_large' })
+    expect(doc.maxFileBytes).toBe(100)
+  })
+
+  it('plafond de l\'archive atteint : fichiers suivants listés sans contenu, filesTruncated', async () => {
+    const { client } = fakeClient(COLS, {
+      employee_documents: [
+        { id: 'd1', bytes__size: 60, bytes__sha256: 'a', bytes__base64: 'AAAA' },
+        { id: 'd2', bytes__size: 60, bytes__sha256: 'b', bytes__base64: 'BBBB' },
+      ],
+    })
+    const doc = JSON.parse(await collect(streamTenantExport(client, 'tenant_x', { tenant: {}, includeFiles: true, maxArchiveBytes: 100 })))
+    const [r1, r2] = doc.tables.employee_documents.rows
+    expect(r1.bytes.base64).toBe('AAAA')
+    expect(r2.bytes).toEqual({ size: 60, sha256: 'b', omitted: 'archive_limit' })
+    expect(doc.filesTruncated).toBe(true)
+    expect(doc.complete).toBe(true)
   })
 })
