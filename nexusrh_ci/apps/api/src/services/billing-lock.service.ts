@@ -55,7 +55,7 @@ export async function getTenantBillingLock(pool: Pool, schemaName: string): Prom
                 ORDER BY i.due_date ASC, i.number ASC LIMIT 1) AS invoice_number
          FROM platform.tenants t
          JOIN platform.subscriptions s ON s.tenant_id = t.id
-        WHERE t.schema_name = $1
+        WHERE t.schema_name = $1 AND s.billing_enabled
         LIMIT 1`,
       [schemaName],
     )
@@ -113,7 +113,8 @@ const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 export function billingReadonlyHook(pool: Pool) {
   return async function billingReadonly(request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | undefined> {
     if (READ_METHODS.has(request.method)) return
-    const url = request.url
+    // Exemptions lues sur le CHEMIN (query string retirée), comme les autres hooks.
+    const url = request.url.split('?')[0] ?? ''
     if (
       url === '/health' ||
       url.startsWith('/auth/') ||

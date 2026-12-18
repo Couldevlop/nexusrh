@@ -38,6 +38,7 @@ import { offlineStatusCache } from './cache.js'
 let app: FastifyInstance
 let tenantStatus = 'active'
 let subState = 'locked'
+let billingEnabled = true
 
 beforeAll(async () => { app = await buildApp(); await app.ready() })
 afterAll(async () => { await app.close() })
@@ -46,9 +47,12 @@ beforeEach(() => {
   offlineStatusCache.invalidate()
   tenantStatus = 'active'
   subState = 'locked'
+  billingEnabled = true
   queryMock.mockReset().mockImplementation(async (sql: string) => {
     const s = sql.replace(/\s+/g, ' ')
     if (/JOIN platform\.subscriptions/.test(s) && /schema_name = \$1/.test(s)) {
+      // Le filtre SQL `AND s.billing_enabled` écarte la ligne d'un abonnement désactivé.
+      if (!billingEnabled && /AND s\.billing_enabled/.test(s)) return { rows: [], rowCount: 0 }
       return { rows: [{ state: subState, invoice_number: 'NX-2027-0004' }], rowCount: 1 }
     }
     if (/SELECT status, offline_message FROM platform\.tenants WHERE schema_name/.test(s)) {
@@ -135,6 +139,17 @@ describe('Lecture seule (402) pour un tenant verrouillé', () => {
     const r = await app.inject({ method: 'POST', url: '/employees', headers: h('admin'), payload: {} })
     expect(r.statusCode).toBe(503)
     expect(r.json()).toMatchObject({ offline: true })
+  })
+
+  it('facturation désactivée alors que l’état est resté « locked » → POST /employees non bloqué', async () => {
+    billingEnabled = false
+    const r = await app.inject({ method: 'POST', url: '/employees', headers: h('admin'), payload: {} })
+    expect(r.statusCode).not.toBe(402)
+  })
+
+  it('les exemptions se lisent sur le chemin, query string retirée (POST /health?x=1 → pas 402)', async () => {
+    const r = await app.inject({ method: 'POST', url: '/health?x=1', headers: h('admin') })
+    expect(r.statusCode).not.toBe(402)
   })
 
   it('tenant actif → POST /employees n’est pas bloqué par la facturation', async () => {

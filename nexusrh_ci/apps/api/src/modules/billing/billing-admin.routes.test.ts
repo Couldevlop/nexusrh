@@ -152,7 +152,16 @@ async function route(sql: string, params: unknown[] = []): Promise<{ rows: unkno
       .reverse()[0]
     return res(c ? [{ ...c, number: c.number ?? 'NX-2027-0001' }] : [])
   }
-  if (/INSERT INTO platform\.subscriptions/.test(s)) return res([], 0)
+  if (/INSERT INTO platform\.subscriptions/.test(s)) {
+    // PUT /subscriptions/:tenantId : facturation désactivée → un verrou est levé.
+    const prev = st.sub.state
+    if (/RETURNING \(SELECT state FROM prev\) AS prev_state/.test(s)) {
+      st.sub.billing_enabled = params[1] === true
+      if (params[1] === false && /THEN 'active'/.test(s) && st.sub.state === 'locked') st.sub.state = 'active'
+      return res([{ prev_state: prev }], 1)
+    }
+    return res([], 0)
+  }
   if (/FROM platform\.subscriptions WHERE tenant_id = \$1 FOR UPDATE/.test(s)) return res([{ ...st.sub }])
   if (/UPDATE platform\.subscriptions/.test(s) && /state = 'active'/.test(s) && /locked_at = NULL/.test(s) && /state = 'locked'/.test(s)) {
     if (st.sub.state !== 'locked') return res([], 0)
@@ -283,6 +292,8 @@ describe('POST /subscriptions/:tenantId/activate', () => {
     expect(st.invoices[0]).toMatchObject({ reason: 'first', installment_no: 0, period_start: TODAY, period_end: '2028-03-01' })
     expect(st.sub.state).toBe('active')
     expect(auditMock).toHaveBeenCalledWith(expect.objectContaining({ action: 'billing.activate' }))
+    // L'état vient de passer à « active » : le cache du verrou doit suivre.
+    expect(invalidateMock).toHaveBeenCalled()
   })
 
   it('fin d’essai future, trimestriel : 1re trimestrialité majorée, période et échéance = fin d’essai', async () => {
@@ -475,6 +486,30 @@ describe('POST /subscriptions/:tenantId/reissue', () => {
     const r = await reissue()
     expect(r.statusCode).toBe(409)
     expect(JSON.parse(r.body)).toMatchObject({ reason: 'not_active' })
+  })
+})
+
+describe('PUT /subscriptions/:tenantId — désactivation de la facturation', () => {
+  const put = (billingEnabled: boolean) => app.inject({
+    method: 'PUT', url: `/platform/billing/subscriptions/${TENANT}`, headers: h('super_admin'),
+    payload: { billingEnabled, cycle: 'annual', billingEmail: null, negotiatedPriceFcfa: null, publicSector: false },
+  })
+
+  it('tenant verrouillé + facturation désactivée → déverrouillé, cache vidé, levée tracée', async () => {
+    st.sub.state = 'locked'
+    const r = await put(false)
+    expect(r.statusCode).toBe(200)
+    expect(st.sub.state).toBe('active')
+    expect(invalidateMock).toHaveBeenCalled()
+    expect(auditMock).toHaveBeenCalledWith(expect.objectContaining({ action: 'billing.unlock', entityId: TENANT }))
+  })
+
+  it('tenant verrouillé + facturation maintenue → reste verrouillé, aucune levée tracée', async () => {
+    st.sub.state = 'locked'
+    const r = await put(true)
+    expect(r.statusCode).toBe(200)
+    expect(st.sub.state).toBe('locked')
+    expect(auditMock).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'billing.unlock' }))
   })
 })
 

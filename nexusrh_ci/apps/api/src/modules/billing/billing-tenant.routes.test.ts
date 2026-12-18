@@ -171,6 +171,13 @@ describe('GET /billing/status', () => {
     expect(await status('hr_officer')).toEqual({ state: 'locked', invoiceNumber: 'NX-2027-0004', dueDate: '2027-01-15' })
   })
 
+  it('facturation désactivée → ok même si l’état est resté « locked »', async () => {
+    billingEnabled = false
+    subState = 'locked'
+    invoices.push(due({ due_date: '2027-01-15' }))
+    expect(await status()).toEqual({ state: 'ok', invoiceNumber: null, dueDate: null })
+  })
+
   it('facturation désactivée → ok même avec une facture due', async () => {
     billingEnabled = false
     invoices.push(due({ due_date: '2027-02-28' }))

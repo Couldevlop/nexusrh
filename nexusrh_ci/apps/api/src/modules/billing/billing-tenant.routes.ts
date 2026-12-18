@@ -71,10 +71,13 @@ function billingState(
   today: string,
 ): { state: BillingState; invoiceNumber: string | null; dueDate: string | null } {
   const none = { state: 'ok' as const, invoiceNumber: null, dueDate: null }
-  if (sub?.state === 'locked') {
+  // Facturation désactivée : jamais de bandeau, même si l'état est resté « locked »
+  // (le hook 402 applique la même règle via `AND s.billing_enabled`).
+  if (!sub?.billingEnabled) return none
+  if (sub.state === 'locked') {
     return { state: 'locked', invoiceNumber: oldestDue?.number ?? null, dueDate: oldestDue?.dueDate ?? null }
   }
-  if (!sub?.billingEnabled || !oldestDue) return none
+  if (!oldestDue) return none
   const days = daysBetween(today, oldestDue.dueDate)
   if (days < 0) return { state: 'overdue', invoiceNumber: oldestDue.number, dueDate: oldestDue.dueDate }
   if (days <= DUE_SOON_DAYS) return { state: 'due_soon', invoiceNumber: oldestDue.number, dueDate: oldestDue.dueDate }

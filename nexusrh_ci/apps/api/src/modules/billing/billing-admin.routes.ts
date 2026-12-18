@@ -322,8 +322,12 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
         const exists = await pool.query(`SELECT 1 FROM platform.tenants WHERE id = $1`, [tenantId])
         if ((exists.rowCount ?? 0) === 0) return reply.status(404).send({ error: 'Tenant introuvable.' })
         // Secteur public : jamais reclassé automatiquement. Le décocher rend la main au comptage.
-        await pool.query(
-          `INSERT INTO platform.subscriptions (tenant_id, billing_enabled, cycle, billing_email, negotiated_price_fcfa, plan_type)
+        // Désactiver la facturation lève un verrouillage en cours : sans cela le
+        // tenant resterait en lecture seule sans aucune facture pour le lever.
+        // `prev` (instantané d'avant l'UPSERT) dit si un verrou vient d'être levé.
+        const upsert = await pool.query<{ prev_state: string | null }>(
+          `WITH prev AS (SELECT state FROM platform.subscriptions WHERE tenant_id = $1)
+           INSERT INTO platform.subscriptions (tenant_id, billing_enabled, cycle, billing_email, negotiated_price_fcfa, plan_type)
            VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::boolean THEN 'public_sector' ELSE NULL END)
            ON CONFLICT (tenant_id) DO UPDATE SET
              billing_enabled = EXCLUDED.billing_enabled,
@@ -333,10 +337,21 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
              plan_type = CASE WHEN $6::boolean THEN 'public_sector'
                               WHEN platform.subscriptions.plan_type = 'public_sector' THEN NULL
                               ELSE platform.subscriptions.plan_type END,
-             updated_at = now()`,
+             state = CASE WHEN NOT EXCLUDED.billing_enabled AND platform.subscriptions.state = 'locked'
+                          THEN 'active' ELSE platform.subscriptions.state END,
+             locked_at = CASE WHEN NOT EXCLUDED.billing_enabled AND platform.subscriptions.state = 'locked'
+                              THEN NULL ELSE platform.subscriptions.locked_at END,
+             updated_at = now()
+           RETURNING (SELECT state FROM prev) AS prev_state`,
           [tenantId, b.billingEnabled, b.cycle, b.billingEmail, b.negotiatedPriceFcfa, b.publicSector],
         )
+        const unlocked = !b.billingEnabled && upsert.rows[0]?.prev_state === 'locked'
+        // `billing_enabled` entre dans le calcul du verrou : le cache doit suivre.
+        invalidateBillingLockCache()
         auditPlatform({ userId: request.user.sub, action: 'billing.subscription.update', entity: 'subscription', entityId: tenantId, changes: { ...b }, ip: request.ip })
+        if (unlocked) {
+          auditPlatform({ userId: request.user.sub, action: 'billing.unlock', entity: 'subscription', entityId: tenantId, changes: { reason: 'billing_disabled' }, ip: request.ip })
+        }
         return reply.send({ success: true })
       } catch (err) {
         request.log.error({ err }, 'billing: mise à jour de l’abonnement impossible')
@@ -437,6 +452,8 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
             : 'Montant nul : aucune facture émise.'
           return reply.status(409).send({ error: msg, reason: outcome.reason })
         }
+        // L'abonnement vient de passer à « active » (un verrou éventuel est levé).
+        invalidateBillingLockCache()
         auditPlatform({
           userId: request.user.sub,
           action: 'billing.activate',

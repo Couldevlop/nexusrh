@@ -34,6 +34,13 @@ describe('getTenantBillingLock', () => {
     expect(query.mock.calls[0]?.[1]).toEqual(['tenant_sotra'])
   })
 
+  it('facturation désactivée → jamais verrouillé : le filtre billing_enabled est dans la requête', async () => {
+    query.mockResolvedValueOnce({ rows: [] })
+    expect((await getTenantBillingLock(pool, 'tenant_off')).locked).toBe(false)
+    const sql = String(query.mock.calls[0]?.[0]).replace(/\s+/g, ' ')
+    expect(sql).toMatch(/WHERE t\.schema_name = \$1 AND s\.billing_enabled( = true)?\b/)
+  })
+
   it('abonnement actif → non verrouillé', async () => {
     query.mockResolvedValueOnce({ rows: [{ state: 'active', invoice_number: 'NX-2027-0004' }] })
     expect(await getTenantBillingLock(pool, 'tenant_a')).toEqual({ locked: false, message: null, invoiceNumber: null })
@@ -97,6 +104,17 @@ describe('BILLING_READONLY_POST_ALLOWLIST', () => {
       const found = files.some(f => readFileSync(join(modules, folder ?? '', f), 'utf8').includes(`fastify.post('${sub}'`))
       expect(found, entry).toBe(true)
     }
+  })
+
+  it('API entrante par clé (/integrations/v1/*, sans JWT) : uniquement des GET — le hook ne laisse donc passer aucune écriture', () => {
+    // Le hook 402 laisse passer les requêtes sans JWT (la route répond 401). Les
+    // routes /integrations/v1/* s'authentifient par clé API, sans JWT : si l'une
+    // d'elles acceptait une écriture, un tenant verrouillé pourrait écrire par là.
+    // Ce test fige l'invariant : toute nouvelle route v1 non-GET le casse.
+    const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'modules', 'integrations', 'integrations.routes.ts'), 'utf8')
+    const v1 = [...src.matchAll(/fastify\.(get|post|put|patch|delete)(?:<[^>]*>)?\(\s*'(\/v1[^']*)'/g)].map(m => `${m[1]} ${m[2]}`)
+    expect(v1.length).toBeGreaterThan(0)
+    expect(v1.filter(r => !r.startsWith('get '))).toEqual([])
   })
 
   it('refuse les écritures, y compris celles qui commencent comme une entrée', () => {
