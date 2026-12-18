@@ -113,7 +113,7 @@ intervention.
 
 - Multi-tenant : toutes les tables de facturation vivent dans le schéma `platform` ; le super_admin
   n'accède toujours à aucune donnée RH — le comptage des salariés est un `COUNT(*)` des salariés
-  `status = 'active'` du schéma du tenant, rien d'autre n'en sort.
+  actifs (`is_active = true AND deleted_at IS NULL`) du schéma du tenant, rien d'autre n'en sort.
 - FCFA entiers partout (`integer`/`bigint`), jamais de décimales.
 - PDF stockés en `bytea` (règle du projet), générés avec PDFKit comme les bulletins.
 - Tâche quotidienne dans le worker BullMQ existant (même mécanique que `password-expiry-notice`,
@@ -170,7 +170,7 @@ Choix du concepteur, marqués comme tels, sauf mention « décision de l'utilisa
 - **Plafond de salariés** *(constat)* : `max_employees` n'est appliqué nulle part à la création
   d'un salarié ; le dépassement est donc possible et c'est la tâche quotidienne qui le détecte.
 - **Comptage** *(choix du concepteur)* : tâche quotidienne, `COUNT(*)` des salariés
-  `status = 'active'` ; pas de déclenchement à la création.
+  actifs (`is_active = true AND deleted_at IS NULL`) ; pas de déclenchement à la création.
 - **Secteur public** *(choix du concepteur)* : pas d'échelle automatique ; prix fixe de l'offre,
   jamais de complément ni de reclassement automatique ; au-delà de 500 salariés, alerte au super_admin.
 - **Complément au prorata** *(choix du concepteur)* : base = jours restants jusqu'à la date

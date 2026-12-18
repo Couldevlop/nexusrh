@@ -315,7 +315,7 @@ est appliqué à la lecture.
 Tarif **annuel** par offre (Starter ≤ 30 salariés, Business ≤ 150, Entreprise au-delà, découpée en paliers **151–500 / 501–1 000 / 1 001+**,
 bornes et prix éditables) ; Secteur public = offre attribuée à la main, jamais reclassée. Un **prix négocié** par abonnement prime sur la grille.
 Les prix sont **vides par défaut** (« Sur devis ») : tant qu'un prix n'est pas renseigné, aucune facture n'est émise et une alerte est levée.
-Salariés comptés : `COUNT(*)` des salariés `status = 'active'` du tenant, une fois par jour.
+Salariés comptés : `COUNT(*)` des salariés actifs (`is_active = true AND deleted_at IS NULL`) du tenant, une fois par jour.
 
 **Écran super_admin** (`PlatformBilling.tsx`) : abonnements (activation, offre, cycle, e-mail de facturation, prix négocié), factures
 (pointage d'un paiement avec date, montant, note ; avoir ; PDF), alertes (résolution), réglages (identité vendeur, RCCM, compte contribuable,
@@ -339,14 +339,31 @@ Une facture émise est immuable. **Aucune TVA** (mention `TVA non applicable` pa
 idempotent (rejouable sans doublon de facture ni d'e-mail) ; il envoie aussi un récapitulatif quotidien des alertes ouvertes aux super_admin.
 
 **Lecture seule** (`billing-lock.service.ts`, hook `onRequest`) : `GET`/`HEAD`/`OPTIONS` toujours permis (consultation et exports : bulletins,
-DISA, CNPS), plus une liste blanche de `POST` de lecture (IA, simulations, aperçus) ; toute autre écriture → `402 { billingLocked: true }`.
+DISA, CNPS), plus une liste blanche de `POST` de lecture (IA, simulations, aperçus) et la **génération des obligations déclaratives**
+(`POST /cnps/disa/generate`, `POST /cnps/declarations/generate` : export « en POST » au sens de la spec, l'écriture se limite à la
+déclaration du client) ; toute autre écriture → `402 { billingLocked: true }`.
 Restent ouverts : `/auth/*`, `/platform/*`, `/public/*`, `/billing/*`, `/agency/*`. Le hors-ligne (503) prime. Statut mis en cache 30 s par instance.
-**Déblocage** : pointage du solde, avoir sur la facture impayée, ou désactivation de la facturation de l'abonnement (traçé `billing.unlock`).
+**Déblocage** : pointage du solde, avoir sur la facture impayée, ou désactivation de la facturation de l'abonnement (tracé `billing.unlock`).
 
 **Périmètre** : les tenants existants sont **exemptés** (`billing_enabled = false`) ; le super_admin active la facturation entreprise par
 entreprise (période démarrant le jour de l'activation, jamais rétroactive). Tenants créés par le super_admin : facturation activée ;
 tenants créés par un cabinet : désactivée. Toute action (émission, envoi, avoir, pointage, changement d'offre, verrouillage,
 déverrouillage) est tracée à l'audit plateforme. Conception complète : `docs/superpowers/specs/2026-12-17-facturation-abonnements-design.md`.
+
+**Règles d'exploitation à connaître** :
+- **Première facture** (`firstInvoiceSchedule`, partagée par `/activate` et le worker) : essai en cours → période et échéance à la fin
+  d'essai ; essai absent ou **déjà échu** → période à partir du jour même, échéance = jour + délai de grâce (jamais de facture antidatée).
+- **Client payant hors essai** créé par le super_admin : l'abonnement reste `pending` tant que « Activer » n'a pas été utilisé ; le worker
+  lève alors une alerte `pending_activation` (une seule ouverte par tenant).
+- **Avoir sans remplacement impossible** sur un renouvellement ou une trimestrialité : le worker en réémet une le lendemain ; pour arrêter
+  la facturation, **désactiver la facturation** de l'abonnement.
+- **Tenants suspendus** : ils restent facturés et relancés (le statut du tenant n'est lu que pour l'essai).
+- **Trimestrialités 2 à 4** : valorisées au **prix de la grille du jour** de leur émission (une hausse en cours d'année s'applique au
+  trimestre suivant), pas au prix de l'ouverture de la période.
+- **Paliers Entreprise** : tant qu'un abonnement Entreprise facturé est `active` ou `locked`, le nombre et les bornes des paliers ne
+  peuvent plus changer (`409`, les prix restent modifiables) — l'abonnement désigne son palier par sa position.
+- **Suppression d'un tenant facturé** : refusée (`409`) dès qu'il a une facture (pièces comptables conservées) ; désactiver sa facturation
+  et le mettre hors ligne à la place.
 
 ---
 
