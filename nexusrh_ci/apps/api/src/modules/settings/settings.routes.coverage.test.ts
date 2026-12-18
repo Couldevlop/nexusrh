@@ -1673,6 +1673,70 @@ describe('POST /settings/import/:type — branches complémentaires', () => {
     expect(JSON.parse(res.body).inserted).toBe(1)
   })
 
+  it('pay-slips : tenant à filiales, salarié sans filiale → ligne refusée, aucune écriture', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: 'emp-1', legal_entity_id: null, has_subsidiaries: true }] }) // SELECT employee
+      .mockResolvedValueOnce({ rows: [] })                 // audit_log
+    const res = await app.inject({
+      method: 'POST', url: '/settings/import/pay-slips', headers: auth(tokenFor(app, 'admin')),
+      payload: {
+        headers: ['email_employe', 'periode', 'salaire_brut'],
+        rows: [['a@b.ci', '2024-07', '300000']],
+      },
+    })
+    expect(res.statusCode).toBe(200)
+    const body = JSON.parse(res.body)
+    expect(body.inserted).toBe(0)
+    expect(body.skipped).toBe(1)
+    expect(body.errors[0]).toContain('Ligne 2 (a@b.ci)')
+    expect(body.errors[0]).toContain("n'est rattaché à aucune filiale")
+    expect(queryMock.mock.calls.some((c) => /INSERT INTO .*pay_slips/i.test(String(c[0])))).toBe(false)
+  })
+
+  it('pay-slips : tenant à filiales → bulletin écrit AVEC la filiale du salarié, période de sa filiale', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: 'emp-1', legal_entity_id: 'le-bke', has_subsidiaries: true }] }) // SELECT employee
+      .mockResolvedValueOnce({ rows: [] })                 // SELECT existing pay_slip
+      .mockResolvedValueOnce({ rows: [{ id: 'per-bke' }] }) // SELECT pay_periods (filiale ou globale)
+      .mockResolvedValueOnce({ rows: [{ id: 't1', default_country_code: 'CIV', at_rate: '0.020' }] }) // devise
+      .mockResolvedValueOnce({ rows: [] })                 // INSERT pay_slip
+      .mockResolvedValueOnce({ rows: [] })                 // audit_log
+    const res = await app.inject({
+      method: 'POST', url: '/settings/import/pay-slips', headers: auth(tokenFor(app, 'admin')),
+      payload: {
+        headers: ['email_employe', 'periode', 'salaire_brut'],
+        rows: [['a@b.ci', '2024-07', '300000']],
+      },
+    })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(res.body).inserted).toBe(1)
+    const calls = queryMock.mock.calls.map((c) => ({ sql: String(c[0]), params: (c[1] ?? []) as unknown[] }))
+    const per = calls.find((c) => /FROM "[^"]+"\.pay_periods/i.test(c.sql))!
+    expect(per.sql).toMatch(/legal_entity_id = \$2 OR legal_entity_id IS NULL/)
+    expect(per.params).toEqual(['2024-07', 'le-bke'])
+    const ins = calls.find((c) => /INSERT INTO "[^"]+"\.pay_slips/i.test(c.sql))!
+    expect(ins.sql).toContain('legal_entity_id')
+    expect(ins.params[ins.params.length - 1]).toBe('le-bke')
+  })
+
+  it('pay-slips : tenant mono-entité → bulletin sans filiale (NULL), comportement inchangé', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: 'emp-1', legal_entity_id: 'le-x', has_subsidiaries: false }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [{ id: 'per-1' }] })
+      .mockResolvedValueOnce({ rows: [{ id: 't1', default_country_code: 'CIV', at_rate: '0.020' }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+    const res = await app.inject({
+      method: 'POST', url: '/settings/import/pay-slips', headers: auth(tokenFor(app, 'admin')),
+      payload: { headers: ['email_employe', 'periode', 'salaire_brut'], rows: [['a@b.ci', '2024-07', '300000']] },
+    })
+    expect(res.statusCode).toBe(200)
+    const ins = queryMock.mock.calls.map((c) => ({ sql: String(c[0]), params: (c[1] ?? []) as unknown[] }))
+      .find((c) => /INSERT INTO "[^"]+"\.pay_slips/i.test(c.sql))!
+    expect(ins.params[ins.params.length - 1]).toBeNull()
+  })
+
   it('pay-slips : email ou periode manquant → skip', async () => {
     queryMock.mockResolvedValueOnce({ rows: [] }) // audit_log
     const res = await app.inject({

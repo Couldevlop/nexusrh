@@ -227,7 +227,8 @@ export async function createTenantWithSchema(
 
   // 5. Données de démonstration (optionnel, non bloquant)
   if (input.seedDemoData === true) {
-    seedDemoTenant(pool, schemaName, atRate).catch(err =>
+    // Tenant à filiales : pas de bulletins de démo (aucune filiale n'existe encore).
+    seedDemoTenant(pool, schemaName, atRate, { withPayslips: !hasSubsidiaries }).catch(err =>
       opts.logger?.warn({ err }, 'Seed démo non terminé'),
     )
   }

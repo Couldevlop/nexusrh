@@ -116,6 +116,7 @@ describe('Workflow — déclinaison aux sites', () => {
   it('crée une période fille par site et passe le parent à sent_to_sites', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ month: '2024-12', status: 'draft_central' }] })
+      .mockResolvedValueOnce({ rows: [] })  // population non scopée : aucun salarié sans filiale
       .mockResolvedValueOnce({ rows: [{ id: 'child-1' }] })
       .mockResolvedValueOnce({ rows: [{ id: 'child-2' }] })
       .mockResolvedValueOnce({ rows: [] })  // UPDATE parent

@@ -34,6 +34,7 @@ import swaggerPlugin from './plugins/swagger.js'
 import { ensurePlatformSchema } from './utils/schema-migrations.js'
 import { describeDbError } from './utils/db-error.js'
 import { findInvalidUuidParam } from './utils/uuid-params.js'
+import { isAnonymousPublicUrl } from './utils/public-routes.js'
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 import authRoutes       from './modules/auth/auth.routes.js'
@@ -267,7 +268,7 @@ export async function buildApp() {
       url.startsWith('/auth/') ||
       url.startsWith('/platform/') ||
       url.startsWith('/agency/') ||
-      url.startsWith('/public/') ||
+      isAnonymousPublicUrl(url) ||
       url.startsWith('/docs')
     ) return
     try { await request.jwtVerify() } catch { return }
@@ -287,6 +288,9 @@ export async function buildApp() {
     const moduleKey = moduleKeyForUrl(url)
     if (!moduleKey) return
     if (url.startsWith('/mobile-money/webhooks/')) return
+    // Page carrières publique : la session d'un AUTRE tenant ne décide pas
+    // des modules du tenant affiché.
+    if (isAnonymousPublicUrl(url)) return
     try { await request.jwtVerify() } catch { return }
     const u = request.user as { schemaName?: string; role?: string }
     if (!u.schemaName || u.schemaName === 'platform' || u.role === 'super_admin') return
@@ -347,7 +351,7 @@ export async function buildApp() {
       url === '/health' ||
       url.startsWith('/auth/') ||
       url.startsWith('/platform/') ||
-      url.startsWith('/public/') ||
+      isAnonymousPublicUrl(url) ||
       url.startsWith('/docs')
     ) return
 

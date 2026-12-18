@@ -256,6 +256,30 @@ export async function loadPayrollPopulation(
   }
 }
 
+/**
+ * Salariés PAYABLES du mois rattachés à aucune filiale — tenant à filiales.
+ *
+ * Les clôtures par filiale scopent leur population (`e.legal_entity_id =
+ * <filiale>`) : un salarié sans filiale n'entre dans AUCUNE d'elles et ne
+ * serait jamais payé, sans que rien ne le signale. Lecture NON scopée de la
+ * population du mois, filtrée ensuite. Périmètre RH : seuls les salariés du
+ * périmètre de l'appelant sont nommés, les autres sont comptés.
+ */
+export async function loadUnattachedPayableEmployees(
+  schema: string, month: string, scopeSql: string,
+): Promise<{ visible: PayrollEmployeeRow[]; hiddenCount: number }> {
+  const unattached = (await loadPayrollPopulation(schema, month)).filter((e) => !e.legal_entity_id)
+  if (unattached.length === 0 || scopeSql === 'TRUE') return { visible: unattached, hiddenCount: 0 }
+  const r = await rawPool.query<{ id: string }>(
+    `SELECT e.id FROM "${schema}".employees e
+      WHERE e.id = ANY($1::uuid[]) AND COALESCE((${scopeSql}), false)`,
+    [unattached.map((e) => e.id)],
+  )
+  const inScope = new Set(r.rows.map((x) => x.id))
+  const visible = unattached.filter((e) => inScope.has(e.id))
+  return { visible, hiddenCount: unattached.length - visible.length }
+}
+
 export function previousMonth(month: string): string {
   const { year, monthNum } = monthBounds(month)
   return monthNum === 1 ? `${year - 1}-12` : `${year}-${String(monthNum - 1).padStart(2, '0')}`

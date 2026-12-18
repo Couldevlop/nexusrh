@@ -300,6 +300,7 @@ describe('Workflow paie multi-sites — initiation + déclinaison (golden)', () 
       .mockResolvedValueOnce({ rows: [                                                  // SELECT legal_entities
         { id: LE_CI, raf_user_id: RAF_CI, legislation_pack_code: 'CIV-2024', country_code: 'CIV', name: 'Filiale CI' },
       ] })
+      .mockResolvedValueOnce({ rows: [] })  // population non scopée : aucun salarié sans filiale
       .mockRejectedValueOnce(e)                                                          // INSERT child → conflit
 
     const token = tokenFor(app, 'admin', 'hr-central')
@@ -322,6 +323,7 @@ describe('Workflow paie multi-sites — initiation + déclinaison (golden)', () 
       .mockResolvedValueOnce({ rows: [
         { id: LE_CI, raf_user_id: RAF_CI, legislation_pack_code: 'CIV-2024', country_code: 'CIV', name: 'Filiale CI' },
       ] })
+      .mockResolvedValueOnce({ rows: [] })  // population non scopée : aucun salarié sans filiale
       .mockRejectedValueOnce(e)
 
     const token = tokenFor(app, 'admin', 'hr-central')
