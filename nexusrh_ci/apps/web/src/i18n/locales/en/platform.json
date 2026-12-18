@@ -556,7 +556,7 @@
         "https": "Use HTTPS in production (Let's Encrypt certificate)",
         "mfa": "Enable MFA for all super_admin accounts",
         "backup": "Configure a daily PostgreSQL backup",
-        "sovereign": "Sovereign CI hosting for public sector clients"
+        "sovereign": "Consider hosting in Côte d'Ivoire (or on-premise) for public sector clients"
       }
     },
     "notifications": {
@@ -616,7 +616,7 @@
       "defaultAddress": "Cocody, Rivièra Faya Lauriers 8, Abidjan, Côte d'Ivoire",
       "complianceTitle": "CI regulatory compliance",
       "compliance": {
-        "dataLaw": "Data hosted in accordance with CI law 2013-450 on personal data protection",
+        "dataLaw": "Data processing subject to CI law No. 2013-450 — ARTCI formalities are the responsibility of the employer and the publisher",
         "labourCode": "Compliance with the CI Labour Code (law no. 2015-532 of 20 July 2015)",
         "cnps": "CNPS declarations compliant with 2024 regulations",
         "disa": "DISA generation compliant with law 99-477 of 2 August 1999",
