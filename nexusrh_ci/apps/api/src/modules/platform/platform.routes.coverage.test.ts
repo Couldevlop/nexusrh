@@ -964,3 +964,83 @@ describe('Sourcing IA — /platform/sourcing/settings', () => {
     expect(res.statusCode).toBe(500)
   })
 })
+
+// ─── Code partenaire rattaché par le super_admin (création + fiche) ──────────
+describe('Code partenaire d’un tenant', () => {
+  const PC = '55555555-5555-4555-8555-555555555555'
+  const VALID = { name: 'NewCo', slug: 'newco', adminEmail: 'admin@newco.ci' }
+  /** Mock routé : la lecture du code partenaire répond selon `active`, le reste rend []. */
+  const routeCode = (active: boolean): void => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM platform.partner_codes')) return { rows: active ? [{ '?column?': 1 }] : [] }
+      if (sql.includes('SELECT * FROM platform.tenants')) return { rows: [{ id: TID, partner_code_id: PC }] }
+      return { rows: [] }
+    })
+  }
+  const auditChanges = (action: string): Record<string, unknown> | undefined => {
+    const call = queryMock.mock.calls.find(c => String(c[0]).includes('audit_log') && (c[1] as unknown[] | undefined)?.[1] === action)
+    return call ? JSON.parse(String((call[1] as unknown[])[4])) as Record<string, unknown> : undefined
+  }
+  const codeLookups = (): number => queryMock.mock.calls.filter(c => String(c[0]).includes('FROM platform.partner_codes')).length
+  const CREATED = { id: TID, slug: 'newco', schemaName: 'tenant_newco', planType: 'trial', tempPassword: 'CI_X!' }
+
+  it('création avec un code actif → transmis au provisionnement et tracé', async () => {
+    routeCode(true)
+    createTenantMock.mockResolvedValue(CREATED)
+    const res = await app.inject({ method: 'POST', url: '/platform/tenants', headers: hSuper(), payload: { ...VALID, partnerCodeId: PC } })
+    expect(res.statusCode).toBe(201)
+    expect(createTenantMock.mock.calls[0]![1]).toMatchObject({ partnerCodeId: PC })
+    expect(queryMock.mock.calls.find(c => String(c[0]).includes('FROM platform.partner_codes'))![1]).toEqual([PC])
+    await vi.waitFor(() => expect(auditChanges('tenant.created')).toMatchObject({ partnerCodeId: PC }))
+  })
+  it('création avec un code inconnu ou désactivé → 400, aucun tenant provisionné', async () => {
+    routeCode(false)
+    const res = await app.inject({ method: 'POST', url: '/platform/tenants', headers: hSuper(), payload: { ...VALID, partnerCodeId: PC } })
+    expect(res.statusCode).toBe(400)
+    expect(JSON.parse(res.body).error).toBe('Code partenaire inconnu ou désactivé')
+    expect(createTenantMock).not.toHaveBeenCalled()
+  })
+  it('création : identifiant non UUID → 400 ; sans code → aucune lecture de partner_codes', async () => {
+    const bad = await app.inject({ method: 'POST', url: '/platform/tenants', headers: hSuper(), payload: { ...VALID, partnerCodeId: 'CAB-01' } })
+    expect(bad.statusCode).toBe(400)
+    expect(createTenantMock).not.toHaveBeenCalled()
+    routeCode(true)
+    createTenantMock.mockResolvedValue(CREATED)
+    const ok = await app.inject({ method: 'POST', url: '/platform/tenants', headers: hSuper(), payload: VALID })
+    expect(ok.statusCode).toBe(201)
+    expect(codeLookups()).toBe(0)
+    await vi.waitFor(() => expect(auditChanges('tenant.created')).toMatchObject({ partnerCodeId: null }))
+  })
+  it('fiche : rattacher un code actif → UPDATE partner_code_id + audit', async () => {
+    routeCode(true)
+    const res = await app.inject({ method: 'PATCH', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { partner_code_id: PC } })
+    expect(res.statusCode).toBe(200)
+    const update = queryMock.mock.calls.find(c => String(c[0]).includes('UPDATE platform.tenants SET'))!
+    expect(String(update[0])).toContain('partner_code_id = $1')
+    expect(update[1]).toEqual([PC, TID])
+    await vi.waitFor(() => expect(auditChanges('tenant.updated')).toMatchObject({ modifiedFields: ['partner_code_id'], newPartnerCodeId: PC }))
+  })
+  it('fiche : code inconnu ou désactivé → 400 sans UPDATE', async () => {
+    routeCode(false)
+    const res = await app.inject({ method: 'PATCH', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { partner_code_id: PC } })
+    expect(res.statusCode).toBe(400)
+    expect(queryMock.mock.calls.some(c => String(c[0]).includes('UPDATE platform.tenants'))).toBe(false)
+  })
+  it('fiche : null détache le code sans lecture de partner_codes ; non UUID → 400', async () => {
+    routeCode(true)
+    const res = await app.inject({ method: 'PATCH', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { partner_code_id: null } })
+    expect(res.statusCode).toBe(200)
+    expect(codeLookups()).toBe(0)
+    expect(queryMock.mock.calls.find(c => String(c[0]).includes('UPDATE platform.tenants SET'))![1]).toEqual([null, TID])
+    await vi.waitFor(() => expect(auditChanges('tenant.updated')).toMatchObject({ newPartnerCodeId: null }))
+    const bad = await app.inject({ method: 'PATCH', url: `/platform/tenants/${TID}`, headers: hSuper(), payload: { partner_code_id: 'x' } })
+    expect(bad.statusCode).toBe(400)
+  })
+  it('RBAC : un admin de tenant ne rattache aucun code (403, aucune lecture)', async () => {
+    routeCode(true)
+    expect((await app.inject({ method: 'PATCH', url: `/platform/tenants/${TID}`, headers: hAdmin(), payload: { partner_code_id: PC } })).statusCode).toBe(403)
+    expect((await app.inject({ method: 'POST', url: '/platform/tenants', headers: hAdmin(), payload: { ...VALID, partnerCodeId: PC } })).statusCode).toBe(403)
+    expect(codeLookups()).toBe(0)
+    expect(createTenantMock).not.toHaveBeenCalled()
+  })
+})

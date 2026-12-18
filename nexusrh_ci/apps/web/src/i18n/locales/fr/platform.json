@@ -98,7 +98,8 @@
       "adminEmail": "Email admin *",
       "phone": "Téléphone (+225)",
       "primaryColor": "Couleur primaire",
-      "secondaryColor": "Couleur secondaire"
+      "secondaryColor": "Couleur secondaire",
+      "partnerCode": "Code partenaire (facultatif)"
     },
     "atRate": "Taux AT CNPS : {{rate}}",
     "planOptions": {
@@ -159,7 +160,9 @@
       "activeCount": "{{count}} actifs"
     },
     "submit": "Créer le tenant",
-    "submitting": "Création en cours..."
+    "submitting": "Création en cours...",
+    "partnerCodeNone": "Aucun",
+    "partnerCodeHint": "Cabinet ou apporteur qui a recommandé ce client. Les codes se gèrent dans « Demandes et partenaires »."
   },
   "tenantDetail": {
     "notFound": "Tenant introuvable",
@@ -229,6 +232,18 @@
       "title": "Thème",
       "primaryColor": "Couleur primaire",
       "secondaryColor": "Couleur secondaire"
+    },
+    "partnerCode": {
+      "title": "Code partenaire",
+      "hint": "Attribution commerciale du tenant à un cabinet ou à un apporteur. Ne donne aucun accès au tenant.",
+      "current": "Code actuel",
+      "none": "Aucun",
+      "inactive": "désactivé",
+      "save": "Enregistrer",
+      "saving": "Enregistrement…",
+      "saved": "Code partenaire enregistré.",
+      "error": "Enregistrement impossible : code inconnu ou désactivé.",
+      "loadError": "Liste des codes partenaires indisponible."
     }
   },
   "aiUsage": {

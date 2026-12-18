@@ -26,6 +26,7 @@ import { pool } from '../../db/pool.js'
 import { estimateMrr, listBilledSubscriptions, listEnterpriseTiers, listPlanOffers } from './plan-offers.service.js'
 import { auditPlatform } from '../../utils/audit-log.js'
 import { verifierAdresseModele } from '../../services/ai-credentials.service.js'
+import { isActivePartnerCode } from '../../services/partner-codes.service.js'
 
 // Codes pays ISO-2 de platform.country_configs → ISO-3 des packs de législation.
 const ISO2_TO_ISO3: Record<string, string> = {
@@ -62,7 +63,12 @@ const createTenantBodySchema = z.object({
   // PUT /tenants/:id/modules (clés bornées à MODULE_KEYS, OWASP A03). Absent →
   // comportement inchangé (NULL en base → fallback MODULE_DEFAULTS à la lecture).
   modules: modulesMapSchema.optional(),
+  // Code partenaire (attribution commerciale) choisi par le super_admin :
+  // identifiant d'un code ACTIF de platform.partner_codes, vérifié en base.
+  partnerCodeId: z.uuid('Code partenaire invalide').nullable().optional(),
 })
+
+const PARTNER_CODE_REFUSED = 'Code partenaire inconnu ou désactivé'
 
 /** Texte d'un paramètre reçu en JSON : primitives converties, tout le reste (objet, tableau, null) → vide. */
 const settingText = (x: unknown): string =>
@@ -114,6 +120,8 @@ const tenantPatchBody = z.object({
   default_country_code: z.string().regex(/^[A-Z]{3}$/, 'Code pays ISO alpha-3 attendu'),
   mfa_required:            looseBool,
   ai_platform_key_enabled: looseBool,
+  // Code partenaire : UUID d'un code actif, ou null pour détacher.
+  partner_code_id:      z.union([z.uuid('Code partenaire invalide'), z.null()]),
 }).strict().partial()
 
 // OWASP A03 — carte { module: boolean } aux clés strictement bornées à la liste
@@ -375,6 +383,12 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
       }
       const body = parsed.data
 
+      // Code partenaire : vérifié AVANT tout provisionnement (un refus ne doit
+      // jamais laisser un tenant à moitié créé). Absent → aucune lecture.
+      if (body.partnerCodeId && !(await isActivePartnerCode(pool, body.partnerCodeId))) {
+        return reply.status(400).send({ error: PARTNER_CODE_REFUSED })
+      }
+
       // Pipeline de provisionnement centralisé (service partagé avec le module
       // cabinet). Comportement identique à l'ancien handler inline.
       let created
@@ -394,6 +408,7 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
         adminEmail: body.adminEmail,
         hasSubsidiaries: body.hasSubsidiaries ?? false,
         seedDemoData: body.seedDemoData ?? false,
+        partnerCodeId: body.partnerCodeId ?? null,
       }, request.ip ?? null)
 
       return reply.status(201).send({
@@ -435,7 +450,9 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
                        // OWASP A07 — surcharge MFA durcissante par tenant (super_admin)
                        'mfa_required',
                        // IA — autoriser/refuser l'usage de la clé plateforme pour ce tenant
-                       'ai_platform_key_enabled']
+                       'ai_platform_key_enabled',
+                       // Code partenaire (attribution commerciale, vérifié ci-dessous)
+                       'partner_code_id']
       const BOOL_FIELDS = ['mfa_required', 'ai_platform_key_enabled']
       const sets: string[] = []
       const vals: unknown[] = []
@@ -462,6 +479,12 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
       }
 
       if (sets.length === 0) return reply.status(400).send({ error: 'Aucun champ valide' })
+
+      // Code partenaire : seul un code existant ET actif se rattache ; null
+      // détache. Vérifié avant tout effet de bord (multi-pays, UPDATE).
+      if (typeof body.partner_code_id === 'string' && !(await isActivePartnerCode(pool, body.partner_code_id))) {
+        return reply.status(400).send({ error: PARTNER_CODE_REFUSED })
+      }
 
       // OWASP A04 (Insecure Design) : activer le multi-pays IMPOSE que le schéma
       // tenant porte déjà les colonnes/contraintes du workflow multi-filiales.
@@ -506,6 +529,7 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
         // sensibles (impact: bascule active↔suspended, downgrade de plan)
         newStatus:   typeof body.status === 'string' ? body.status : undefined,
         newPlanType: typeof body.plan_type === 'string' ? body.plan_type : undefined,
+        newPartnerCodeId: 'partner_code_id' in body ? body.partner_code_id : undefined,
       }, request.ip ?? null)
       const res = await pool.query(`SELECT * FROM platform.tenants WHERE id = $1`, [id])
       return reply.send({ data: res.rows[0] })

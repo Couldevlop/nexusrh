@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { api, formatDate } from '@/lib/api'
 import { MODULE_DEFAULTS, type ModuleKey } from '@/lib/modules'
 import { ModuleTogglesGrid } from '@/components/shared/ModuleTogglesGrid'
+import { TenantPartnerCodeCard } from './TenantPartnerCodeCard'
 import { ArrowLeft, Power, RefreshCw, AlertTriangle, Wrench, Save, Palette, FileText, Boxes, Database, Download, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 
@@ -19,6 +20,7 @@ interface Tenant {
   default_country_code?: string
   offline_message?: string | null
   ai_platform_key_enabled?: boolean
+  partner_code_id?: string | null
 }
 
 interface OfflinePolicySettings {
@@ -356,6 +358,9 @@ export default function PlatformTenantDetail() {
               {planMut.isPending && <span className="text-xs text-muted-foreground">{t('modules.saving')}</span>}
             </div>
           </div>
+
+          {/* Code partenaire (attribution commerciale, super_admin) */}
+          <TenantPartnerCodeCard tenantId={tenant.id} partnerCodeId={tenant.partner_code_id ?? null} />
 
           {/* Infos */}
           <div className="grid grid-cols-2 gap-4">

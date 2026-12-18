@@ -98,7 +98,8 @@
       "adminEmail": "Admin email *",
       "phone": "Phone (+225)",
       "primaryColor": "Primary color",
-      "secondaryColor": "Secondary color"
+      "secondaryColor": "Secondary color",
+      "partnerCode": "Partner code (optional)"
     },
     "atRate": "CNPS work-accident rate: {{rate}}",
     "planOptions": {
@@ -159,7 +160,9 @@
       "activeCount": "{{count}} active"
     },
     "submit": "Create tenant",
-    "submitting": "Creating..."
+    "submitting": "Creating...",
+    "partnerCodeNone": "None",
+    "partnerCodeHint": "Firm or referrer who recommended this customer. Codes are managed in « Requests and partners »."
   },
   "tenantDetail": {
     "notFound": "Tenant not found",
@@ -229,6 +232,18 @@
       "title": "Theme",
       "primaryColor": "Primary color",
       "secondaryColor": "Secondary color"
+    },
+    "partnerCode": {
+      "title": "Partner code",
+      "hint": "Commercial attribution of the tenant to a firm or a referrer. Grants no access to the tenant.",
+      "current": "Current code",
+      "none": "None",
+      "inactive": "deactivated",
+      "save": "Save",
+      "saving": "Saving…",
+      "saved": "Partner code saved.",
+      "error": "Could not save: unknown or deactivated code.",
+      "loadError": "Partner code list unavailable."
     }
   },
   "aiUsage": {
