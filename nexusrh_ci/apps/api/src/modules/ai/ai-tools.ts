@@ -76,7 +76,7 @@ const ALL_TOOLS: AiToolDef[] = [
   {
     name: 'get_employees_at_risk',
     description:
-      "Employés à surveiller de près : top 5 par risque de départ (retention_score 0–1, élevé = risque fort) et risque de burnout calculés par le scoring IA nocturne. Utiliser pour « quel employé est à surveiller ? ».",
+      "Risques RH agrégés PAR DÉPARTEMENT (jamais nominatifs) : effectif évalué, nombre de salariés à risque de départ élevé (score ≥ 0,7) et à risque de surcharge élevé, issus du scoring IA nocturne. Utiliser pour « quelles équipes sont à surveiller ? ». Pour un cas individuel, renvoyer l'utilisateur vers la fiche salarié dans NexusRH.",
     input_schema: { type: 'object', properties: {} },
   },
   {
@@ -95,6 +95,50 @@ const TOOL_ACCESS: Record<string, ReadonlySet<string>> = {
   dg:         new Set(ALL_TOOLS.map(t => t.name)),
   hr_officer: new Set(['get_payroll_status', 'count_absences_today', 'get_pending_requests', 'get_headcount', 'get_recruitment_pipeline']),
   manager:    new Set(['count_absences_today', 'get_pending_requests', 'get_headcount']),
+}
+
+/** Seuil du score de départ (0–1) au-delà duquel un salarié compte comme « à risque ». */
+const AT_RISK_DEPARTURE_THRESHOLD = 0.7
+/** Effectif évalué minimal pour qu'un département apparaisse sous son nom. */
+const AT_RISK_MIN_GROUP = 3
+const AT_RISK_OTHERS_LABEL = `Autres (effectif < ${AT_RISK_MIN_GROUP})`
+
+interface AtRiskGroup { department: string; assessed: number; burnoutRiskHigh: number; departureRiskHigh: number }
+
+/**
+ * Agrège les compteurs par département et fond les petits groupes (< 3 salariés
+ * évalués, ou département absent) dans « Autres » pour éviter la réidentification.
+ */
+function aggregateAtRisk(
+  rows: ReadonlyArray<{ department: string | null; assessed: string; burnout_high: string; departure_high: string }>,
+): { byDepartment: AtRiskGroup[]; totals: Omit<AtRiskGroup, 'department'> } {
+  const named: AtRiskGroup[] = []
+  const others: AtRiskGroup = { department: AT_RISK_OTHERS_LABEL, assessed: 0, burnoutRiskHigh: 0, departureRiskHigh: 0 }
+  for (const r of rows) {
+    const g = {
+      assessed: parseInt(r.assessed, 10) || 0,
+      burnoutRiskHigh: parseInt(r.burnout_high, 10) || 0,
+      departureRiskHigh: parseInt(r.departure_high, 10) || 0,
+    }
+    if (r.department && g.assessed >= AT_RISK_MIN_GROUP) {
+      named.push({ department: r.department, ...g })
+    } else {
+      others.assessed += g.assessed
+      others.burnoutRiskHigh += g.burnoutRiskHigh
+      others.departureRiskHigh += g.departureRiskHigh
+    }
+  }
+  named.sort((a, b) => (b.burnoutRiskHigh + b.departureRiskHigh) - (a.burnoutRiskHigh + a.departureRiskHigh))
+  const byDepartment = others.assessed > 0 ? [...named, others] : named
+  const totals = byDepartment.reduce(
+    (acc, g) => ({
+      assessed: acc.assessed + g.assessed,
+      burnoutRiskHigh: acc.burnoutRiskHigh + g.burnoutRiskHigh,
+      departureRiskHigh: acc.departureRiskHigh + g.departureRiskHigh,
+    }),
+    { assessed: 0, burnoutRiskHigh: 0, departureRiskHigh: 0 },
+  )
+  return { byDepartment, totals }
 }
 
 export function buildToolsForRole(role: string): AiToolDef[] {
@@ -259,30 +303,32 @@ export async function executeAiTool(
       }
 
       case 'get_employees_at_risk': {
+        // Loi CI n° 2013-450, art. 21 et 26 : le risque de burn-out est une
+        // inférence relative à la santé, et le fournisseur d'IA peut être situé
+        // hors CEDEAO. Cet outil ne lit donc AUCUNE colonne d'identité et ne
+        // renvoie que des agrégats par département. Les départements de moins de
+        // AT_RISK_MIN_GROUP salariés évalués sont fondus dans un groupe commun :
+        // un compteur sur deux personnes désignerait l'une d'elles.
         const res = await pool.query<{
-          first_name: string; last_name: string; job_title: string | null
-          retention_score: string | null; burnout_risk: string | null
+          department: string | null; assessed: string; burnout_high: string; departure_high: string
         }>(
-          `SELECT first_name, last_name, job_title, retention_score, burnout_risk
+          `SELECT d.name AS department,
+                  count(*) AS assessed,
+                  count(*) FILTER (WHERE e.burnout_risk = 'high') AS burnout_high,
+                  count(*) FILTER (WHERE e.retention_score >= ${AT_RISK_DEPARTURE_THRESHOLD}) AS departure_high
              FROM "${s}".employees e
-            WHERE is_active = true AND ${empScope}
-              AND (retention_score IS NOT NULL OR burnout_risk IS NOT NULL)
-            ORDER BY
-              CASE burnout_risk WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END,
-              retention_score DESC NULLS LAST
-            LIMIT 5`,
+             LEFT JOIN "${s}".departments d ON d.id = e.department_id
+            WHERE e.is_active = true AND ${empScope}
+              AND (e.retention_score IS NOT NULL OR e.burnout_risk IS NOT NULL)
+            GROUP BY d.name`,
         )
         if (res.rows.length === 0) {
-          return { employeesAtRisk: [], note: 'Aucun scoring IA disponible (le job nocturne n\'a pas encore tourné)' }
+          return { byDepartment: [], note: 'Aucun scoring IA disponible (le job nocturne n\'a pas encore tourné)' }
         }
         return {
-          employeesAtRisk: res.rows.map(r => ({
-            employee: `${r.first_name} ${r.last_name}`,
-            jobTitle: r.job_title,
-            retentionRiskScore: r.retention_score ? Number(r.retention_score) : null,
-            burnoutRisk: r.burnout_risk,
-          })),
-          note: 'retentionRiskScore 0–1 (élevé = risque de départ fort) — scoring IA nocturne',
+          ...aggregateAtRisk(res.rows),
+          note: 'Agrégats anonymes par département (scoring IA nocturne). Aucune donnée nominative n\'est transmise ; '
+            + 'les cas individuels se consultent dans NexusRH par un utilisateur habilité.',
         }
       }
 
