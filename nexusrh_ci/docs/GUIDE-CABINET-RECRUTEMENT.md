@@ -59,7 +59,7 @@ C'est l'offre idéale pour :
 - **Candidatures** : page carrières publique (anti-doublon e-mail) ; candidature interne ciblée par département / catégorie / ancienneté.
 - **Pré-tri automatique** : règles « éliminatoires » configurables (compétences, diplôme, localisation, salaire, langues) → verdict *auto-reject* ou *revue humaine*.
 - **Scoring IA + apprentissage** : score 0–100, forces/écarts/red flags/questions d'entretien ; l'IA **apprend de vos décisions** passées (hire/reject) pour calibrer le scoring.
-- **Sourcing IA** : génération de profils candidats par plateforme (Wave, Africawork, Emploi.ci, Jobberman…). Le pays est **automatiquement celui de l'entreprise cliente** (pas de sélecteur superflu pour une entreprise mono-pays).
+- **Sourcing IA** : génération de profils candidats synthétiques (illustratifs : ce ne sont pas de vraies personnes) et d'une stratégie de diffusion par plateforme (LinkedIn, Africawork, Emploi.ci, Jobberman…). Le pays est **automatiquement celui de l'entreprise cliente** (pas de sélecteur superflu pour une entreprise mono-pays).
 - **Pipeline kanban** : `nouveau → présélection → entretien → test → offre → recruté/rejeté`.
 
 ---

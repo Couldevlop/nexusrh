@@ -80,7 +80,7 @@ Exemples (célibataire, 0 enfant) :
 ### Autres obligations légales CI
 
 ```
-SMIG mensuel (35h)             : 60 000 FCFA
+SMIG mensuel                   : 75 000 FCFA (pack CIV-2024, depuis le 01/01/2023)
 Congés annuels                 : 2,2 jours ouvrables / mois travaillé (CT art. 25.1)
 Heures supplémentaires         :
   (décret n° 2024-898 du 16/10/2024, art. 25 — abroge le décret n° 96-203, mêmes taux)
@@ -90,12 +90,24 @@ Heures supplémentaires         :
   Dimanche / férié de jour     : +75 %   (1520 HEURES_SUPP_DIM)
   Dimanche / férié de nuit     : +100 %  (1550 HEURES_SUPP_FERIE)
   Les montants sont saisis par la RH ; les libellés du bulletin sont dérivés du pack.
-Préavis (démission/licenciement) :
-  Essai CDI employé            : 15 jours
-  Essai CDI cadre              : 1 mois
-  CDI ancienneté < 1 an        : 1 mois
-  CDI ancienneté 1–5 ans       : 2 mois
-  CDI ancienneté > 5 ans       : 3 mois
+Période d'essai (CT art. 14) :
+  Employé                      : 15 jours
+  Cadre                        : 1 mois
+Préavis (décret n° 96-200 du 7/03/1996, art. 18.4 CT / art. 34 CCI ;
+         source de vérité = terminationRules du pack CIV-2024) :
+  Catégories 1–5 payées au mois (cas par défaut) :
+    ancienneté ≤ 6 ans         : 1 mois
+    ancienneté ≤ 11 ans        : 2 mois
+    ancienneté ≤ 16 ans        : 3 mois
+    ancienneté > 16 ans        : 4 mois
+  Catégories 1–5 non mensualisées (payées à l'heure, au jour, à la semaine
+  ou à la quinzaine) :
+    ancienneté ≤ 6 mois        : 8 jours
+    ancienneté ≤ 1 an          : 15 jours
+    au-delà                    : comme les mensualisés (1 / 2 / 3 / 4 mois)
+  6e catégorie et au-delà (maîtrise, cadres) :
+    ancienneté ≤ 16 ans        : 3 mois
+    ancienneté > 16 ans        : 4 mois
 Maternité                      : 14 semaines (6 avant + 8 après)
 Paternité                      : 10 jours
 Deuil familial                 : 3 jours (parents, conjoint, enfant)
@@ -226,7 +238,9 @@ Flux de paiement salaire :
   2. Admin valide la campagne de paiement
   3. API Mobile Money déclenche les transferts (bulk)
   4. Callback webhook → mise à jour status
-  5. Notification SMS/WhatsApp envoyée à chaque salarié
+  5. En cas d'échec d'un virement, une notification interne (dans l'application) est
+     créée pour les admins et RH (`notifyAdminsMmFailure`). Aucun SMS ni message
+     WhatsApp n'est envoyé au salarié : aucun envoi de ce type n'existe dans le code.
   6. Bulletin PDF marqué "payé" avec référence de transaction
 
 Note : En mode offline/réseau limité, la liste des paiements est mise en cache
@@ -297,7 +311,7 @@ streamChat(messages, context) : SSE (Claude, Mistral ou modèle local)
      Contexte tenant : {name} · {ville} · {secteur} · CCN applicable : {convention}"
 
 Exemples de questions CI :
-  "Combien de jours de congés pour 8 mois de travail ?" → 20 jours ouvrables
+  "Combien de jours de congés pour 8 mois de travail ?" → 17,6 jours ouvrables (8 × 2,2)
   "Quel est le taux AT pour une entreprise BTP ?" → 3 %
   "Comment calculer la DISA ?" → guide pas à pas
   "Notre salarié a été absent 5 jours. Impact sur la CNPS ?" → calcul prorata

@@ -65,41 +65,51 @@ Mobile Money enregistré par employé :
   50 % Wave · 30 % MTN MoMo · 20 % Orange Money (numéros CI fictifs cohérents)
 
 payrollRules : 16 rubriques CI préconfigurées (voir paie-mobile-money-ia.md)
-payPeriods : 6 mois (juil–déc 2024), status = "closed"
-paySlips : 80 employés × 6 mois = 480 bulletins, status = "generated"
+payPeriods : les 6 derniers mois clos à la date du seed (lastClosedMonths(6) —
+  dates RELATIVES, la démo reste actuelle quel que soit le jour du seed),
+  status = "closed", clôturées par rh@sotra.ci
+paySlips : 80 employés × 6 mois = 480 bulletins, status = "generated", payment_status = "paid"
   → netPayable calculé selon moteur CI (CNPS + ITS) pour chaque employé
   → Vérification SMIG 75 000 FCFA respectée pour tous
 
-cnps_declarations : 6 déclarations mensuelles générées (juil–déc 2024)
-  → Export e-CNPS CSV généré pour chaque mois
-disa_records : DISA 2024 générée pour les 80 employés
+cnps_declarations : une déclaration par TRIMESTRE couvert par ces 6 mois
+  (seedCnpsDeclarationsFromPayslips) ; les trimestres passés sont « submitted »,
+  le plus récent reste « draft » pour dérouler le workflow Valider → Exporter
+disa_records : une DISA par année civile couverte par ces 6 mois (une ou deux selon
+  la date du seed), agrégée depuis les bulletins, status = "generated"
 
 absenceTypes : CP | Maladie | Maternité | Paternité | Deuil familial | Sans solde | Formation
 absenceBalances pour tous (cohérents : 2,2 j/mois × ancienneté)
-absences : historique 12 mois, mix statuts
-  → Kouassi Jean-Paul (employe@) : 2 approuvées + 1 en attente + 1 rejetée
+absences : historique sur dates relatives, mix statuts
+  → Kouassi Coulibaly (employe@sotra.ci) : 2 approuvées + 1 en attente
 
-expense_reports pour Kouassi Jean-Paul :
-  3 notes (1 approuvée avec paiement Mobile Money, 1 soumise, 1 brouillon)
-  Brouillon : 2 lignes (repas 8 500 FCFA + taxi 3 500 FCFA)
+expense_reports pour Kouassi Coulibaly (mois relatifs) :
+  3 notes (1 approuvée de 34 500 FCFA, 1 soumise, 1 brouillon)
+  Brouillon : 2 lignes (repas 8 500 FCFA + taxi 3 000 FCFA)
 
 trainings : 10 formations catalogue (dont 4 agréées FDFP)
   (Sécurité routière, RGPD CI/ARTCI, Leadership, Excel, Gestion RH, …)
 training_sessions : 5 sessions planifiées
 training_enrollments : Kouassi inscrit à 2 formations
 
-recruitment_jobs : 3 offres actives (Chauffeur senior, Technicien auto, RH officer)
-applications : 12 candidatures (pipeline kanban)
+recruitment_jobs : 5 offres ouvertes — 3 publiées à l'externe (Chauffeur Bus Senior,
+  Technicien Mécanique Auto — aussi visible en interne —, Chargé(e) RH) + 2 réservées à la
+  mobilité interne (Chef d'équipe Exploitation,
+  Responsable Administratif)
+applications : 12 candidatures (10 externes réparties sur les 3 offres externes, dont 4 avec
+  scoring IA pré-rempli, + 2 candidatures internes de salariés de l'Exploitation)
 
 career_skills : 12 compétences (techniques transport + soft skills)
 employee_skills : 8 compétences par employé
-evaluations : 1 entretien annuel 2024 par employé (modèle CI)
+evaluations : 1 entretien annuel de l'année en cours par employé (modèle CI) + 1 entretien
+  de mi-année en brouillon
 
 hr_events : embauche + au moins 1 événement (promotion/augmentation) par employé
 
-mobile_money_payments :
-  Campagne décembre 2024 : 80 virements
-  → 40 Wave (success) + 24 MTN (success) + 14 Orange (success) + 2 (failed)
+mobile_money_payments (seedMobileMoneyCampaign) :
+  Campagne du dernier mois clos : 1 paiement par bulletin du mois (80), opérateur repris
+  de la fiche salarié ; environ 95 % « completed », quelques « failed » (numéro invalide)
+  et « pending » pour illustrer tous les statuts
 ```
 
 ### Tenant 2 — Cabinet Expertise CI SARL (validation isolation)
@@ -116,7 +126,8 @@ Utilisateurs (mots de passe → .credentials-local.md / SEED_DEMO_PASSWORD) :
   employe2@cabinet-expertise.ci → employee
 
 25 employés (auditeurs, comptables, juristes, assistants)
-3 mois de bulletins CI complets
+Bulletins CI complets sur les 3 derniers mois clos à la date du seed (lastClosedMonths(3))
+1 offre avec 7 candidatures réparties sur le pipeline (seedApplicationsForJob)
 Données absences, formations, frais : minimales mais fonctionnelles
 ```
 
@@ -130,6 +141,39 @@ Utilisateur : coulwao@gmail.com → admin
 ```
 
 Tenant créé via le portail (il valide le parcours de création depuis le super_admin).
+Bulletins sur les 3 derniers mois clos à la date du seed (`lastClosedMonths(3)`), une offre
+avec 7 candidatures, puis le **parcours de recrutement complet** décrit ci-dessous.
+
+### Parcours de recrutement complet (`seed-recruitment-journey.ts`)
+
+`seedRecruitmentJourney` produit une chaîne cohérente, de l'offre publiée au collaborateur
+intégré, en passant par les **vrais** services de l'application : moteur de pré-tri
+(`evaluateScreening`), générateur et PDF des propositions de contrat, service d'embauche
+(`hireApplication` : fiche salarié, contrat versé au dossier, parcours d'intégration),
+contrat au registre avec demande de signature électronique, étapes d'onboarding avancées selon
+l'ancienneté de l'arrivée.
+
+Il est appelé à deux endroits :
+
+- dans `seed.ts` pour **OpenLab Consulting** ;
+- dans `seed-demo.ts` (`seedDemoTenant`) pour **tout tenant de démonstration** créé par le
+  provisioning — sans `catch` muet : un échec remonte au journal du provisioning.
+
+Volumes codés (table `JOBS`, facteur de volume 1 par défaut) :
+
+| Élément | Volume |
+|---|---|
+| Offres | 12 (10 ouvertes, 1 en pause — réservée à l'interne —, 1 clôturée), références `<SLUG>-DEMO-001` à `-012`, fiche APEC et critères de pré-tri |
+| Candidatures | 287 au total (de 9 à 34 par offre, minimum 4), extraction IA et verdict calculé par le moteur de pré-tri, une partie laissée « à trier » |
+| Embauches visées | 13 au plus (de 0 à 2 par offre), chacune avec proposition de contrat, signature électronique et parcours d'intégration |
+| Propositions de contrat supplémentaires | au plus 1 par offre pour 8 offres (dossiers restés au stade proposition) |
+| Modèles de parcours d'intégration | 3 (standard par défaut, force de vente et terrain, cadre et management) |
+
+Le jeu est **déterministe** (générateur pseudo-aléatoire à graine fixe : deux exécutions
+donnent le même jeu) et **idempotent** (rien n'est fait si l'offre `<SLUG>-DEMO-001` existe
+déjà). Les données sont 100 % fictives ; les e-mails des candidats sont en `@example.com`
+(domaine réservé, aucun envoi possible vers un tiers réel). Le nombre exact d'embauches peut
+être inférieur à 13 : un dossier n'est embauché que s'il est assez ancien dans le pipeline.
 
 ### Tenant 4 — WOYAA SARL (scénario de paie joué en vrai)
 
@@ -198,6 +242,6 @@ schéma appliquées à la volée par `ensureSchemaMigrated`. Toute reprise de do
 
 | Commande | Effet |
 |---|---|
-| `pnpm --filter api run db:seed` | Seed complet (platform + 4 tenants + cabinet) |
+| `pnpm --filter api run db:seed` | Seed complet (platform + 4 tenants + cabinet). Les 4 schémas sont ceux de `TENANT_SCHEMAS` (`tenant_sotra`, `tenant_cabinet_expertise_ci`, `tenant_openlab_consulting`, `tenant_woyaa`) ; aucun autre tenant n'est seedé |
 | `pnpm --filter api run db:seed-pme-test` | Jeu de données PME de test |
 | `pnpm --filter api run db:migrate-tenants` | Migration des schémas tenants (`--dry-run` disponible) |

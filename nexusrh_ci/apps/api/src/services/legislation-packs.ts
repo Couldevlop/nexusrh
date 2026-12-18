@@ -6,12 +6,14 @@
  * 100 % du brut imposable, RICF par parts). Il est verrouillé par les
  * fixtures golden (services/golden).
  *
- * Les packs autres pays sont déclarés mais marqués `status: 'stub'`.
- * Le moteur refusera explicitement de les exécuter tant qu'un expert paie
- * local n'a pas validé chaque valeur. Cela évite tout calcul faux involontaire.
+ * Les 16 packs déclarés ici sont tous `status: 'active'` (calculables). Le
+ * degré de vérification de chaque valeur sur texte officiel est suivi dans
+ * docs/referentiel-paie-afrique.md, pas par ce statut.
  *
- * Pour activer un pack : passer `status: 'active'` après validation des
- * taux + barèmes avec un expert paie du pays.
+ * Le statut `status: 'stub'` reste prévu pour un futur pack non validé : le
+ * moteur refuse alors explicitement de l'exécuter, ce qui évite tout calcul
+ * faux involontaire. Un pack existant peut aussi être repassé en `stub` par
+ * surcharge en base (super_admin).
  */
 
 export interface ItsBracket {
@@ -570,15 +572,15 @@ export const CIV_2024: LegislationPack = {
   },
 }
 
-// ─── Packs autres pays — STATUS = 'stub' ─────────────────────────────────────
+// ─── Packs autres pays — STATUS = 'active' ───────────────────────────────────
 // Valeurs issues de sources officielles ou semi-officielles (CLEISS, PwC Tax
-// Summaries, sites des caisses nationales). Marqués `stub` car l'application
-// concrète à un cas réel demande des règles fines non encore implémentées
-// (parts familiales, abattements spécifiques, AT par secteur local…). Le
-// moteur REFUSE de calculer sur un pack stub — c'est volontaire et sécurise.
-//
-// Pour activer un pack : faire valider chaque ligne par un expert paie local,
-// passer `status: 'active'` après validation.
+// Summaries, sites des caisses nationales). Ces packs sont actifs : le moteur
+// calcule, ce qui ne vaut PAS validation juridique — des règles fines restent
+// non modélisées (parts familiales, abattements spécifiques, AT par secteur
+// local…) et chaque pays doit être contrôlé par un expert paie local avant
+// production (degré de vérification : docs/referentiel-paie-afrique.md).
+// Le super_admin peut repasser un pack en `stub` (le moteur refuse alors de
+// calculer) par la surcharge `status_override` en base.
 
 // Bénin — CNSS + ITS 2024 (source : Code général des impôts 2024 + CNSS Bénin)
 export const BEN_2024: LegislationPack = {
@@ -1100,9 +1102,10 @@ export const GHA_2024: LegislationPack = {
 
 // ─── Packs CEMAC + UEMOA complémentaires (campagne 2026-06-23) ────────────────
 // Valeurs recherchées sur sources officielles/PwC/CLEISS, documentées dans
-// docs/referentiel-paie-afrique.md (confiance + sources par pays). status='stub'
-// (le moteur refuse) tant que : règles fines pays (quotient familial, santé,
-// surtaxes) implémentées + validation expert local. Activation par surcharge DB.
+// docs/referentiel-paie-afrique.md (confiance + sources par pays). Actifs ;
+// restent NON modélisés : quotient familial, cotisation santé distincte,
+// surtaxes — contrôle par un expert local avant production. Retour en `stub`
+// possible par surcharge DB (`status_override`).
 
 // Cameroun — CNPS + IRPP 2024 (CEMAC, XAF)
 export const CMR_2024: LegislationPack = {

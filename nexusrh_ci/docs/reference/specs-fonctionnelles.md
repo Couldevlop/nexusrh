@@ -276,12 +276,38 @@ est appliqué à la lecture.
 /platform/dashboard          ← KPIs globaux plateforme (en FCFA)
 /platform/tenants            ← Tableau paginé (+ ville CI + secteur d'activité)
 /platform/tenants/new        ← Wizard 3 étapes (+ taux AT secteur + ville)
-/platform/tenants/:id        ← Détail + onglets paramétrage
-/platform/tenants/:id/users  ← Utilisateurs tenant
+/platform/tenants/:id        ← Détail + onglets paramétrage (dont les utilisateurs du tenant)
+/platform/ai-usage           ← Consommation de l'IA par tenant
 /platform/logs               ← Logs d'activité
-/platform/settings           ← Paramètres globaux
+/platform/settings           ← Paramètres globaux (onglets : général, sécurité, notifications,
+                               IA, mentions légales, store de lois, multi-législation,
+                               sourcing IA, « Offres publiques » = prix annuels des offres
+                               et paliers Entreprise affichés sur la vitrine)
+/platform/legal-watch        ← Veille réglementaire
+/platform/legislation        ← Packs législatifs (16 pays, surcharges)
+/platform/agencies           ← Cabinets de recrutement
+/platform/agencies/:id       ← Détail d'un cabinet
 /platform/billing            ← Facturation des abonnements (super_admin)
 ```
+
+Il n'existe pas de page `/platform/tenants/:id/users` : la gestion des utilisateurs d'un tenant
+se fait depuis la fiche `/platform/tenants/:id`. Source de vérité : `apps/web/src/App.tsx`.
+
+### Vitrine publique
+
+- **Page d'accueil animée** (`apps/web/src/pages/public/HomePage.tsx` et ses scènes dans
+  `pages/public/home/` : jour de paie, flux en direct, cycle de vie, comparaison de bulletins,
+  offres…), accessible sans connexion.
+- **`GET /public/plans`** (`modules/platform/plan-offers.routes.ts`, sans authentification,
+  cache 5 min) : renvoie les offres publiées avec leur **prix annuel** en FCFA, payé avant la
+  période. Un prix vide s'affiche **« Sur devis »**. Les prix se saisissent dans l'onglet
+  « Offres publiques » de `/platform/settings` (`/platform/plan-offers`, super_admin).
+- **`GET /public/demo/captcha`** puis **`POST /public/demo/request`**
+  (`modules/public/demo.routes.ts`) : formulaire « Demander une démo », qui transmet **l'offre
+  choisie** par le visiteur (champ `plan`). Défenses : limitation de débit (30 défis et
+  5 demandes par heure et par IP), captcha arithmétique signé à usage unique, champ piège à
+  robots, schéma Zod strict. La demande est conservée 24 mois au plus dans
+  `platform.demo_requests` et envoyée par e-mail à l'équipe commerciale.
 
 ### Wizard création tenant (3 étapes)
 
@@ -326,7 +352,7 @@ banque/RIB/IBAN/SWIFT, mention fiscale, délais, majoration trimestrielle). Côt
 
 | Étape | Règle (défaut paramétrable) |
 |---|---|
-| Émission | 30 j avant l'échéance ; 15 j avant `trial_ends_at` pour la 1re facture d'un essai ; échéance = date anniversaire |
+| Émission | 30 j avant l'échéance ; 15 j avant `trial_ends_at` pour la 1re facture d'un essai ; échéance = premier jour de la période facturée (paiement d'avance) ; seule exception, la 1re facture d'un abonnement activé sans essai en cours : échéance = date d'émission + délai de grâce (`firstInvoiceSchedule`) |
 | Trimestriel | 4 échéances, chacune émise 30 j avant son trimestre, majoration 5 % |
 | Dépassement de tranche | facture `upgrade` au prorata des jours restants ; reclassement à la baisse seulement au renouvellement |
 | Rappels e-mail | émission, puis J-7, J, J+7 (par seuil atteint, jamais en double) ; SMTP plateforme |

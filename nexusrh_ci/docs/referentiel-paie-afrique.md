@@ -1,4 +1,4 @@
-# Référentiel paie multi-pays — UEMOA / CEMAC / Nigeria
+# Référentiel paie multi-pays — UEMOA / CEMAC / hors zone franc (Nigeria, Ghana)
 
 > **Source de vérité** des constantes de paie par pays (sécurité sociale, impôt sur les
 > salaires, SMIG, règles de congés). Les packs législatifs du moteur
@@ -8,29 +8,43 @@
 > **tâche planifiée** (cron) qui re-vérifie chaque valeur auprès des sources officielles,
 > met à jour `Dernière vérif.` et signale les écarts. Voir la procédure en fin de document.
 >
-> **Légende confiance** : 🟢 vérifié (source officielle/PwC/CLEISS en ligne) · 🟡 partiel /
-> source secondaire · 🔴 estimation (données pays peu documentées en ligne — à confirmer).
+> **Statut des packs** : les 16 packs de `legislation-packs.ts` sont déclarés
+> **`status: 'active'`**. « Actif » signifie seulement que le moteur accepte de calculer
+> une paie avec ce pack ; cela ne vaut pas validation juridique. Le statut `stub` reste prévu
+> par le code (le moteur refuse alors de calculer, `payroll-engine-ci.ts` et
+> `payroll-workflow.routes.ts`) pour un futur pack non validé, et le super_admin peut
+> repasser un pack en `stub` par surcharge en base (`status_override`).
 >
-> **Dernière campagne de vérification : 2026-06-23.**
+> **Légende confiance** (degré de vérification des valeurs sur texte officiel, indépendant du
+> statut) : 🟢 vérifié (source officielle/PwC/CLEISS en ligne) · 🟡 partiel / source
+> secondaire · 🔴 estimation (données pays peu documentées en ligne — à confirmer).
+>
+> **Dernière campagne de vérification : 2026-06-23.** Mise à jour documentaire (statuts,
+> Burkina Faso, Ghana) : 2026-12-18.
 
 ---
 
-## ⚠️ Limites du modèle moteur (à lire avant activation)
+## ⚠️ Limites du modèle moteur (à lire avant de produire une paie hors CIV)
 
 Le moteur (`PayrollContext` / `LegislationPack`) modélise : 1 cotisation **retraite salarié**,
-retraite/PF/maternité/AT **patronales**, un **abattement %** unique, un **barème progressif**
-(mensuel ou annuel), des **crédits d'impôt** famille. Il **ne modélise pas encore** :
+retraite/PF/maternité/AT **patronales** (avec plafonds), un **abattement %** unique (sur le
+brut, ou sur le seul salaire de base pour le Burkina), un **barème progressif** (mensuel ou
+annuel), des **crédits d'impôt** famille, la **RICF par parts** (Côte d'Ivoire uniquement), une
+**réduction d'impôt en % par charges** (Burkina uniquement) et la **CMU** (Côte d'Ivoire
+uniquement). Il **ne modélise pas encore** :
 
 - **Quotient familial / parts** (Gabon, Congo, Sénégal, Cameroun) — l'impôt y dépend du
   nombre de parts ; ici approximé sans quotient (→ impôt surévalué pour les familles).
-- **Cotisation santé distincte** (CNAMGS Gabon, AMU Togo, CNAMGS…) — repliée dans la
-  part retraite salarié / PF patronale (le net global reste correct, le détail par ligne non).
+- **Cotisation santé distincte** (CNAMGS Gabon, AMU Togo…) — aucun champ dédié dans le pack :
+  elle est repliée dans la part retraite salarié / PF patronale (le net global reste correct,
+  le détail par ligne non).
 - **Surtaxes / prélèvements annexes** : CAC 10 % + CFC + FNE + CRTV (Cameroun), TCTS 5 %
-  (Gabon), Taxe Unique sur Salaires 7,5 % (Congo), CRA (Nigeria). Non appliqués.
+  (Gabon), Taxe Unique sur Salaires 7,5 % (Congo), CRA (Nigeria), réliefs PAYE et plafond
+  SSNIT (Ghana), Imposto do Selo (Guinée-Bissau). Non appliqués.
 
-→ Tant que ces règles ne sont pas implémentées, les packs hors CIV restent **`status: 'stub'`**
-(le moteur refuse de calculer) : c'est volontaire pour ne jamais produire un bulletin faux.
-L'activation par pays se fait après implémentation des règles fines + validation expert local.
+→ Bien que tous les packs soient actifs, ces écarts demeurent : un bulletin hors Côte d'Ivoire
+doit être relu par un expert paie local, en priorité pour les pays marqués 🟡 ou 🔴. Le pack
+`CIV-2024` est le seul verrouillé par les fixtures golden.
 
 ---
 
@@ -45,7 +59,7 @@ L'activation par pays se fait après implémentation des règles fines + validat
 - **Congés** : maternité 14 sem. (6+8, CNPS), paternité 10 j, CP 2,2 j ouvrables/mois (art. 25.1), 6 j/sem.
 - **Sources** : CNPS CI, DGI CI (impots.gouv.ci), Code du travail CI. Réf. moteur (validé).
 
-### Sénégal 🟡 — pack `SEN-2024` · stub
+### Sénégal 🟡 — pack `SEN-2024` · actif
 - **Caisse** : IPRES + CSS · **SMIG** : 64 710 FCFA/mois
 - **Plafonds** : IPRES retraite 432 000 · CSS (AT/PF) 63 000
 - **Cotisations** : retraite sal 5,60 % / pat 8,40 % · PF/CSS pat 7,00 % · AT ~1 %
@@ -53,38 +67,38 @@ L'activation par pays se fait après implémentation des règles fines + validat
 - **Congés** : maternité 14 sem. (CSS), paternité 1 j, CP 2 j/mois, **5 j/sem.** (40h)
 - **Sources** : IPRES (ipres.sn), CSS, DGID Sénégal, Code du travail (Loi 97-17). À valider.
 
-### Bénin 🟡 — pack `BEN-2024` · stub
+### Bénin 🟡 — pack `BEN-2024` · actif
 - **Caisse** : CNSS · **SMIG** : 52 000 FCFA/mois · pas de plafond CNSS
 - **Cotisations** : retraite sal 3,60 % / pat 6,40 % · PF pat 9,00 % (incl. maternité) · AT 1-4 %
 - **Impôt** : ITS (ITS/IRPP), pas d'abattement, barème **mensuel** 0/10/15/19/30 %
 - **Congés** : maternité 14 sem. (50 % CNSS + 50 % employeur), paternité 3 j, CP 2 j/mois
 - **Sources** : CLEISS Bénin, CGI Bénin 2024 (api.impots.bj), CNSS. **Réforme 2025** a supprimé les déductions familiales. À valider.
 
-### Burkina Faso 🟡 — pack `BFA-2024` · stub
-- **Caisse** : CNSS · **SMIG** : 37 500 FCFA/mois · plafond 600 000
-- **Cotisations** : retraite sal 5,50 % / pat 5,50 % · PF pat 7,00 % · AT ~3,5 %
-- **Impôt** : IUTS, pas d'abattement, barème **mensuel** progressif 0→25 % (7 tranches)
+### Burkina Faso 🟡 — pack `BFA-2024` · actif
+- **Caisse** : CNSS · **SMIG** : 45 000 FCFA/mois (Conseil des ministres du 29/06/2023, ex-37 500) · plafond 800 000 (arrêté 2022-067 du 30/08/2022)
+- **Cotisations** : retraite sal 5,50 % / pat 8,50 % · PF pat 6,00 % · AT taux unique 1,5 % (décret 2023-0129)
+- **Impôt** : IUTS, abattement forfaitaire 25 % **du salaire de base** (CGI art. 111 ; le taux de 20 % des catégories supérieures n'est pas modélisé), barème **mensuel** progressif 0→25 % (7 tranches, CGI art. 112), réduction de 8/10/12/14 % de l'IUTS pour 1/2/3/4 charges (CGI art. 113)
 - **Congés** : maternité 14 sem. (4+10, partagé), paternité 3 j, CP 2,5 j/mois
 - **Sources** : CNSS Burkina, CGI BF, Code du travail (Loi 028-2008). À valider.
 
-### Togo 🟡 — pack `TGO-2024` · stub
+### Togo 🟡 — pack `TGO-2024` · actif
 - **Caisse** : CNSS (+ AMU) · **SMIG** : 52 500 FCFA/mois · pas de plafond
 - **Cotisations** : retraite sal 9,00 % (4 % vieillesse + 5 % AMU) / pat 17,5 % (12,5 % + 5 %) · PF pat 3,00 % · AT ~2 %
 - **Impôt** : IRPP, abattement 28 %, barème **ANNUEL** 0→35 % (8 tranches) ; déduction 10 000/mois/personne (max 6)
 - **Congés** : maternité 14 sem. (CNSS), paternité 3 j, CP 2,5 j/mois
 - **Sources** : CNSS.tg, CGI Togo, Code du travail. À valider.
 
-### Mali 🟡 — pack `MLI-2024` · stub
+### Mali 🟡 — pack `MLI-2024` · actif
 - **Caisse** : INPS · **SMIG** : 40 000 FCFA/mois · pas de plafond
 - **Cotisations** : retraite sal 3,60 % / pat 5,40 % · PF pat 8,00 % · AT ~2 %
 - **Impôt** : ITS, pas d'abattement, barème **mensuel** 0/5/13/30 %
 - **Congés** : maternité 14 sem. (INPS), paternité 3 j, CP 2,5 j/mois
 - **Sources** : INPS Mali, DGI Mali, Code du travail (Loi 92-020). À valider.
 
-### Niger 🟡 — pack `NER-2024` · stub
+### Niger 🟡 — pack `NER-2024` · actif
 - (Valeurs déjà renseignées dans le code, source CNSS Niger / DGI Niger.) À valider.
 
-### Guinée-Bissau 🟡 — pack `GNB-2024` · stub (**NOUVEAU**)
+### Guinée-Bissau 🟡 — pack `GNB-2024` · actif
 - **Caisse** : INSS (Instituto Nacional de Segurança Social) · **SMIG** : **50 000 FCFA/mois** (décret Conseil des ministres déc. 2024, ex-31 000) · devise XOF
 - **Plafond** : **aucun** — cotisations sur le brut intégral (confirmé ISSA/SSA)
 - **Cotisations** : INSS salarié **8,00 %** / patronal **14,00 %** · AT pat **2 %** (2-10 % selon classe) · **pas de branche prestations familiales** (particularité vs UEMOA francophone)
@@ -98,7 +112,7 @@ L'activation par pays se fait après implémentation des règles fines + validat
 
 ## CEMAC (zone XAF)
 
-### Cameroun 🟢 — pack `CMR-2024` · stub (**NOUVEAU**)
+### Cameroun 🟢 — pack `CMR-2024` · actif
 - **Caisse** : CNPS · **SMIG** : 60 000 FCFA/mois (revalorisé 2023)
 - **Plafond** cotisable : **750 000 FCFA/mois**
 - **Cotisations** : retraite sal **4,20 %** / pat **4,20 %** · PF pat **7,00 %** · AT **1,75-5 %** (secteur)
@@ -108,7 +122,7 @@ L'activation par pays se fait après implémentation des règles fines + validat
 - **Congés** : maternité 14 sem., CP 1,5 j ouvr./mois (18/an), 6 j/sem.
 - **Sources** : 🟢 CNPS Cameroun (cnps.cm), CLEISS Cameroun, DGI/MINFI (impots.cm — Circulaire LF 2024, barème IRPP_DSSI). Confiance haute CNPS+IRPP ; surtaxes à implémenter.
 
-### Gabon 🟢 — pack `GAB-2024` · stub (**NOUVEAU**)
+### Gabon 🟢 — pack `GAB-2024` · actif
 - **Caisse** : CNSS + CNAMGS · **SMIG** : 150 000 FCFA/mois
 - **Plafond** cotisable : **1 500 000 FCFA/mois** (18 M/an)
 - **Cotisations salarié** : CNSS pension **2,50 %** + CNAMGS santé **2,00 %** = **4,50 %**
@@ -118,7 +132,7 @@ L'activation par pays se fait après implémentation des règles fines + validat
 - **Congés** : maternité 14 sem. (6 avant), CP, 6 j/sem.
 - **Sources** : 🟢 PwC Tax Summaries Gabon (income + other-taxes), CLEISS Gabon. Confiance haute taux ; quotient + TCTS à implémenter.
 
-### Congo (Brazzaville) 🟡 — pack `COG-2024` · stub (**NOUVEAU**)
+### Congo (Brazzaville) 🟡 — pack `COG-2024` · actif
 - **Caisse** : CNSS · **SMIG** : ~90 000 FCFA/mois (à confirmer)
 - **Plafond** cotisable : **~1 200 000 FCFA/mois** (≈ 14,4 M/an, soit 21 952,65 €/an)
 - **Cotisations salarié** : CNSS retraite **4,00 %**
@@ -128,17 +142,19 @@ L'activation par pays se fait après implémentation des règles fines + validat
 - **Congés** : maternité **15 sem.** (6+9, indemnité 50 % salaire mois précédent), CP
 - **Sources** : 🟡 PwC Tax Summaries Congo (income + other-taxes), CLEISS Congo. Patronal + abattement à confirmer (CNSS.cg).
 
-### Tchad 🟡 — pack `TCD-2024` · stub
+### Tchad 🟡 — pack `TCD-2024` · actif
 - (Valeurs déjà dans le code, devise XAF, CNPS Tchad / DGI Tchad.) À valider.
 
-### Centrafrique 🔴 — pack `CAF-2024` · stub (**NOUVEAU**)
+### Centrafrique 🔴 — pack `CAF-2024` · actif
 - **Caisse** : CNSS (OCSS) · **SMIG** : ~35 000 FCFA/mois (à confirmer) · devise XAF
 - **Cotisations** (estimation CEMAC) : retraite sal ~3 % / pat ~7 % · PF pat ~6 % · AT ~3 %
 - **Impôt** : IRPP, barème à confirmer
 - **Sources** : 🔴 **Quasi aucune donnée en ligne** (CNSS RCA couvre < 2 % de la population).
-  Valeurs = estimation régionale CEMAC. **NE PAS activer sans source officielle.**
+  Valeurs = estimation régionale CEMAC. Le pack est actif dans le code, mais sa note
+  (`legislation-packs.ts`) demande de ne pas l'utiliser en production sans source officielle :
+  aucune paie centrafricaine ne doit être émise sans validation préalable par un expert local.
 
-### Guinée équatoriale 🟡 — pack `GNQ-2024` · stub (**NOUVEAU**)
+### Guinée équatoriale 🟡 — pack `GNQ-2024` · actif
 - **Caisse** : INSESO · **SMIG** : ~128 000 FCFA/mois (à confirmer) · devise XAF · doc **espagnole**
 - **Cotisations salarié** : INSESO **4,50 %** + Fondo Protección Laboral (WPF) **0,50 %** = **5,00 %**
 - **Cotisations patronales** : INSESO **21,50 %** + WPF **1,00 %**
@@ -149,12 +165,21 @@ L'activation par pays se fait après implémentation des règles fines + validat
 
 ## Hors zone franc
 
-### Nigeria 🟡 — pack `NGA-2024` · stub
+### Nigeria 🟡 — pack `NGA-2024` · actif
 - **Caisse** : PenCom / NHF · **SMIG** : 70 000 NGN/mois (eff. 01/05/2024) · devise NGN
 - **Cotisations** : pension sal 8 % / pat 10 % · NHF 2,5 % · AT (ECS) ~1 %
 - **Impôt** : PAYE, barème **ANNUEL** 7/11/15/19/21/24 % · CRA (200 000 + 20 % brut) non modélisée
 - **Réforme** : NTA 2025 → barème plus progressif applicable 2026 (futur pack `NGA-2026`)
 - **Sources** : PwC Tax Summaries Nigeria, FIRS, PenCom, Labour Act CAP L1. À valider.
+
+### Ghana 🟡 — pack `GHA-2024` · actif
+- **Caisse** : SSNIT · **SMIG** : 490 GHS/mois (salaire minimum journalier de 18,15 GHS × 27 jours) · devise **GHS** (cedi)
+- **Plafond** : aucun dans le pack (le plafond SSNIT, environ 52 000 GHS/mois, n'est pas modélisé)
+- **Cotisations** : SSNIT salarié **5,50 %** / employeur **13,00 %** (18,5 % au total, niveaux 1 et 2, Act 766) · pas de PF, de maternité ni d'AT patronales distinctes (la réparation des accidents du travail incombe à l'employeur)
+- **Impôt** : PAYE (Ghana Revenue Authority), pas d'abattement, barème **mensuel** en GHS (barème résidents 2024 converti en mensuel) : 0 % jusqu'à 490 · 5 % jusqu'à 600 · 10 % jusqu'à 730 · 17,5 % jusqu'à 3 730 · 25 % jusqu'à 20 125 · 30 % jusqu'à 50 416 · 35 % au-delà
+- **Non modélisé** : réliefs fiscaux (mariage, enfants, formation, prêt immobilier), NHIL, niveau 3 facultatif, plafond SSNIT
+- **Congés** (Labour Act 2003, Act 651) : maternité 12 sem. après la naissance, à plein salaire, à la charge de l'employeur · pas de congé de paternité légal · CP 1,25 j/mois (15 j ouvrables/an) · deuil 3 j · **5 j/sem.** (40 h)
+- **Sources** : Ghana Revenue Authority (PAYE 2024), SSNIT (Act 766), Labour Act 2003 (Act 651). À valider par un expert local.
 
 ---
 
@@ -173,9 +198,11 @@ de l'année N entrent en vigueur).
 2. Comparer avec les valeurs courantes (ce fichier + `legislation-packs.ts`).
 3. En cas d'écart : mettre à jour la valeur, la date `Dernière vérif.`, et **journaliser le changement**
    (ancienne → nouvelle valeur + source) dans une section « Historique » en bas.
-4. Passer un pack en `status: 'active'` **uniquement** après : (a) valeurs confirmées par source
-   officielle 🟢, (b) règles fines du pays implémentées (quotient familial, santé, surtaxes),
-   (c) validation par un expert paie local.
+4. Les 16 packs actuels sont tous `status: 'active'`. Un **nouveau** pack doit être déclaré
+   `status: 'stub'` tant que : (a) ses valeurs ne sont pas confirmées par source officielle 🟢,
+   (b) les règles fines du pays (quotient familial, santé, surtaxes) ne sont pas implémentées,
+   (c) un expert paie local ne l'a pas validé. Le super_admin peut aussi repasser un pack existant
+   en `stub` par surcharge en base si une valeur se révèle fausse.
 
 **Note technique** : les valeurs de ce fichier sont la référence humaine. Une évolution possible
 est d'externaliser les packs dans un JSON (`legislation-referentiel.json`) lu au démarrage, que
@@ -188,3 +215,6 @@ la tâche planifiée met à jour directement — supprimant la double saisie cod
 | Date | Pays | Champ | Ancien → Nouveau | Source |
 |------|------|-------|------------------|--------|
 | 2026-06-23 | CMR, GAB, COG, CAF, GNQ, GNB | (création) | — | CNPS.cm, PwC, CLEISS, impots.cm |
+| 2026-12-18 | Tous | Statut documenté | stub → actif (alignement sur `legislation-packs.ts`, 16 packs actifs) | Code |
+| 2026-12-18 | BFA | SMIG, plafond, cotisations, IUTS | SMIG 37 500 → 45 000 ; plafond 600 000 → 800 000 ; pat 5,5 → 8,5 % ; PF 7 → 6 % ; AT 3,5 → 1,5 % ; abattement 25 % du salaire de base et réduction pour charges ajoutés | Conseil des ministres du 29/06/2023, arrêté 2022-067, décret 2023-0129, CGI BF art. 111-113 (repris du pack) |
+| 2026-12-18 | GHA | (ajout au référentiel) | — | GRA, SSNIT (Act 766), Labour Act 2003 (repris du pack) |
