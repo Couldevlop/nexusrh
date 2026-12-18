@@ -1265,6 +1265,59 @@ export async function ensurePlatformSchema(): Promise<void> {
     `CREATE INDEX IF NOT EXISTS idx_agency_tenants_agency ON platform.agency_tenants(agency_id) WHERE detached_at IS NULL`,
     `CREATE INDEX IF NOT EXISTS idx_agency_tenants_tenant ON platform.agency_tenants(tenant_id) WHERE detached_at IS NULL`,
 
+    // ── Inscription en ligne (essai 30 j) + codes partenaires ─────────────────
+    // APRÈS platform.agencies (clé étrangère). Un code partenaire n'est qu'une
+    // ATTRIBUTION commerciale : il ne donne aucun accès au tenant (jamais
+    // d'écriture dans agency_tenants à partir d'un code).
+    `CREATE TABLE IF NOT EXISTS platform.partner_codes (
+      id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      code           varchar(32) NOT NULL UNIQUE,
+      label          varchar(160) NOT NULL,
+      agency_id      uuid REFERENCES platform.agencies(id) ON DELETE SET NULL,
+      referrer_name  varchar(160),
+      referrer_email varchar(254),
+      is_active      boolean NOT NULL DEFAULT true,
+      created_by     uuid,
+      created_at     timestamptz NOT NULL DEFAULT now(),
+      updated_at     timestamptz NOT NULL DEFAULT now()
+    )`,
+    `CREATE TABLE IF NOT EXISTS platform.signup_requests (
+      id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      company           varchar(160) NOT NULL,
+      country_code      varchar(3) NOT NULL,
+      city              varchar(100) NOT NULL,
+      headcount         varchar(20) NOT NULL,
+      first_name        varchar(100) NOT NULL,
+      last_name         varchar(100) NOT NULL,
+      email             varchar(254) NOT NULL,
+      phone             varchar(40),
+      plan              varchar(20),
+      partner_code_raw  varchar(32),
+      partner_code_id   uuid REFERENCES platform.partner_codes(id) ON DELETE SET NULL,
+      token_hash        varchar(64) NOT NULL UNIQUE,
+      expires_at        timestamptz NOT NULL,
+      status            varchar(20) NOT NULL DEFAULT 'pending'
+                          CHECK (status IN ('pending','provisioning','created','rejected')),
+      tenant_id         uuid,
+      lang              varchar(2) NOT NULL DEFAULT 'fr',
+      consent_at        timestamptz NOT NULL DEFAULT now(),
+      confirmed_at      timestamptz,
+      contacted_at      timestamptz,
+      contacted_by      uuid,
+      ip_address        varchar(45),
+      user_agent        varchar(500),
+      created_at        timestamptz NOT NULL DEFAULT now()
+    )`,
+    `CREATE INDEX IF NOT EXISTS platform_signup_requests_email_idx ON platform.signup_requests(lower(email), created_at DESC)`,
+    `CREATE INDEX IF NOT EXISTS platform_signup_requests_created_idx ON platform.signup_requests(created_at DESC)`,
+    `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS partner_code_id uuid REFERENCES platform.partner_codes(id) ON DELETE SET NULL`,
+    `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS signup_request_id uuid`,
+    `ALTER TABLE platform.demo_requests ADD COLUMN IF NOT EXISTS contacted_at timestamptz`,
+    `ALTER TABLE platform.demo_requests ADD COLUMN IF NOT EXISTS contacted_by uuid`,
+    // Interrupteur « Inscriptions ouvertes » : jusqu'ici créé seulement par
+    // GET /platform/settings. L'inscription publique le lit : il doit exister.
+    `ALTER TABLE platform.platform_settings ADD COLUMN IF NOT EXISTS allow_new_tenants boolean DEFAULT true`,
+
     // ── Logos (tenants + cabinets) en base, servis par endpoint public ────────
     // Pattern CV recrutement (bytea). logo_url pointe vers /public/brand/{id}.
     `CREATE TABLE IF NOT EXISTS platform.brand_assets (

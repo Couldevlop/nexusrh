@@ -63,8 +63,10 @@ import { referentielsRoutes } from './modules/referentiels/referentiels.routes.j
 import agencyRoutes       from './modules/agency/agency.routes.js'
 import { brandRoutes, publicBrandRoutes } from './modules/platform/brand.routes.js'
 import demoRoutes from './modules/public/demo.routes.js'
+import signupRoutes from './modules/public/signup.routes.js'
 import { publicPlansRoutes, planOffersAdminRoutes } from './modules/platform/plan-offers.routes.js'
 import { billingAdminRoutes } from './modules/billing/billing-admin.routes.js'
+import { leadsRoutes } from './modules/platform/leads.routes.js'
 import { billingTenantRoutes } from './modules/billing/billing-tenant.routes.js'
 import integrationsRoutes from './modules/integrations/integrations.routes.js'
 import onboardingRoutes from './modules/onboarding/onboarding.routes.js'
@@ -460,9 +462,11 @@ export async function buildApp() {
   await fastify.register(planOffersAdminRoutes, { prefix: '/platform/plan-offers' })
   // Facturation des abonnements — administration super_admin.
   await fastify.register(billingAdminRoutes, { prefix: '/platform/billing' })
+  await fastify.register(leadsRoutes,        { prefix: '/platform/leads' })
   await fastify.register(billingTenantRoutes, { prefix: '/billing' })
   await fastify.register(publicBrandRoutes,  { prefix: '/public/brand' })
   await fastify.register(demoRoutes,          { prefix: '/public/demo' })
+  await fastify.register(signupRoutes,        { prefix: '/public/signup' })
   await fastify.register(publicPlansRoutes,   { prefix: '/public/plans' })
   await fastify.register(integrationsRoutes, { prefix: '/integrations' })
   await fastify.register(onboardingRoutes,   { prefix: '/onboarding' })

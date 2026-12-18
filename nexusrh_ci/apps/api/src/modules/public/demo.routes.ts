@@ -32,7 +32,7 @@ import { ensurePlatformSchema } from '../../utils/schema-migrations.js'
 /** Destinataire des demandes commerciales. */
 export const DEMO_RECIPIENT = 'waopron@openlabconsulting.com'
 
-const CHALLENGE_TTL_MS = 10 * 60 * 1000
+export const CHALLENGE_TTL_MS = 10 * 60 * 1000
 const WORDS_FR = ['', 'un', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'huit', 'neuf']
 const WORDS_EN = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
 
@@ -82,7 +82,7 @@ export function verifyChallenge(token: string, answer: string, now = Date.now())
  * saut de ligne : un CR/LF y ouvrirait l'ajout d'en-têtes arbitraires (Bcc,
  * Reply-To). On refuse aussi les autres caractères de contrôle.
  */
-const headerSafe = z.string().refine(
+export const headerSafe = z.string().refine(
   v => ![...v].some(ch => ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7F),
   { message: 'Caractere interdit' },
 )

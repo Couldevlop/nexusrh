@@ -221,3 +221,40 @@ describe('createTenantWithSchema — abonnement de facturation', () => {
     expect(subCall(query)![1]).toEqual(['tenant-uuid-4', false, 'business'])
   })
 })
+
+describe('createTenantWithSchema — mot de passe choisi (inscription en ligne)', () => {
+  function routedPool() {
+    const query = vi.fn(async (sql: string, _params?: unknown[]) => {
+      if (sql.includes('FROM platform.tenants WHERE slug')) return { rows: [] }
+      if (sql.includes('INSERT INTO platform.tenants')) return { rows: [{ id: 'tenant-uuid-5' }] }
+      return { rows: [] }
+    })
+    return { pool: { query } as never, query }
+  }
+
+  it('utilise l\'empreinte fournie, ne génère aucun mot de passe temporaire et n\'envoie pas l\'email de bienvenue', async () => {
+    const { pool, query } = routedPool()
+    const res = await createTenantWithSchema(pool, { ...baseInput, planType: 'trial' }, {
+      adminPasswordHash: '$2a$12$empreinte-fournie', sendWelcomeEmail: false,
+    })
+    expect(res.tempPassword).toBeNull()
+    const userInsert = query.mock.calls.find(c => String(c[0]).includes('.users'))
+    expect(userInsert![1]).toContain('$2a$12$empreinte-fournie')
+    expect(sendWelcomeMock).not.toHaveBeenCalled()
+    // Essai : abonnement facturable en attente, comme une création super_admin.
+    const sub = query.mock.calls.find(c => String(c[0]).includes('INSERT INTO platform.subscriptions'))
+    expect(sub![1]).toEqual(['tenant-uuid-5', true, 'trial'])
+    // Fin d'essai à J+30.
+    const ins = query.mock.calls.find(c => String(c[0]).includes('INSERT INTO platform.tenants'))
+    const trialEnd = (ins![1] as unknown[]).find(v => v instanceof Date) as Date
+    const days = Math.round((trialEnd.getTime() - Date.now()) / 86_400_000)
+    expect(days).toBe(30)
+  })
+
+  it('sans option : comportement historique (mot de passe temporaire + email de bienvenue)', async () => {
+    const { pool } = routedPool()
+    const res = await createTenantWithSchema(pool, baseInput)
+    expect(res.tempPassword).toMatch(/^CI_.+!$/)
+    expect(sendWelcomeMock).toHaveBeenCalledTimes(1)
+  })
+})

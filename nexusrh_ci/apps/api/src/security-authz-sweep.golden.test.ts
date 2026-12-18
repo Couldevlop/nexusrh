@@ -57,6 +57,7 @@ const PREFIX: Record<string, string> = {
   // Deux plugins (admin + public) : préfixes résolus par PLUGIN_PREFIX.
   'platform/plan-offers.routes.ts': '/platform/plan-offers',
   'billing/billing-admin.routes.ts': '/platform/billing',
+  'platform/leads.routes.ts': '/platform/leads',
   'billing/billing-tenant.routes.ts': '/billing',
   'platform/legal-watch.routes.ts': '/platform/legal-watch',
   'platform/brand.routes.ts': '/platform/brand',
@@ -98,6 +99,7 @@ const PREFIX: Record<string, string> = {
   'dg/dg.routes.ts': '/dg',
   'interview-sim/interview-sim.routes.ts': '/interview-sim',
   'public/demo.routes.ts': '/public/demo',
+  'public/signup.routes.ts': '/public/signup',
   // Ajoutés le 26/11/2026. Ces neuf fichiers — 39 routes, dont TOUT le module
   // `habilitations`, c'est-à-dire la grille de droits elle-même — étaient
   // absents de cette table, donc écartés en silence par le `continue` de
@@ -132,6 +134,9 @@ const PUBLIC_ROUTES = new Set<string>([
   // Site vitrine / demande de démo
   'GET /public/demo/captcha',
   'POST /public/demo/request',
+  // Inscription en ligne (essai 30 j) : captcha + lien de vérification à usage unique
+  'POST /public/signup/request',
+  'POST /public/signup/confirm',
   // Offres commerciales publiées (prix affichés sur la page d'accueil)
   'GET /public/plans',
   // Offres publiques + candidature spontanée

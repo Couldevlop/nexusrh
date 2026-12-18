@@ -881,3 +881,113 @@ ${message}` : '',
     text,
   })
 }
+
+/** Retire tout caractère de contrôle d'une valeur reprise dans un en-tête (sujet). */
+function headerText(v: string): string {
+  return [...v].filter(ch => ch.charCodeAt(0) >= 0x20 && ch.charCodeAt(0) !== 0x7F).join('').slice(0, 160)
+}
+
+/**
+ * Inscription en ligne — lien de vérification de l'adresse (usage unique,
+ * expirant). Aucun mot de passe dans ce courriel : il est choisi sur la page
+ * ouverte par le lien. Le jeton est dans le FRAGMENT de l'URL (#token=…).
+ */
+export async function sendSignupVerificationEmail(params: {
+  to: string; firstName: string; company: string; verifyUrl: string
+  expiresInHours: number; lang: 'fr' | 'en'
+}): Promise<void> {
+  const { to, firstName, company, verifyUrl, expiresInHours, lang } = params
+  const en = lang === 'en'
+  const title = en ? 'Confirm your email to start your 30-day trial' : 'Confirmez votre adresse pour démarrer votre essai de 30 jours'
+  const intro = en
+    ? `Hello ${escapeHtml(firstName)}, you asked to create a NexusRH trial space for <strong>${escapeHtml(company)}</strong>.`
+    : `Bonjour ${escapeHtml(firstName)}, vous avez demandé la création d'un espace d'essai NexusRH pour <strong>${escapeHtml(company)}</strong>.`
+  const cta = en ? 'Confirm and choose my password' : 'Confirmer et choisir mon mot de passe'
+  const validity = en
+    ? `This link is valid for ${expiresInHours} hours and can be used only once.`
+    : `Ce lien est valable ${expiresInHours} heures et ne peut servir qu'une fois.`
+  const ignore = en
+    ? 'Did not request this? Ignore this message: nothing will be created.'
+    : "Vous n'êtes pas à l'origine de cette demande ? Ignorez ce message : rien ne sera créé."
+  const html = `<!DOCTYPE html><html lang="${en ? 'en' : 'fr'}"><head><meta charset="UTF-8"></head>
+<body style="margin:0;font-family:Arial,sans-serif;background:#f4f4f7;">
+  <table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px;">
+    <table width="560" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;overflow:hidden;">
+      <tr><td style="background:#E85D04;color:#fff;padding:20px 40px;font-size:18px;font-weight:700;">NexusRH</td></tr>
+      <tr><td style="padding:28px 40px;color:#1f2937;line-height:1.6;">
+        <h1 style="font-size:20px;margin:0 0 12px;">${escapeHtml(title)}</h1>
+        <p>${intro}</p>
+        <p style="text-align:center;margin:28px 0;">
+          <a href="${escapeHtml(verifyUrl)}" style="display:inline-block;background:#E85D04;color:#fff;text-decoration:none;padding:14px 30px;border-radius:8px;font-weight:600;">${escapeHtml(cta)}</a>
+        </p>
+        <p style="color:#6b7280;font-size:13px;">${escapeHtml(validity)}<br>${escapeHtml(ignore)}</p>
+        <p style="color:#9ca3af;font-size:12px;word-break:break-all;">${escapeHtml(verifyUrl)}</p>
+      </td></tr>
+      <tr><td style="background:#f9fafb;padding:18px 40px;font-size:12px;color:#6b7280;">OpenLab Consulting — Abidjan · waopron@openlabconsulting.com</td></tr>
+    </table>
+  </td></tr></table>
+</body></html>`
+  const text = [title, '', en ? `Company: ${company}` : `Entreprise : ${company}`, '', verifyUrl, '', validity, ignore]
+    .join(String.fromCharCode(10))
+  await transporterFor(null).sendMail({
+    from: config.smtp.from,
+    to,
+    subject: en ? 'NexusRH — confirm your email' : 'NexusRH — confirmez votre adresse',
+    html,
+    text,
+  })
+}
+
+/** Inscription confirmée et espace d'essai créé — avis à l'équipe commerciale. */
+export async function sendSignupNotificationEmail(params: {
+  to: string; company: string; fullName: string; email: string; phone?: string | null
+  country: string; city: string; headcount: string; plan?: string | null
+  partnerCode?: string | null; partnerLabel?: string | null; tenantSlug: string; trialEndsAt: string
+}): Promise<void> {
+  const p = params
+  const planLabel = p.plan ? (DEMO_PLAN_LABELS[p.plan] ?? p.plan) : null
+  const partner = p.partnerCode
+    ? `${p.partnerCode}${p.partnerLabel ? ` (${p.partnerLabel})` : ' (code non reconnu)'}`
+    : null
+  const row = (label: string, value: string | null | undefined): string =>
+    value ? `<tr><td style="padding:6px 0;color:#6b7280;">${escapeHtml(label)}</td><td style="padding:6px 0;font-weight:600;">${escapeHtml(value)}</td></tr>` : ''
+  const html = `<!DOCTYPE html><html lang="fr"><head><meta charset="UTF-8"></head>
+<body style="margin:0;font-family:Arial,sans-serif;background:#f4f4f7;">
+  <table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px;">
+    <table width="560" cellpadding="0" cellspacing="0" style="background:#fff;border-radius:12px;overflow:hidden;">
+      <tr><td style="background:#0B3B2E;color:#fff;padding:20px 40px;font-size:18px;font-weight:700;">Nouvel essai de 30 jours</td></tr>
+      <tr><td style="padding:28px 40px;color:#1f2937;">
+        <table style="width:100%;border-collapse:collapse;">
+          ${row('Société', p.company)}
+          ${row('Contact', p.fullName)}
+          ${row('Email', p.email)}
+          ${row('Téléphone', p.phone)}
+          ${row('Pays', p.country)}
+          ${row('Ville', p.city)}
+          ${row('Effectif estimé', p.headcount)}
+          ${row('Offre envisagée', planLabel)}
+          ${row('Code partenaire', partner)}
+          ${row('Espace', p.tenantSlug)}
+          ${row('Fin d\'essai', p.trialEndsAt)}
+        </table>
+        <p style="margin-top:22px;color:#6b7280;font-size:13px;">Suivi : Plateforme → Demandes et inscriptions. Répondez à ce courriel pour écrire au prospect.</p>
+      </td></tr>
+    </table>
+  </td></tr></table>
+</body></html>`
+  const text = [
+    'Nouvel essai de 30 jours',
+    `Société : ${p.company}`, `Contact : ${p.fullName}`, `Email : ${p.email}`,
+    p.phone ? `Téléphone : ${p.phone}` : '', `Pays : ${p.country}`, `Ville : ${p.city}`,
+    `Effectif estimé : ${p.headcount}`, planLabel ? `Offre envisagée : ${planLabel}` : '',
+    partner ? `Code partenaire : ${partner}` : '', `Espace : ${p.tenantSlug}`, `Fin d'essai : ${p.trialEndsAt}`,
+  ].filter(Boolean).join(String.fromCharCode(10))
+  await transporterFor(null).sendMail({
+    from: config.smtp.from,
+    to: p.to,
+    replyTo: p.email,
+    subject: `Nouvel essai — ${headerText(p.company)}`,
+    html,
+    text,
+  })
+}
