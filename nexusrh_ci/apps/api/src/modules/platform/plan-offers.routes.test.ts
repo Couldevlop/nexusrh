@@ -83,25 +83,27 @@ describe('GET /public/plans', () => {
     expect(res.statusCode).toBe(200)
     const body = JSON.parse(res.body) as Array<Record<string, unknown>>
     expect(body.map(p => p.planType)).toEqual(['starter', 'business', 'enterprise', 'public_sector'])
-    expect(body.map(p => p.priceFcfa)).toEqual([null, null, 2_000_000, null])
+    expect(body.map(p => p.priceFcfa)).toEqual([null, null, null, null])
     expect(body.map(p => p.maxEmployees)).toEqual([30, 150, 9999, 500])
     expect(body.map(p => p.maxUsers)).toEqual([30, 100, 9999, 200])
     expect(body.map(p => p.featured)).toEqual([false, true, false, false])
   })
 
-  it('enterprise : prix du premier palier et fromPrice true, les autres offres sans fromPrice', async () => {
+  it('vitrine « Sur devis » : le prix du premier palier Entreprise n’est jamais publié', async () => {
     const res = await app.inject({ method: 'GET', url: '/public/plans' })
     const body = JSON.parse(res.body) as Array<Record<string, unknown>>
-    expect(body.find(p => p.planType === 'enterprise')).toMatchObject({ priceFcfa: 2_000_000, fromPrice: true, priceUnit: 'per_year' })
-    expect(body.filter(p => p.planType !== 'enterprise').every(p => p.fromPrice === undefined)).toBe(true)
+    expect(body.find(p => p.planType === 'enterprise')).toMatchObject({ priceFcfa: null, priceUnit: 'per_year' })
+    expect(body.every(p => p.fromPrice === undefined)).toBe(true)
+    expect(res.body).not.toContain('2000000')
   })
 
-  it('remet dans l’ordre même si la base renvoie en désordre, et expose le prix saisi', async () => {
+  it('remet dans l’ordre même si la base renvoie en désordre, sans exposer le prix saisi pour la facturation', async () => {
     queryMock.mockImplementation(async (sql: string) => ({ rows: /enterprise_tiers/i.test(sql) ? TIER_ROWS : [row('public_sector'), row('starter', { price_fcfa: 25000, price_unit: 'per_year' })] }))
     const res = await app.inject({ method: 'GET', url: '/public/plans' })
     const body = JSON.parse(res.body) as Array<Record<string, unknown>>
     expect(body.map(p => p.planType)).toEqual(['starter', 'public_sector'])
-    expect(body[0]).toMatchObject({ priceFcfa: 25000, priceUnit: 'per_year' })
+    expect(body[0]).toMatchObject({ priceFcfa: null, priceUnit: 'per_year' })
+    expect(res.body).not.toContain('25000')
   })
 
   it('n’expose pas une offre non publiée', async () => {

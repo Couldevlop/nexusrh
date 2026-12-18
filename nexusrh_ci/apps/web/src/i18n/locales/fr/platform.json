@@ -857,7 +857,7 @@
   },
   "offers": {
     "title": "Offres publiques",
-    "subtitle": "Prix affichés sur la page d'accueil. Un prix vide s'affiche « Sur devis ». Les plafonds sont fixes et ne se modifient pas ici.",
+    "subtitle": "Prix annuels utilisés pour la facturation des abonnements. Ils ne sont jamais publiés : la page d'accueil affiche « Sur devis ». Les plafonds sont fixes et ne se modifient pas ici.",
     "loading": "Chargement des offres…",
     "cols": {
       "plan": "Offre",

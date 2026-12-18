@@ -857,7 +857,7 @@
   },
   "offers": {
     "title": "Public offers",
-    "subtitle": "Prices shown on the home page. An empty price displays « On quote ». Limits are fixed and cannot be changed here.",
+    "subtitle": "Annual prices used to bill subscriptions. They are never published: the home page shows « On quote ». Limits are fixed and cannot be changed here.",
     "loading": "Loading offers…",
     "cols": {
       "plan": "Offer",

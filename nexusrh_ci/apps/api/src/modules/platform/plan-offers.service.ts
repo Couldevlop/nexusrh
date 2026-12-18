@@ -175,20 +175,23 @@ export async function listBilledSubscriptions(): Promise<MrrSubscription[]> {
   return rows.map(r => ({ planType: r.plan_type, tierIndex: r.tier_index, negotiatedPriceFcfa: r.negotiated_price_fcfa }))
 }
 
-/** Offres publiées uniquement, avec les plafonds de PLAN_OFFER_LIMITS. */
+/**
+ * Offres publiées uniquement, avec les plafonds de PLAN_OFFER_LIMITS.
+ *
+ * Aucun prix n'est exposé : la vitrine reste « Sur devis » (décision commerciale
+ * du 18/12/2026). Les prix de `plan_offers` / `enterprise_tiers` servent à la
+ * FACTURATION ; les saisir ne doit jamais les publier sur la page d'accueil.
+ */
 export async function listPublicPlans(): Promise<PublicPlan[]> {
   const offers = await listPlanOffers()
-  const tiers = await listEnterpriseTiers()
   return offers
     .filter(o => o.isPublished)
     .map(o => {
       const limits = PLAN_OFFER_LIMITS[o.planType]
-      const isEnterprise = o.planType === 'enterprise'
       return {
         planType: o.planType,
-        priceFcfa: isEnterprise ? (tiers[0]?.priceFcfa ?? null) : o.priceFcfa,
+        priceFcfa: null,
         priceUnit: o.priceUnit,
-        ...(isEnterprise ? { fromPrice: true } : {}),
         featured: o.isFeatured,
         maxUsers: limits.maxUsers,
         maxEmployees: limits.maxEmployees,
