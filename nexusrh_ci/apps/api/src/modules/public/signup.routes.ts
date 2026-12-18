@@ -36,7 +36,7 @@ import { createTenantWithSchema, TenantSlugConflictError } from '../../services/
 import {
   SIGNUP_HEADCOUNTS, SIGNUP_RESEND_COOLDOWN_MINUTES, SIGNUP_TOKEN_TTL_HOURS,
   checkSignupPassword, emailAlreadyRegistered, hashSignupToken, isSignupOpen,
-  newSignupToken, normalizePartnerCode, slugFromCompany, slugWithSuffix,
+  newSignupToken, normalizePartnerCode, schemaTakenForSlug, slugFromCompany, slugWithSuffix,
 } from '../../services/signup.service.js'
 import { CHALLENGE_TTL_MS, DEMO_RECIPIENT, headerSafe, verifyChallenge } from './demo.routes.js'
 
@@ -260,6 +260,9 @@ const signupRoutes: FastifyPluginAsync = async (fastify) => {
         const base = slugFromCompany(r.company)
         for (let attempt = 0; attempt < 4 && !created; attempt++) {
           const slug = attempt === 0 ? base : slugWithSuffix(base)
+          // Le visiteur choisit sa raison sociale, donc son schéma : un schéma
+          // déjà présent (autre tenant, schéma orphelin) n'est JAMAIS réutilisé.
+          if (await schemaTakenForSlug(pool, slug)) continue
           try {
             created = await createTenantWithSchema(pool, {
               name: r.company, slug, planType: 'trial', city: r.city,
@@ -278,16 +281,22 @@ const signupRoutes: FastifyPluginAsync = async (fastify) => {
       }
 
       const tenant = created
+      // Deux écritures indépendantes : l'échec de l'une ne doit pas laisser
+      // l'inscription « en cours de création » alors que l'espace existe.
       try {
-        await pool.query(
-          `UPDATE platform.tenants SET partner_code_id = $1, signup_request_id = $2 WHERE id = $3`,
-          [partner?.id ?? null, r.id, tenant.id],
-        )
         await pool.query(
           `UPDATE platform.signup_requests
               SET status = 'created', tenant_id = $2, partner_code_id = $3, confirmed_at = now()
             WHERE id = $1`,
           [r.id, tenant.id, partner?.id ?? null],
+        )
+      } catch (err) {
+        fastify.log.error({ err: (err as Error).message, tenantId: tenant.id }, '[signup] statut de la demande non mis à jour')
+      }
+      try {
+        await pool.query(
+          `UPDATE platform.tenants SET partner_code_id = $1, signup_request_id = $2 WHERE id = $3`,
+          [partner?.id ?? null, r.id, tenant.id],
         )
       } catch (err) {
         // Le tenant existe et fonctionne : l'attribution manquante se corrige à la main.

@@ -17,11 +17,6 @@ export const SIGNUP_RESEND_COOLDOWN_MINUTES = 10
 
 /** Tranches d'effectif proposées (alignées sur les plafonds des offres). */
 export const SIGNUP_HEADCOUNTS = ['1-20', '21-50', '51-150', '151-500', '500+'] as const
-export type SignupHeadcount = typeof SIGNUP_HEADCOUNTS[number]
-
-/** Statuts stockés. */
-export const SIGNUP_STATUSES = ['pending', 'provisioning', 'created', 'rejected'] as const
-export type SignupStatus = typeof SIGNUP_STATUSES[number]
 
 /** Statut montré au super_admin (« abandonnée » est calculé, sans tâche planifiée). */
 export type SignupDisplayStatus = 'email_pending' | 'provisioning' | 'created' | 'rejected' | 'abandoned'
@@ -87,6 +82,23 @@ export function signupDisplayStatus(status: string, expiresAt: Date | string, no
 }
 
 type Queryable = Pick<Pool, 'query'>
+
+/**
+ * Le schéma qu'un slug produirait (`tenant_<slug>`, tirets en soulignés)
+ * est-il déjà pris — par un tenant inscrit OU par un schéma existant ?
+ * `createTenantWithSchema` ne vérifie que le slug ; sur la route publique,
+ * un schéma préexistant ne doit jamais être réutilisé.
+ */
+export async function schemaTakenForSlug(pool: Queryable, slug: string): Promise<boolean> {
+  const schemaName = `tenant_${slug.replace(/-/g, '_')}`
+  const res = await pool.query(
+    `SELECT 1 FROM platform.tenants WHERE schema_name = $1 OR slug = $2
+     UNION ALL SELECT 1 FROM information_schema.schemata WHERE schema_name = $1
+     LIMIT 1`,
+    [schemaName, slug],
+  )
+  return res.rows.length > 0
+}
 
 /**
  * « Inscriptions ouvertes » (platform_settings.allow_new_tenants). Ligne absente

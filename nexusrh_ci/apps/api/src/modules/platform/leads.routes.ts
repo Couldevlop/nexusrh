@@ -7,7 +7,7 @@
  * écriture est tracée (A09). Aucune commission n'est calculée ici : le code
  * partenaire n'est qu'une attribution, préparée pour l'étape 3.
  */
-import type { FastifyPluginAsync } from 'fastify'
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { pool } from '../../db/pool.js'
 import { auditPlatform } from '../../utils/audit-log.js'
@@ -118,40 +118,44 @@ export const leadsRoutes: FastifyPluginAsync = async (fastify) => {
     },
   })
 
-  /** Marque (ou démarque) une demande comme « contactée ». */
-  const contactedRoute = (path: string, table: 'signup_requests' | 'demo_requests', entity: string): void => {
-    fastify.patch(path, {
-      ...superAdmin,
-      schema: { tags: ['platform'], summary: `Marquer contacté (${entity})` },
-      handler: async (request, reply) => {
-        const p = idParams.safeParse(request.params)
-        const b = contactedBody.safeParse(request.body)
-        if (!p.success || !b.success) return reply.status(400).send({ error: 'Requête invalide' })
-        try {
-          await ensurePlatformSchema()
-          const res = await pool.query<{ id: string; contacted_at: string | null }>(
-            `UPDATE platform.${table}
-                SET contacted_at = CASE WHEN $2 THEN now() ELSE NULL END,
-                    contacted_by = CASE WHEN $2 THEN $3::uuid ELSE NULL END
-              WHERE id = $1 RETURNING id, contacted_at`,
-            [p.data.id, b.data.contacted, request.user.sub],
-          )
-          const row = res.rows[0]
-          if (!row) return reply.status(404).send({ error: 'Demande introuvable' })
-          auditPlatform({
-            userId: request.user.sub, action: `${entity}.contacted`, entity, entityId: row.id,
-            changes: { contacted: b.data.contacted }, ip: request.ip ?? null,
-          })
-          return reply.send({ data: { id: row.id, contactedAt: row.contacted_at } })
-        } catch (err) {
-          request.log.error({ err }, 'leads: mise à jour impossible')
-          return reply.status(500).send(FAILED)
-        }
-      },
-    })
-  }
-  contactedRoute('/signups/:id', 'signup_requests', 'signup_request')
-  contactedRoute('/demos/:id', 'demo_requests', 'demo_request')
+  /** Marque (ou démarque) une demande comme « contactée ». Gestionnaire partagé par deux routes littérales. */
+  const contactedHandler = (table: 'signup_requests' | 'demo_requests', entity: string) =>
+    async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply> => {
+      const p = idParams.safeParse(request.params)
+      const b = contactedBody.safeParse(request.body)
+      if (!p.success || !b.success) return reply.status(400).send({ error: 'Requête invalide' })
+      try {
+        await ensurePlatformSchema()
+        const res = await pool.query<{ id: string; contacted_at: string | null }>(
+          `UPDATE platform.${table}
+              SET contacted_at = CASE WHEN $2::boolean THEN now() ELSE NULL END,
+                  contacted_by = CASE WHEN $2::boolean THEN $3::uuid ELSE NULL END
+            WHERE id = $1 RETURNING id, contacted_at`,
+          [p.data.id, b.data.contacted, request.user.sub],
+        )
+        const row = res.rows[0]
+        if (!row) return reply.status(404).send({ error: 'Demande introuvable' })
+        auditPlatform({
+          userId: request.user.sub, action: `${entity}.contacted`, entity, entityId: row.id,
+          changes: { contacted: b.data.contacted }, ip: request.ip ?? null,
+        })
+        return reply.send({ data: { id: row.id, contactedAt: row.contacted_at } })
+      } catch (err) {
+        request.log.error({ err }, 'leads: mise à jour impossible')
+        return reply.status(500).send(FAILED)
+      }
+    }
+
+  fastify.patch('/signups/:id', {
+    ...superAdmin,
+    schema: { tags: ['platform'], summary: 'Marquer une inscription contactée' },
+    handler: contactedHandler('signup_requests', 'signup_request'),
+  })
+  fastify.patch('/demos/:id', {
+    ...superAdmin,
+    schema: { tags: ['platform'], summary: 'Marquer une demande de démo contactée' },
+    handler: contactedHandler('demo_requests', 'demo_request'),
+  })
 
   fastify.get('/partner-codes', {
     ...superAdmin,

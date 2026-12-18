@@ -76,6 +76,7 @@ interface Db {
   recentPending: boolean
   claimRow: Record<string, unknown> | null
   alreadyRegistered: boolean
+  takenSchemas: string[]
   partner: { id: string; label: string } | null
   breachCheck: boolean
   sql: string[]
@@ -89,7 +90,7 @@ const ROW = {
 }
 
 beforeEach(() => {
-  db = { open: true, recentPending: false, claimRow: { ...ROW }, alreadyRegistered: false, partner: { id: 'pc-1', label: 'Cabinet Expert' }, breachCheck: false, sql: [], params: [] }
+  db = { open: true, recentPending: false, claimRow: { ...ROW }, alreadyRegistered: false, takenSchemas: [], partner: { id: 'pc-1', label: 'Cabinet Expert' }, breachCheck: false, sql: [], params: [] }
   queryMock.mockReset().mockImplementation(async (sql: string, params: unknown[] = []) => {
     db.sql.push(sql); db.params.push(params)
     if (sql.includes('allow_new_tenants')) {
@@ -100,6 +101,7 @@ beforeEach(() => {
       return { rows: [{ breach_check_enabled: db.breachCheck }] }
     }
     if (sql.includes('platform.platform_users')) return { rows: db.alreadyRegistered ? [{ x: 1 }] : [] }
+    if (sql.includes('information_schema.schemata')) return { rows: db.takenSchemas.includes(String(params[0])) ? [{ x: 1 }] : [] }
     if (sql.includes('SELECT 1 FROM platform.signup_requests')) return { rows: db.recentPending ? [{ x: 1 }] : [] }
     if (sql.includes('INSERT INTO platform.signup_requests')) return { rows: [{ id: 'req-1' }] }
     if (sql.includes("SET status = 'provisioning'")) return { rows: db.claimRow ? [db.claimRow] : [] }
@@ -281,6 +283,25 @@ describe('POST /public/signup/confirm', () => {
     expect(res.statusCode).toBe(201)
     expect(createTenantMock).toHaveBeenCalledTimes(2)
     expect(createTenantMock.mock.calls[1]![1].slug).toMatch(/^societe-ivoirienne-de-test-[0-9a-f]{4}$/)
+  })
+
+  it('schéma déjà présent pour le slug : jamais réutilisé, suffixe à la place', async () => {
+    db.takenSchemas = ['tenant_societe_ivoirienne_de_test']
+    const res = await confirm()
+    expect(res.statusCode).toBe(201)
+    expect(createTenantMock).toHaveBeenCalledTimes(1)
+    expect(createTenantMock.mock.calls[0]![1].slug).toMatch(/^societe-ivoirienne-de-test-[0-9a-f]{4}$/)
+  })
+
+  it('échec de l’attribution : l’inscription passe tout de même « créée »', async () => {
+    const base = queryMock.getMockImplementation()!
+    queryMock.mockImplementation(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('SET partner_code_id = $1, signup_request_id = $2')) throw new Error('column missing')
+      return base(sql, params)
+    })
+    const res = await confirm()
+    expect(res.statusCode).toBe(201)
+    expect(db.sql.some(s => s.includes("SET status = 'created'"))).toBe(true)
   })
 
   it('échec de création : 500 générique et le lien est remis en jeu', async () => {

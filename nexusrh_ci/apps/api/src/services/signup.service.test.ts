@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
   checkSignupPassword, emailAlreadyRegistered, hashSignupToken, isSignupOpen, newSignupToken,
-  normalizePartnerCode, signupDisplayStatus, slugFromCompany, slugWithSuffix,
+  normalizePartnerCode, schemaTakenForSlug, signupDisplayStatus, slugFromCompany, slugWithSuffix,
 } from './signup.service.js'
 
 describe('slugFromCompany', () => {
@@ -91,5 +91,15 @@ describe('emailAlreadyRegistered', () => {
     const query = vi.fn().mockResolvedValueOnce({ rows: [{ '?column?': 1 }] })
     expect(await emailAlreadyRegistered({ query } as never, 'owner@cabinet.ci')).toBe(true)
     expect(query).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('schemaTakenForSlug', () => {
+  it('interroge le registre ET les schémas existants avec le nom dérivé (tirets → soulignés)', async () => {
+    const query = vi.fn().mockResolvedValueOnce({ rows: [{ x: 1 }] }).mockResolvedValueOnce({ rows: [] })
+    expect(await schemaTakenForSlug({ query } as never, 'ma-boite')).toBe(true)
+    expect(String(query.mock.calls[0]![0])).toContain('information_schema.schemata')
+    expect(query.mock.calls[0]![1]).toEqual(['tenant_ma_boite', 'ma-boite'])
+    expect(await schemaTakenForSlug({ query } as never, 'libre')).toBe(false)
   })
 })
