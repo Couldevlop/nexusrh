@@ -50,6 +50,8 @@ function assertSafeSchema(schema: string): void {
  *  - ET rejetées depuis plus de `$1` mois (date de la dernière transition vers
  *    `rejected` dans l'historique, à défaut la dernière mise à jour) ;
  *  - OU rattachées à une offre clôturée depuis plus de `$1` mois.
+ *  - OU orphelines : leur offre n'existe plus (supprimée avant la clé étrangère
+ *    ON DELETE CASCADE) — invisibles dans l'application, effacées sans délai.
  * `$2` borne le lot (anti-saturation).
  */
 export function expiredApplicationsSql(schema: string): string {
@@ -65,6 +67,7 @@ export function expiredApplicationsSql(schema: string): string {
                    (SELECT max(h.changed_at) FROM ${s}.application_stage_history h
                      WHERE h.application_id = a.id AND h.to_stage = 'rejected'),
                    a.updated_at) < now() - ($1 * interval '1 month'))
+               OR (a.job_id IS NOT NULL AND j.id IS NULL)
                OR (j.status = 'closed'
                  AND COALESCE(j.closed_at, j.updated_at) < now() - ($1 * interval '1 month'))
              )

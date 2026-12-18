@@ -40,6 +40,8 @@ describe('conservation des candidatures — sélection des candidatures échues'
     expect(sql).toContain(`<> 'hired'`)
     expect(sql).toContain(`a.stage = 'rejected'`)
     expect(sql).toContain(`j.status = 'closed'`)
+    // Orphelines (offre supprimée avant la clé étrangère) : effacées par la purge.
+    expect(sql).toContain('a.job_id IS NOT NULL AND j.id IS NULL')
     // Date de rejet = dernière transition vers « rejected » de l'historique.
     expect(sql).toMatch(/application_stage_history[\s\S]*to_stage = 'rejected'/)
     // Durée et lot paramétrés, jamais interpolés.
