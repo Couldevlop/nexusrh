@@ -1152,6 +1152,13 @@ export async function ensurePlatformSchema(): Promise<void> {
     // propre clé. La clé du tenant reste TOUJOURS prioritaire sur la clé plateforme.
     `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS ai_platform_key_enabled boolean NOT NULL DEFAULT true`,
 
+    // ── Double validation des paiements (Mobile Money, virements) ─────────────
+    // true (défaut, tenants existants compris) = l'exécution d'un paiement exige
+    // une personne distincte de l'initiateur de la paie. false = réglage du
+    // super_admin pour un client à administrateur unique ; la période clôturée
+    // reste exigée dans tous les cas (services/payment-release.service.ts).
+    `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS payment_dual_approval boolean NOT NULL DEFAULT true`,
+
     // ── Refresh tokens rotatifs (renouvellement silencieux du JWT) ────────────
     // Centralisé au schéma platform : le endpoint /auth/refresh-token valide le
     // token sans connaître le tenant. token_hash = SHA-256 (jamais en clair).

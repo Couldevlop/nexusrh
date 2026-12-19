@@ -1,3 +1,4 @@
+import { decidePaymentRelease, loadPaymentDualApproval, loadPaymentPeriodRows, type PaymentRelease } from '../../services/payment-release.service.js'
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import { createHmac, timingSafeEqual } from 'crypto'
@@ -237,6 +238,25 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
         if ((foreign.rowCount ?? foreign.rows.length) > 0) {
           return reply.status(409).send({ error: SHARED_PERIOD_ERROR })
         }
+      }
+
+      // Période clôturée + second acteur distinct de l'initiateur de la paie
+      // (double validation réglable par tenant). Refus AVANT tout virement.
+      let release: PaymentRelease
+      try {
+        release = decidePaymentRelease(
+          await loadPaymentPeriodRows(rawPool, schema, 'ps.id = ANY($1::uuid[])', [paySlipIds]),
+          { userId: request.user.sub, role: request.user.role },
+          await loadPaymentDualApproval(rawPool, schema),
+        )
+      } catch (err) {
+        request.log.error({ err }, '[mobile-money] vérification de la double validation impossible')
+        return reply.status(500).send({ error: 'Vérification de la validation impossible : aucun virement initié.' })
+      }
+      if (!release.allowed) {
+        auditLogMobileMoney(schema, request.user.sub, 'mobile_money.campaign.refused', null,
+          { reference, reason: release.reason, slipsCount: paySlipIds.length }, request.ip ?? null)
+        return reply.status(release.status).send({ error: release.error, reason: release.reason })
       }
 
       const results: Array<{

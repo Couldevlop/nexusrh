@@ -15,6 +15,7 @@
  * génération/envoi `admin` + `hr_manager` ; profils bornés au schéma du tenant
  * résolu depuis le JWT (A01) ; Zod strict (A03) ; audit de chaque action (A09).
  */
+import { decidePaymentRelease, loadPaymentDualApproval, loadPaymentPeriodRows, type PaymentRelease } from '../../services/payment-release.service.js'
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import ExcelJS from 'exceljs'
@@ -355,6 +356,28 @@ const bankTransferRoutes: FastifyPluginAsync = async (fastify) => {
         if (await hasForeignTransfers(schema, month, b.name, sendScope)) {
           return reply.status(409).send({ error: 'La période contient des salariés hors de votre périmètre' })
         }
+      }
+
+      // Période clôturée + second acteur distinct de l'initiateur de la paie
+      // (double validation réglable par tenant). Refus AVANT tout envoi.
+      let release: PaymentRelease
+      try {
+        release = decidePaymentRelease(
+          await loadPaymentPeriodRows(rawPool, schema,
+            `ps.month = $1 AND e.payment_method = 'bank_transfer' AND e.bank_name = ANY($2::text[])
+               AND e.iban IS NOT NULL AND e.iban <> ''`,
+            [month, banks.map((b) => b.name)]),
+          { userId: request.user.sub, role: request.user.role },
+          await loadPaymentDualApproval(rawPool, schema),
+        )
+      } catch (err) {
+        request.log.error({ err }, '[bank-transfer] vérification de la double validation impossible')
+        return reply.status(500).send({ error: 'Vérification de la validation impossible : aucun fichier envoyé.' })
+      }
+      if (!release.allowed) {
+        auditBank(schema, request.user.sub, 'bank_transfer.send_refused',
+          { month, reason: release.reason, banks: banks.map((b) => b.name) }, request.ip ?? null)
+        return reply.status(release.status).send({ error: release.error, reason: release.reason })
       }
 
       const results: Array<{ bank: string; count: number; total: number; sent: boolean; templateVersion?: number | null; error?: string }> = []

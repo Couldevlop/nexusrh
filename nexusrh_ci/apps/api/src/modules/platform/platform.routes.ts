@@ -124,6 +124,7 @@ const tenantPatchBody = z.object({
   default_country_code: z.string().regex(/^[A-Z]{3}$/, 'Code pays ISO alpha-3 attendu'),
   mfa_required:            looseBool,
   ai_platform_key_enabled: looseBool,
+  payment_dual_approval:   looseBool,
   // Code partenaire : UUID d'un code actif, ou null pour détacher.
   partner_code_id:      z.union([z.uuid('Code partenaire invalide'), z.null()]),
 }).strict().partial()
@@ -455,9 +456,12 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
                        'mfa_required',
                        // IA — autoriser/refuser l'usage de la clé plateforme pour ce tenant
                        'ai_platform_key_enabled',
+                       // Double validation des paiements (défaut actif ; désactivable
+                       // pour un client à administrateur unique)
+                       'payment_dual_approval',
                        // Code partenaire (attribution commerciale, vérifié ci-dessous)
                        'partner_code_id']
-      const BOOL_FIELDS = ['mfa_required', 'ai_platform_key_enabled']
+      const BOOL_FIELDS = ['mfa_required', 'ai_platform_key_enabled', 'payment_dual_approval']
       const sets: string[] = []
       const vals: unknown[] = []
       const modifiedFields: string[] = []
@@ -534,6 +538,10 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
         newStatus:   typeof body.status === 'string' ? body.status : undefined,
         newPlanType: typeof body.plan_type === 'string' ? body.plan_type : undefined,
         newPartnerCodeId: 'partner_code_id' in body ? body.partner_code_id : undefined,
+        // Contrôle de séparation des tâches sur les paiements : valeur tracée.
+        newPaymentDualApproval: modifiedFields.includes('payment_dual_approval')
+          ? vals[modifiedFields.indexOf('payment_dual_approval')]
+          : undefined,
       }, request.ip ?? null)
       const res = await pool.query(`SELECT * FROM platform.tenants WHERE id = $1`, [id])
       return reply.send({ data: res.rows[0] })

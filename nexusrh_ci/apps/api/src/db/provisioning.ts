@@ -363,6 +363,8 @@ export async function createPlatformSchema(): Promise<void> {
   // du repli sur la clé générale du super_admin). false = ce tenant n'a accès à
   // l'IA QUE s'il configure sa propre clé. Priorité : clé tenant > clé plateforme.
   await pool.query(`ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS ai_platform_key_enabled boolean NOT NULL DEFAULT true`)
+  // Double validation des paiements (défaut actif) — services/payment-release.service.ts.
+  await pool.query(`ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS payment_dual_approval boolean NOT NULL DEFAULT true`)
 
   // Bulletin de paie personnalisable par tenant (logo, colonnes, couleur, sections).
   await pool.query(`ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS payslip_config jsonb NOT NULL DEFAULT '{}'`)
