@@ -918,6 +918,25 @@
       "key": "Clé invalide : minuscules, chiffres et _ (40 max), commençant par une lettre.",
       "duplicate": "Deux catégories portent la même clé.",
       "minimum": "Le minimum doit être un montant entier supérieur à zéro, ou être laissé vide."
+    },
+    "reference": {
+      "title": "Grille officielle de référence",
+      "sector": "Secteur",
+      "prefill": "Pré-remplir avec la grille officielle",
+      "meta": "{{text}} — en vigueur depuis le {{date}}.",
+      "consulted": "consulté le {{date}}",
+      "disclaimer": "Seuls les montants publiés et sourcés sont repris ; une catégorie sans montant sourcé reste « non renseigné ». La grille copiée reste modifiable : vérifiez-la au regard de la convention collective de votre secteur avant d'enregistrer.",
+      "confirmOverwrite": "{{count}} minimum(s) déjà saisi(s) diffèrent de la grille officielle ({{labels}}). Les remplacer par les montants officiels ? « Annuler » conserve vos montants.",
+      "prefilledNote": "Grille pré-remplie depuis la référence officielle : rien n'est enregistré tant que vous ne cliquez pas sur « Enregistrer ». Les montants encadrés en orange sont « probables » (une seule source détaillée).",
+      "confidence": {
+        "confirmed": "Montant confirmé",
+        "probable": "Montant probable (une seule source détaillée)",
+        "to_verify": "À vérifier"
+      }
+    },
+    "blocking": {
+      "label": "Minimum catégoriel bloquant",
+      "hint": "Désactivé : un salaire de base inférieur au minimum de la catégorie déclenche un avertissement. Activé : l'enregistrement de la fiche est refusé et la préparation RAF le signale comme dossier non conforme."
     }
   },
   "departureReasons": {

@@ -918,6 +918,25 @@
       "key": "Invalid key: lowercase letters, digits and _ (40 max), starting with a letter.",
       "duplicate": "Two categories share the same key.",
       "minimum": "The minimum must be a whole amount greater than zero, or be left empty."
+    },
+    "reference": {
+      "title": "Official reference grid",
+      "sector": "Sector",
+      "prefill": "Prefill with the official grid",
+      "meta": "{{text}} — in force since {{date}}.",
+      "consulted": "consulted on {{date}}",
+      "disclaimer": "Only published, sourced amounts are copied; a category with no sourced amount stays \"not set\". The copied grid remains editable: check it against your sector's collective agreement before saving.",
+      "confirmOverwrite": "{{count}} minimum(s) already entered differ from the official grid ({{labels}}). Replace them with the official amounts? \"Cancel\" keeps your amounts.",
+      "prefilledNote": "Grid prefilled from the official reference: nothing is saved until you click \"Save\". Amounts outlined in orange are \"probable\" (a single detailed source).",
+      "confidence": {
+        "confirmed": "Confirmed amount",
+        "probable": "Probable amount (single detailed source)",
+        "to_verify": "To be verified"
+      }
+    },
+    "blocking": {
+      "label": "Blocking category minimum",
+      "hint": "Off: a base salary below the category minimum raises a warning. On: saving the employee record is refused and payroll preparation flags the record as non-compliant."
     }
   },
   "departureReasons": {
