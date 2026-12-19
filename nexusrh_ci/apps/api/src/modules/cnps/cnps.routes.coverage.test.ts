@@ -10,7 +10,9 @@ const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }))
 // Grille vide = aucune politique appliquée, donc comportement historique —
 // l'application de la grille est vérifiée par
 // `modules/classification/classification-enforcement.test.ts`.
-const SANS_GRILLE = /classification_levels|data_classification_categories/
+// Même traitement pour la grille des catégories professionnelles (préavis de
+// la cessation, lu sur le libellé) : vide = catégorie stockée telle quelle.
+const SANS_GRILLE = /classification_levels|data_classification_categories|professional_categories, category_minimum_blocking/
 vi.mock('pg', () => ({
   Pool: vi.fn(function () { return ({
     query: (sql: string, params?: unknown[]) =>
