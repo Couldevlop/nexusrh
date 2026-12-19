@@ -612,7 +612,7 @@ export async function buildDisaXlsx(rows: readonly DisaRow[], employer: DisaEmpl
     ['Total salaires annuels soumis AM/PF/AT', totals.amPfAt],
     ['Total salaires annuels soumis retraite', totals.retraite],
     ['Échéance de dépôt', `31/03/${employer.year + 1}`],
-    ['Pièce à joindre', 'DASC signée et cachetée (non produite par NexusRH)'],
+    ['Pièce à joindre', 'DASC (EN-GRC-10) signée et cachetée — récapitulatif préparatoire : export DASC de NexusRH'],
     ['Date de génération', frDate((employer.generatedAt ?? new Date()).toISOString())],
   ]
   for (const [k, v] of recapRows) {

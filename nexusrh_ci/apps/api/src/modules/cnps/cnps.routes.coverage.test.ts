@@ -519,6 +519,76 @@ describe('GET /cnps/disa/:year/reconciliation — rapprochement (P1-2)', () => {
   })
 })
 
+describe('GET /cnps/disa/:year/dasc — DASC préparatoire (P1-1)', () => {
+  const SLIP = {
+    employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C', birth_date: '1990-01-01',
+    hire_date: '2020-01-01', exit_date: null, period_id: 'p1', period_status: 'closed', month: '2024-01',
+    gross_salary: '200000', total_cnps_sal: '12600', total_cnps_pat: '21212', its: '0',
+    lines: [
+      { code: '2000', base: 200000, amount: 12600 }, { code: '3000', base: 200000, amount: 15400 },
+      { code: '3100', base: 75000, amount: 3750 }, { code: '3200', base: 75000, amount: 562 },
+      { code: '3300', base: 75000, amount: 1500 },
+    ],
+  }
+
+  it.each(['readonly', 'employee', 'manager'])('refuse %s (403)', async (role) => {
+    const res = await app.inject({ method: 'GET', url: '/cnps/disa/2024/dasc', headers: authHeaders(app, role) })
+    expect(res.statusCode).toBe(403)
+  })
+
+  it('format invalide → 400', async () => {
+    const res = await app.inject({ method: 'GET', url: '/cnps/disa/2024/dasc?format=pdf', headers: authHeaders(app, 'admin') })
+    expect(res.statusCode).toBe(400)
+  })
+
+  it('multi-filiales sans filiale → 400', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ has_subsidiaries: true }] })
+    const res = await app.inject({ method: 'GET', url: '/cnps/disa/2024/dasc', headers: authHeaders(app, 'hr_officer') })
+    expect(res.statusCode).toBe(400)
+  })
+
+  it('JSON : régimes depuis les lignes, déclaré depuis les déclarations, n° CNPS de la filiale', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ name: 'SOTRA', cnps_number: 'CI-SIEGE', has_subsidiaries: true }] })
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A, name: 'SOTRA Abidjan', cnps_number: 'CI-ABJ', country_code: 'CIV', legislation_pack_code: 'CIV-2024', at_rate: '0.02' }] })
+      .mockResolvedValueOnce({ rows: [SLIP] })
+      .mockResolvedValueOnce({ rows: [{
+        id: 'jan', period_type: 'monthly', period_month: '2024-01', months: ['2024-01'], status: 'submitted',
+        masse_salariale: '200000', total_cotisations: '33000', monthly_totals: null,
+      }] })
+    const res = await app.inject({
+      method: 'GET', url: `/cnps/disa/2024/dasc?legalEntityId=${UUID_A}`, headers: authHeaders(app, 'admin'),
+    })
+    expect(res.statusCode).toBe(200)
+    const { data } = JSON.parse(res.body)
+    expect(data.preparatory).toBe(true)
+    expect(data.employer).toEqual({ name: 'SOTRA Abidjan', cnpsNumber: 'CI-ABJ' })
+    expect(data.regimes.map((r: { code: string; cotisations: number }) => [r.code, r.cotisations])).toEqual([
+      ['AM', 562], ['PF', 3750], ['AT', 1500], ['RETRAITE', 28000],
+    ])
+    // 562 + 3 750 + 1 500 + 28 000 = 33 812 dus ; 33 000 déclarés → 812
+    expect(data.totals).toMatchObject({ dues: 33812, declarees: 33000, complement: 812, paiements: null, solde: null })
+    const page = queryMock.mock.calls[2]!
+    expect(String(page[0])).toContain('ps.legal_entity_id = $2')
+    expect(queryMock.mock.calls.some((c) => /\b(INSERT|UPDATE|DELETE)\b/.test(String(c[0])) && !String(c[0]).includes('audit_log'))).toBe(false)
+  })
+
+  it('XLSX : classeur téléchargé, audit cnps.dasc_xlsx_exported', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ name: 'SOTRA', cnps_number: 'CI-T', has_subsidiaries: false }] })
+      .mockResolvedValueOnce({ rows: [SLIP] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValue({ rows: [] })
+    const res = await app.inject({ method: 'GET', url: '/cnps/disa/2024/dasc?format=xlsx', headers: authHeaders(app, 'hr_manager') })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-type']).toContain('spreadsheetml')
+    expect(res.headers['content-disposition']).toContain('DASC_2024_CNPS_preparatoire.xlsx')
+    expect(res.rawPayload.subarray(0, 2).toString()).toBe('PK')
+    const audit = queryMock.mock.calls.find((c) => String(c[0]).includes('audit_log'))
+    expect(audit?.[1]?.[1]).toBe('cnps.dasc_xlsx_exported')
+  })
+})
+
 describe('POST /cnps/disa/:id/file — DISA déposée (P1-3)', () => {
   const ROW = { format: 'EN-GIC-11-v04', employee_id: UUID_A, numero_ordre: 1 }
 

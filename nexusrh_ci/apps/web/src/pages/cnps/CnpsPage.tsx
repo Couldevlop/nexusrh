@@ -180,7 +180,7 @@ export default function CnpsPage() {
   // CNP-004/005 — DISA annuelle (génération + export CSV/Excel). Exercice
   // déclaré = année N-1 (dépôt avant le 31 mars N+1) : proposé par défaut.
   const [disaYear, setDisaYear] = useState(currentYear - 1)
-  const [disaLoading, setDisaLoading] = useState<'generate' | 'csv' | 'xlsx' | null>(null)
+  const [disaLoading, setDisaLoading] = useState<'generate' | 'csv' | 'xlsx' | 'dasc' | null>(null)
   const [disaMsg, setDisaMsg] = useState<string | null>(null)
   // P1-4 — salariés sans n° CNPS / date de naissance (avertissement non bloquant).
   const [disaChecks, setDisaChecks] = useState<DisaChecks | null>(null)
@@ -379,6 +379,19 @@ export default function CnpsPage() {
       setDisaMsg(await apiErrorMessage(e, t('disa.recon.error')))
     } finally { setReconLoading(false) }
   }
+  // P1-1 — DASC (EN-GRC-10 v05) : récapitulatif préparatoire en Excel.
+  const handleDascExport = async () => {
+    setDisaLoading('dasc'); setDisaMsg(null)
+    try {
+      const res = await api.get(`/cnps/disa/${disaYear}/dasc`, { responseType: 'blob', params: { ...entityParams, format: 'xlsx' } })
+      const blobUrl = URL.createObjectURL(res.data as Blob)
+      const a = document.createElement('a')
+      a.href = blobUrl; a.download = `DASC_${disaYear}_CNPS_preparatoire.xlsx`; a.click()
+      URL.revokeObjectURL(blobUrl)
+    } catch (e) {
+      setDisaMsg(await apiErrorMessage(e, t('disa.dasc.error')))
+    } finally { setDisaLoading(null) }
+  }
   // CNP-005 — export DISA (formulaire CNPS EN-GIC-11) en CSV ou Excel, celle
   // de la filiale choisie en multi-filiales.
   const handleDisaExport = async (format: 'csv' | 'xlsx') => {
@@ -544,6 +557,12 @@ export default function CnpsPage() {
               {disaLoading === 'csv' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               {t('disa.exportCsv', 'Exporter (CSV)')}
             </button>
+            <button onClick={() => void handleDascExport()} disabled={disaLoading !== null || subsidiaryMissing}
+              title={t('disa.dasc.hint')}
+              className="flex items-center gap-2 rounded-lg border border-primary bg-background px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/5 disabled:opacity-50">
+              {disaLoading === 'dasc' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              {t('disa.dasc.export')}
+            </button>
             <button onClick={() => void handleReconcile()} disabled={reconLoading || subsidiaryMissing}
               className="flex items-center gap-2 rounded-lg border border-input bg-background px-4 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50">
               {reconLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
@@ -551,6 +570,7 @@ export default function CnpsPage() {
             </button>
           </div>
         </div>
+        <p data-testid="dasc-note" className="mt-2 text-xs text-muted-foreground">{t('disa.dasc.hint')}</p>
         {disaRecord && (
           <div data-testid="disa-status" className={`mt-3 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
             disaFiled ? 'border-green-200 bg-green-50 text-green-800' : 'border-border bg-muted/40 text-muted-foreground'}`}>

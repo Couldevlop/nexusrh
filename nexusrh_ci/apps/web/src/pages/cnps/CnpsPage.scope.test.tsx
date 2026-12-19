@@ -388,3 +388,16 @@ describe('CnpsPage — DISA : rapprochement avec les déclarations (P1-2)', () =
     expect(box.textContent).toContain('disa.recon.legacy')
   })
 })
+
+describe('CnpsPage — DASC préparatoire (P1-1)', () => {
+  it('mention « récapitulatif préparatoire » et export Excel de la filiale', async () => {
+    setup(false)
+    const YEAR = new Date().getFullYear() - 1
+    expect(screen.getByTestId('dasc-note').textContent).toBe('disa.dasc.hint')
+    getMock.mockResolvedValue({ data: new Blob(['x']) })
+    const createUrl = vi.fn(() => 'blob:x')
+    Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: vi.fn() })
+    fireEvent.click(screen.getByRole('button', { name: 'disa.dasc.export' }))
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith(`/cnps/disa/${YEAR}/dasc`, { responseType: 'blob', params: { format: 'xlsx' } }))
+  })
+})

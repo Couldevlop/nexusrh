@@ -19,6 +19,7 @@ import {
 } from '../../services/termination-rules.service.js'
 import { resolvePayrollContext } from '../../services/payroll-context-resolver.js'
 import { CIV_2024, currencyLabel, getPackByCountry, type LegislationPack } from '../../services/legislation-packs.js'
+import { buildDasc, buildDascXlsx } from '../../services/dasc.js'
 import { refuserExportSiClassifie, CATEGORIES } from '../../utils/classification-guard.js'
 import {
   NO_CLOSED_PERIOD, closureMessage, periodClosure, quarterMonths,
@@ -750,6 +751,93 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
       } catch (err) {
         fastify.log.error({ err: (err as Error).message }, '[cnps] DISA reconciliation failed')
         return reply.status(500).send({ error: 'Rapprochement DISA impossible' })
+      }
+    },
+  })
+
+  // GET /cnps/disa/:year/dasc — DASC (formulaire CNPS EN-GRC-10 v05), pièce
+  // jointe à la DISA (P1-1). RÉCAPITULATIF PRÉPARATOIRE, une par n° CNPS
+  // employeur (filiale) : cotisations annuelles dues par régime (lignes des
+  // bulletins clôturés), cotisations déclarées (déclarations périodiques),
+  // solde. Paiements non suivis par NexusRH → « à compléter ».
+  // ?format=json (défaut) | xlsx.
+  fastify.get('/disa/:year/dasc', {
+    preHandler: [fastify.authorize('admin', 'hr_manager', 'hr_officer')],
+    config: HEAVY_EXPORT_RATE_LIMIT,
+    schema: { tags: ['cnps'], summary: 'DASC EN-GRC-10 — récapitulatif préparatoire (JSON ou XLSX)' },
+    handler: async (request, reply) => {
+      const yr = parseYearParam((request.params as { year: string }).year)
+      if (yr === null) return reply.status(400).send({ error: 'year hors plage' })
+      const { legalEntityId, format: formatParam } = request.query as { legalEntityId?: string; format?: string }
+      if (legalEntityId && !UUID_RE.test(legalEntityId)) {
+        return reply.status(400).send({ error: 'legalEntityId invalide (UUID requis)' })
+      }
+      const format = formatParam ?? 'json'
+      if (format !== 'json' && format !== 'xlsx') {
+        return reply.status(400).send({ error: 'format invalide (json ou xlsx)' })
+      }
+      const schema = request.user.schemaName
+      try {
+        const tenantRes = await rawPool.query<{
+          name: string | null; cnps_number: string | null; has_subsidiaries: boolean | null
+          default_country_code?: string | null; at_rate?: string | null
+        }>(
+          `SELECT name, cnps_number, has_subsidiaries, default_country_code, at_rate::text AS at_rate
+             FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema],
+        )
+        const tenantRow = tenantRes.rows[0]
+        const hasSubs = tenantRow?.has_subsidiaries === true
+        const scope = await loadCnpsEntityScope(schema, legalEntityId ?? null, hasSubs, 'DASC distincte par numéro CNPS')
+        if ('error' in scope) return reply.status(scope.status).send({ error: scope.error })
+        const entity = scope.entity
+        const entityId = entity?.id ?? null
+        const ctx = resolvePayrollContext({
+          tenant: {
+            id: '', hasSubsidiaries: hasSubs,
+            atRate: parseFloat(tenantRow?.at_rate ?? '0.020'),
+            defaultCountryCode: tenantRow?.default_country_code ?? null,
+          },
+          employee: { id: '', legalEntityId: entityId },
+          legalEntity: entity ? {
+            id: entity.id,
+            atRate: entity.at_rate ? parseFloat(entity.at_rate) : null,
+            legislationPackCode: entity.legislation_pack_code ?? null,
+            countryCode: entity.country_code ?? null,
+          } : null,
+        })
+        const months = Array.from({ length: 12 }, (_, i) => `${yr}-${String(i + 1).padStart(2, '0')}`)
+        const disa = await collectDisa(
+          (sql, params) => rawPool.query<DisaSlipInput>(sql, params),
+          schema, { months, legalEntityId: entityId, extraWhere: await requestHrScope(request, 'e') },
+          ctx.legislationPack, ctx.atRate, yr,
+        )
+        const declRes = await rawPool.query<ReconDeclaration>(
+          `SELECT d.id, d.period_type, d.period_month, d.months, d.status,
+                  COALESCE(d.masse_salariale, 0)::text AS masse_salariale,
+                  COALESCE(d.total_cotisations, 0)::text AS total_cotisations,
+                  d.monthly_totals
+             FROM "${schema}".cnps_declarations d
+            WHERE d.year = $1 AND d.legal_entity_id IS NOT DISTINCT FROM $2::uuid AND ${await declarationScope(request, 'd')}
+            ORDER BY d.period_month NULLS LAST, d.quarter`,
+          [yr, entityId],
+        )
+        const dasc = buildDasc(yr, disa, ctx.legislationPack, ctx.atRate, declRes.rows)
+        const employer = {
+          name: entity?.name ?? tenantRow?.name ?? '',
+          cnpsNumber: (entity ? entity.cnps_number : tenantRow?.cnps_number) ?? '',
+        }
+        if (format === 'json') {
+          return reply.send({ data: { ...dasc, employer, legalEntityId: entityId, currency: 'XOF', preparatory: true } })
+        }
+        auditLogCnps(schema, request.user.sub, 'cnps.dasc_xlsx_exported', null,
+          { year: yr, legalEntityId: entityId, totalDues: dasc.totals.dues }, request.ip ?? null)
+        const buf = await buildDascXlsx(dasc, employer)
+        reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        reply.header('Content-Disposition', `attachment; filename="DASC_${yr}_CNPS_preparatoire.xlsx"`)
+        return reply.send(buf)
+      } catch (err) {
+        fastify.log.error({ err: (err as Error).message }, '[cnps] DASC failed')
+        return reply.status(500).send({ error: 'Récapitulatif DASC impossible' })
       }
     },
   })

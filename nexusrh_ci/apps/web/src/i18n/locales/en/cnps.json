@@ -281,6 +281,11 @@
         "legacy": "Older declaration",
         "empty": "No payslip"
       }
+    },
+    "dasc": {
+      "export": "DASC (Excel)",
+      "hint": "DASC (form EN-GRC-10): preparatory summary — contributions due per scheme (closed payslips), contributions declared (periodic declarations) and balance, to be copied onto the signed and stamped official form. Payments made are left for you to fill in.",
+      "error": "DASC export failed."
     }
   }
 }

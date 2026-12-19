@@ -281,6 +281,11 @@
         "legacy": "Déclaration ancienne",
         "empty": "Aucun bulletin"
       }
+    },
+    "dasc": {
+      "export": "DASC (Excel)",
+      "hint": "DASC (formulaire EN-GRC-10) : récapitulatif préparatoire — cotisations dues par régime (bulletins clôturés), cotisations déclarées (déclarations périodiques) et solde, à reporter sur le formulaire officiel signé et cacheté. Les paiements effectués sont à compléter.",
+      "error": "Échec de l'export de la DASC."
     }
   }
 }
