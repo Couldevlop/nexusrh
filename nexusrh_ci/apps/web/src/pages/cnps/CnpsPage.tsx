@@ -118,6 +118,32 @@ function frDay(iso: string | null | undefined): string {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : ''
 }
 
+/** Rapprochement DISA ↔ déclarations périodiques (GET /cnps/disa/:year/reconciliation). */
+interface ReconAmounts { brut: number; amPfAt: number; retraite: number; cotisations: number }
+interface ReconMonth {
+  month: string
+  disa: ReconAmounts & { slips: number }
+  declared: (ReconAmounts & { slips: number }) | null
+  gap: ReconAmounts | null
+  status: 'ok' | 'gap' | 'missing' | 'legacy' | 'empty'
+  source: 'monthly' | 'quarterly' | null
+  overlap: boolean
+}
+interface ReconLegacy {
+  declarationId: string; months: string[]; partial: boolean
+  gap: { brut: number; cotisations: number } | null
+}
+interface DisaReconciliation {
+  months: ReconMonth[]; legacy: ReconLegacy[]; balanced: boolean
+  totals: { gap: ReconAmounts }
+  disaSource: 'disa' | 'payslips'
+}
+
+function isReconciliation(v: unknown): v is DisaReconciliation {
+  const r = v as Partial<DisaReconciliation> | null | undefined
+  return !!r && Array.isArray(r.months) && Array.isArray(r.legacy) && typeof r.balanced === 'boolean' && !!r.totals
+}
+
 interface ValidationResult {
   valid: boolean
   year: number; quarter: number
@@ -160,6 +186,9 @@ export default function CnpsPage() {
   const [disaChecks, setDisaChecks] = useState<DisaChecks | null>(null)
   // Dépôt en deux temps (bouton puis confirmation) : l'action est irréversible.
   const [disaFileConfirm, setDisaFileConfirm] = useState(false)
+  // P1-2 — rapprochement DISA ↔ déclarations, chargé à la demande (lecture seule).
+  const [recon, setRecon] = useState<DisaReconciliation | null>(null)
+  const [reconLoading, setReconLoading] = useState(false)
 
   // Charge les filiales SEULEMENT en multi-filiales (cf. Palier 3)
   const { data: entitiesData } = useQuery<{ data: LegalEntity[] }>({
@@ -339,6 +368,17 @@ export default function CnpsPage() {
       setDisaMsg(await apiErrorMessage(e, t('disa.error', 'Échec de la génération DISA.')))
     } finally { setDisaLoading(null) }
   }
+  const handleReconcile = async () => {
+    setReconLoading(true); setDisaMsg(null)
+    try {
+      const res = await api.get(`/cnps/disa/${disaYear}/reconciliation`, { params: entityParams })
+      const d = (res.data as { data?: unknown })?.data
+      setRecon(isReconciliation(d) ? d : null)
+    } catch (e) {
+      setRecon(null)
+      setDisaMsg(await apiErrorMessage(e, t('disa.recon.error')))
+    } finally { setReconLoading(false) }
+  }
   // CNP-005 — export DISA (formulaire CNPS EN-GIC-11) en CSV ou Excel, celle
   // de la filiale choisie en multi-filiales.
   const handleDisaExport = async (format: 'csv' | 'xlsx') => {
@@ -484,7 +524,7 @@ export default function CnpsPage() {
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <select value={disaYear} onChange={e => { setDisaYear(parseInt(e.target.value)); setDisaChecks(null); setDisaFileConfirm(false) }}
+            <select value={disaYear} onChange={e => { setDisaYear(parseInt(e.target.value)); setDisaChecks(null); setDisaFileConfirm(false); setRecon(null) }}
               className="rounded-lg border border-input bg-background px-3 py-2 text-sm font-semibold focus:ring-2 focus:ring-ring outline-none">
               {[currentYear - 1, currentYear - 2, currentYear].map(y => <option key={y} value={y}>{y}</option>)}
             </select>
@@ -503,6 +543,11 @@ export default function CnpsPage() {
               className="flex items-center gap-2 rounded-lg border border-primary bg-background px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/5 disabled:opacity-50">
               {disaLoading === 'csv' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               {t('disa.exportCsv', 'Exporter (CSV)')}
+            </button>
+            <button onClick={() => void handleReconcile()} disabled={reconLoading || subsidiaryMissing}
+              className="flex items-center gap-2 rounded-lg border border-input bg-background px-4 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50">
+              {reconLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+              {t('disa.recon.button')}
             </button>
           </div>
         </div>
@@ -555,6 +600,57 @@ export default function CnpsPage() {
                 </p>
               )
             })}
+          </div>
+        )}
+        {recon && (
+          <div data-testid="disa-recon" className="mt-4 space-y-2">
+            <p className={`flex items-center gap-1 text-xs font-semibold ${recon.balanced ? 'text-green-700' : 'text-amber-700'}`}>
+              {recon.balanced ? <CheckCircle className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+              {recon.balanced ? t('disa.recon.balanced') : t('disa.recon.unbalanced', { gap: formatFCFA(recon.totals.gap.brut) })}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {recon.disaSource === 'disa' ? t('disa.recon.sourceDisa') : t('disa.recon.sourcePayslips')}
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b text-left text-muted-foreground">
+                    <th className="py-1 pr-2">{t('disa.recon.col.month')}</th>
+                    <th className="py-1 pr-2 text-right">{t('disa.recon.col.disaGross')}</th>
+                    <th className="py-1 pr-2 text-right">{t('disa.recon.col.declaredGross')}</th>
+                    <th className="py-1 pr-2 text-right">{t('disa.recon.col.gapGross')}</th>
+                    <th className="py-1 pr-2 text-right">{t('disa.recon.col.gapAmPfAt')}</th>
+                    <th className="py-1 pr-2 text-right">{t('disa.recon.col.gapRetraite')}</th>
+                    <th className="py-1 pr-2 text-right">{t('disa.recon.col.gapCotisations')}</th>
+                    <th className="py-1">{t('disa.recon.col.status')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recon.months.map(m => (
+                    <tr key={m.month} data-testid={`recon-${m.month}`} className={`border-b ${m.status === 'gap' || m.status === 'missing' ? 'bg-amber-50' : ''}`}>
+                      <td className="py-1 pr-2 font-medium">{m.month}</td>
+                      <td className="py-1 pr-2 text-right">{formatFCFA(m.disa.brut)}</td>
+                      <td className="py-1 pr-2 text-right">{m.declared ? formatFCFA(m.declared.brut) : '—'}</td>
+                      <td className="py-1 pr-2 text-right">{m.gap ? formatFCFA(m.gap.brut) : '—'}</td>
+                      <td className="py-1 pr-2 text-right">{m.gap ? formatFCFA(m.gap.amPfAt) : '—'}</td>
+                      <td className="py-1 pr-2 text-right">{m.gap ? formatFCFA(m.gap.retraite) : '—'}</td>
+                      <td className="py-1 pr-2 text-right">{m.gap ? formatFCFA(m.gap.cotisations) : '—'}</td>
+                      <td className="py-1">
+                        {t(`disa.recon.status.${m.status}`)}
+                        {m.overlap ? ` · ${t('disa.recon.overlap')}` : ''}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {recon.legacy.map(g => (
+              <p key={g.declarationId} className="text-xs text-muted-foreground">
+                {g.gap
+                  ? t('disa.recon.legacy', { months: g.months.join(', '), gross: formatFCFA(g.gap.brut), contributions: formatFCFA(g.gap.cotisations) })
+                  : t('disa.recon.legacyPartial', { months: g.months.join(', ') })}
+              </p>
+            ))}
           </div>
         )}
       </div>

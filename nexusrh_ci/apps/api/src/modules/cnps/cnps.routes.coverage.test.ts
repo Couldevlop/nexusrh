@@ -197,6 +197,38 @@ describe('POST /cnps/declarations/generate — branches restantes', () => {
     const persisted = JSON.parse(String((upd[1] as unknown[])[5])) as Array<Record<string, unknown>>
     expect(persisted[0]).not.toHaveProperty('nni')
     expect(persisted[0]?.employee_id).toBe(UUID_A)
+    // P1-2 — cumuls mensuels écrits avec la déclaration (vides : pas de détail mocké).
+    expect(String(upd[0])).toContain('monthly_totals = $11')
+    expect((upd[1] as unknown[])[10]).toBe('[]')
+  })
+
+  it('P1-2 : cumuls mensuels calculés depuis le détail des bulletins clôturés', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false }] })
+      .mockResolvedValueOnce({ rows: [] }) // pas de déclaration existante
+      .mockResolvedValueOnce({ rows: [{
+        employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C', nni: 'N',
+        total_cnps_sal: '12600', total_cnps_pat: '21212', cnps_retraite_sal: '0', cnps_retraite_pat: '0',
+        cnps_pf_pat: '0', cnps_at_pat: '0', gross_salary: '200000', net_payable: '0', closed_slips: '1',
+        closed_months: ['2024-07'],
+        closed_detail: [{ month: '2024-07', gross_salary: 200000, total_cnps_sal: 12600, total_cnps_pat: 21212,
+          lines: [{ code: '2000', base: 200000, amount: 12600 }, { code: '3100', base: 75000, amount: 3750 }] }],
+      }] })
+      .mockResolvedValueOnce({ rows: [{ id: 'new-decl' }] }) // INSERT
+      .mockResolvedValue({ rows: [] })
+    const res = await app.inject({
+      method: 'POST', url: '/cnps/declarations/generate', headers: authHeaders(app, 'admin'),
+      payload: { year: 2024, quarter: 3 },
+    })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(res.body).employees[0]).not.toHaveProperty('closed_detail')
+    const ins = queryMock.mock.calls.find((c) => String(c[0]).includes('INSERT INTO "tenant_sotra".cnps_declarations'))!
+    expect(String(ins[0])).toContain('legal_entity_id, monthly_totals)')
+    expect(JSON.parse(String((ins[1] as unknown[])[12]))).toEqual([
+      { month: '2024-07', slips: 1, brut: 200000, amPfAt: 75000, retraite: 200000, cotisations: 33812 },
+    ])
+    const sel = queryMock.mock.calls.find((c) => String(c[0]).includes('AS closed_detail'))!
+    expect(String(sel[0])).toContain("FILTER (WHERE pp.status = 'closed') AS closed_detail")
   })
 
   it('SELECT existing échoue → fallback de la requête sans legal_entity (200)', async () => {
@@ -420,6 +452,73 @@ describe('GET /cnps/disa — liste DISA annuelles', () => {
 // ───────────────────────────────────────────────────────────────────────────
 // P1-3 — cycle de vie DISA : draft → filed
 // ───────────────────────────────────────────────────────────────────────────
+describe('GET /cnps/disa/:year/reconciliation — rapprochement (P1-2)', () => {
+  const MONTH = { month: '2024-01', slips: 1, brut: 200000, amPfAt: 75000, retraite: 200000, cotisations: 33812 }
+
+  it.each(['employee', 'manager'])('refuse %s (403)', async (role) => {
+    const res = await app.inject({ method: 'GET', url: '/cnps/disa/2024/reconciliation', headers: authHeaders(app, role) })
+    expect(res.statusCode).toBe(403)
+  })
+
+  it('année invalide → 400', async () => {
+    const res = await app.inject({ method: 'GET', url: '/cnps/disa/abc/reconciliation', headers: authHeaders(app, 'admin') })
+    expect(res.statusCode).toBe(400)
+  })
+
+  it('multi-filiales sans filiale → 400', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ has_subsidiaries: true }] })
+    const res = await app.inject({ method: 'GET', url: '/cnps/disa/2024/reconciliation', headers: authHeaders(app, 'admin') })
+    expect(res.statusCode).toBe(400)
+  })
+
+  it('DISA enregistrée : cumuls de la DISA, lecture seule (aucune écriture)', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false }] })
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A, status: 'draft', monthly_totals: [MONTH] }] })
+      .mockResolvedValueOnce({ rows: [{
+        id: 'q1', period_type: 'quarterly', period_month: null, months: ['2024-01', '2024-02', '2024-03'],
+        status: 'submitted', masse_salariale: '190000', total_cotisations: '30000',
+        monthly_totals: [{ ...MONTH, brut: 190000, retraite: 190000, cotisations: 30000 }],
+      }] })
+    const res = await app.inject({ method: 'GET', url: '/cnps/disa/2024/reconciliation', headers: authHeaders(app, 'readonly') })
+    expect(res.statusCode).toBe(200)
+    const { data } = JSON.parse(res.body)
+    expect(data.disaSource).toBe('disa')
+    expect(data.months[0]).toMatchObject({ status: 'gap', gap: { brut: 10000, amPfAt: 0, retraite: 10000, cotisations: 3812 } })
+    expect(data.months[1]).toMatchObject({ status: 'ok' })
+    expect(data.months[3]).toMatchObject({ status: 'empty' })
+    expect(queryMock.mock.calls.some((c) => /\b(INSERT|UPDATE|DELETE)\b/.test(String(c[0])))).toBe(false)
+    const decl = queryMock.mock.calls[2]!
+    expect(String(decl[0])).toContain('d.legal_entity_id IS NOT DISTINCT FROM $2::uuid')
+    expect(decl[1]).toEqual([2024, null])
+  })
+
+  it('DISA absente : cumuls recalculés des bulletins clôturés (lecture par pages)', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false }] })
+      .mockResolvedValueOnce({ rows: [] }) // pas de DISA
+      .mockResolvedValueOnce({ rows: [{
+        employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C', birth_date: '1990-01-01',
+        hire_date: '2020-01-01', exit_date: null, period_id: 'p1', period_status: 'closed', month: '2024-01',
+        gross_salary: '200000', total_cnps_sal: '12600', total_cnps_pat: '21212', its: '0',
+        lines: [{ code: '2000', base: 200000, amount: 12600 }, { code: '3100', base: 75000, amount: 3750 }],
+      }] })
+      .mockResolvedValueOnce({ rows: [] }) // aucune déclaration
+    const res = await app.inject({ method: 'GET', url: '/cnps/disa/2024/reconciliation', headers: authHeaders(app, 'hr_officer') })
+    expect(res.statusCode).toBe(200)
+    const { data } = JSON.parse(res.body)
+    expect(data.disaSource).toBe('payslips')
+    expect(data.months[0]).toMatchObject({ status: 'missing', disa: { slips: 1, brut: 200000, amPfAt: 75000, retraite: 200000, cotisations: 33812 } })
+    expect(String(queryMock.mock.calls[2]![0])).toContain('ORDER BY ps.employee_id, ps.id')
+  })
+
+  it('erreur base → 500', async () => {
+    queryMock.mockRejectedValueOnce(new Error('boom'))
+    const res = await app.inject({ method: 'GET', url: '/cnps/disa/2024/reconciliation', headers: authHeaders(app, 'admin') })
+    expect(res.statusCode).toBe(500)
+  })
+})
+
 describe('POST /cnps/disa/:id/file — DISA déposée (P1-3)', () => {
   const ROW = { format: 'EN-GIC-11-v04', employee_id: UUID_A, numero_ordre: 1 }
 
@@ -652,6 +751,11 @@ describe('POST /cnps/disa/generate — branches restantes', () => {
     expect(data.employerCnps).toBe('CI-T')
     expect(data.checks.missingCnps).toEqual([{ employee_id: 'e1', nom: 'KONÉ', prenoms: 'Awa' }])
     expect(data.checks.missingBirthDate).toEqual([{ employee_id: 'e1', nom: 'KONÉ', prenoms: 'Awa' }])
+    // P1-2 — cumuls mensuels enregistrés avec la DISA (base du rapprochement).
+    const ups = queryMock.mock.calls.find((c) => String(c[0]).includes('INSERT INTO "tenant_sotra".disa_records'))!
+    expect(JSON.parse(String((ups[1] as unknown[])[7]))).toEqual([
+      { month: '2024-01', slips: 2, brut: 200000, amPfAt: 150000, retraite: 200000, cotisations: 0 },
+    ])
   })
 
   it('INSERT disa principal échoue → fallback INSERT (200)', async () => {

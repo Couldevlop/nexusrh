@@ -253,6 +253,34 @@
       "confirmNo": "Annuler",
       "filedOk": "DISA {{year}} marquée comme déposée.",
       "fileError": "Impossible de marquer la DISA comme déposée."
+    },
+    "recon": {
+      "button": "Rapprocher avec les déclarations",
+      "error": "Rapprochement impossible.",
+      "balanced": "DISA et déclarations périodiques concordent sur tous les mois comparables.",
+      "unbalanced": "Écarts entre la DISA et les déclarations périodiques (brut : {{gap}}) — à régulariser avant le dépôt.",
+      "sourceDisa": "Côté DISA : cumuls de la DISA générée.",
+      "sourcePayslips": "Côté DISA : aucune DISA générée pour cet exercice, cumuls recalculés des bulletins clôturés.",
+      "overlap": "déclaré en mensuel et en trimestriel (mensuel retenu)",
+      "legacy": "Déclaration ancienne ({{months}}) comparée à sa maille : écart brut {{gross}}, cotisations {{contributions}} (assiettes non disponibles).",
+      "legacyPartial": "Déclaration ancienne ({{months}}) en partie couverte par une déclaration mensuelle : non comparée.",
+      "col": {
+        "month": "Mois",
+        "disaGross": "Brut DISA",
+        "declaredGross": "Brut déclaré",
+        "gapGross": "Écart brut",
+        "gapAmPfAt": "Écart AM/PF/AT",
+        "gapRetraite": "Écart retraite",
+        "gapCotisations": "Écart cotisations",
+        "status": "Statut"
+      },
+      "status": {
+        "ok": "Concordant",
+        "gap": "Écart",
+        "missing": "Non déclaré",
+        "legacy": "Déclaration ancienne",
+        "empty": "Aucun bulletin"
+      }
     }
   }
 }

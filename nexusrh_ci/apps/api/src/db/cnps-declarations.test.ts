@@ -5,7 +5,9 @@
  * sûre : idempotence, absence de DROP/DELETE, garde du type jsonb.
  */
 import { describe, it, expect } from 'vitest'
-import { cnpsDeclarationStatements, cnpsNniPurgeStatements, disaLifecycleStatements } from './cnps-declarations.js'
+import {
+  cnpsDeclarationStatements, cnpsMonthlyTotalsStatements, cnpsNniPurgeStatements, disaLifecycleStatements,
+} from './cnps-declarations.js'
 
 describe('cnpsNniPurgeStatements (P1-5)', () => {
   const [decl, disa] = cnpsNniPurgeStatements('tenant_x')
@@ -40,6 +42,15 @@ describe('disaLifecycleStatements (P1-3)', () => {
     expect(sql).toEqual([
       'ALTER TABLE "tenant_x".disa_records ADD COLUMN IF NOT EXISTS filed_at timestamptz',
       'ALTER TABLE "tenant_x".disa_records ADD COLUMN IF NOT EXISTS filed_by uuid',
+    ])
+  })
+})
+
+describe('cnpsMonthlyTotalsStatements (P1-2)', () => {
+  it('colonne jsonb nullable sur les deux tables (NULL = déclaration antérieure)', () => {
+    expect(cnpsMonthlyTotalsStatements('tenant_x')).toEqual([
+      'ALTER TABLE "tenant_x".cnps_declarations ADD COLUMN IF NOT EXISTS monthly_totals jsonb',
+      'ALTER TABLE "tenant_x".disa_records ADD COLUMN IF NOT EXISTS monthly_totals jsonb',
     ])
   })
 })

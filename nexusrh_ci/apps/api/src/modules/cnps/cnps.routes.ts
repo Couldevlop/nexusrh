@@ -3,6 +3,10 @@ import { z } from 'zod'
 import { pool as rawPool } from '../../db/pool.js'
 import { decryptStoredValue } from '@nexusrhci/shared/crypto'
 import { DISA_STATUS_FILED } from '../../db/cnps-declarations.js'
+import {
+  declarationMonthTotals, parseMonthTotals, reconcileDisa,
+  type DeclarationSlipDetail, type ReconDeclaration,
+} from '../../services/cnps-reconciliation.js'
 import { encodeField } from '../sage/sage.service.js'
 import { auditTenant } from '../../utils/audit-log.js'
 import {
@@ -14,7 +18,7 @@ import {
   categoryLevel, completedSeniorityMonths, effectiveTerminationRules, resolveNotice, severanceAmount,
 } from '../../services/termination-rules.service.js'
 import { resolvePayrollContext } from '../../services/payroll-context-resolver.js'
-import { currencyLabel, type LegislationPack } from '../../services/legislation-packs.js'
+import { CIV_2024, currencyLabel, getPackByCountry, type LegislationPack } from '../../services/legislation-packs.js'
 import { refuserExportSiClassifie, CATEGORIES } from '../../utils/classification-guard.js'
 import {
   NO_CLOSED_PERIOD, closureMessage, periodClosure, quarterMonths,
@@ -347,6 +351,7 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
         closed_slips: string
         closed_months: string[] | null
         unclosed_months: string[] | null; unclosed_periods: string[] | null
+        closed_detail?: DeclarationSlipDetail[] | null
       }>(
         `SELECT e.id AS employee_id, e.first_name, e.last_name,
                 COALESCE(e.cnps_number,'') AS cnps_number,
@@ -362,7 +367,11 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
                 COUNT(*) FILTER (WHERE ${CLOSED})::text AS closed_slips,
                 ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE ${CLOSED}) AS closed_months,
                 ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE pp.status IS DISTINCT FROM 'closed') AS unclosed_months,
-                ARRAY_AGG(DISTINCT ps.period_id::text) FILTER (WHERE pp.status IS DISTINCT FROM 'closed') AS unclosed_periods
+                ARRAY_AGG(DISTINCT ps.period_id::text) FILTER (WHERE pp.status IS DISTINCT FROM 'closed') AS unclosed_periods,
+                JSONB_AGG(JSONB_BUILD_OBJECT(
+                  'month', ps.month, 'gross_salary', ps.gross_salary,
+                  'total_cnps_sal', ps.total_cnps_sal, 'total_cnps_pat', ps.total_cnps_pat, 'lines', ps.lines
+                )) FILTER (WHERE ${CLOSED}) AS closed_detail
          FROM "${schema}".pay_slips ps
          JOIN "${schema}".employees e ON e.id = ps.employee_id
          LEFT JOIN "${schema}".pay_periods pp ON pp.id = ps.period_id
@@ -387,10 +396,18 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
       if (!closure.anyClosed) {
         return reply.status(409).send({ error: closureMessage(closure), code: NO_CLOSED_PERIOD, closure })
       }
+      // Cumuls mensuels (P1-2) : même calcul que la DISA (assiettes des lignes
+      // de bulletin, repli plafonné CNPS CI) pour un rapprochement sans écart
+      // de méthode. Déclarations CNPS = Côte d'Ivoire seulement.
+      const monthlyTotals = declarationMonthTotals(
+        slipsRes.rows.flatMap((r) => r.closed_detail ?? []), getPackByCountry('CIV') ?? CIV_2024,
+      )
       // Salariés sans aucun bulletin clôturé sur la période : hors déclaration.
       const employees = normaliserNni(slipsRes.rows
         .filter((r) => parseInt(r.closed_slips ?? '0', 10) > 0)
-        .map(({ closed_slips: _c, closed_months: _cm, unclosed_months: _m, unclosed_periods: _p, ...rest }) => rest))
+        .map(({
+          closed_slips: _c, closed_months: _cm, unclosed_months: _m, unclosed_periods: _p, closed_detail: _d, ...rest
+        }) => rest))
       // Habilitations : une déclaration est un document unique pour sa filiale ; elle ne
       // peut pas être produite par un RH restreint si elle agrège d'autres filiales.
       if (await countEmployeesOutOfScope(schema, employees.map(e => e.employee_id), await requestHrScope(request, 'e')) > 0) {
@@ -417,12 +434,13 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
            SET total_cotisations_salariales = $1, total_cotisations_patronales = $2,
                total_cotisations = $3, masse_salariale = $4,
                employees_count = $5, data = $6,
-               months = $7, period_type = $8, period_month = $9, status = 'draft', updated_at = now()
+               months = $7, period_type = $8, period_month = $9, status = 'draft', updated_at = now(),
+               monthly_totals = $11
            WHERE id = $10`,
           [
             totalSalarial, totalPatronal, totalCotisations, totalMasseSalariale,
             employees.length, persisted, JSON.stringify(months),
-            periodType, periodMonth, existing.rows[0].id,
+            periodType, periodMonth, existing.rows[0].id, JSON.stringify(monthlyTotals),
           ]
         )
         declarationId = existing.rows[0].id
@@ -432,15 +450,15 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
              (year, quarter, period_type, period_month, months,
               total_cotisations_salariales, total_cotisations_patronales,
               total_cotisations, masse_salariale, employees_count, data, status,
-              legal_entity_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'draft',$12)
+              legal_entity_id, monthly_totals)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'draft',$12,$13)
            RETURNING id`,
           [
             year, quarter, periodType, periodMonth, JSON.stringify(months),
             totalSalarial, totalPatronal,
             totalCotisations, totalMasseSalariale,
             employees.length, persisted,
-            legalEntityId ?? null,
+            legalEntityId ?? null, JSON.stringify(monthlyTotals),
           ]
         ).catch(async () => rawPool.query<{ id: string }>(
           `INSERT INTO "${schema}".cnps_declarations
@@ -650,6 +668,92 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
     },
   })
 
+  // GET /cnps/disa/:year/reconciliation — rapprochement DISA ↔ déclarations
+  // périodiques de l'exercice (P1-2). Lecture seule : écarts de brut,
+  // d'assiettes et de cotisations par mois. Côté DISA : les cumuls enregistrés
+  // à sa génération, sinon (DISA absente ou ancienne) les bulletins clôturés.
+  fastify.get('/disa/:year/reconciliation', {
+    preHandler: [fastify.authorize('admin', 'hr_manager', 'hr_officer', 'readonly')],
+    config: HEAVY_EXPORT_RATE_LIMIT,
+    schema: { tags: ['cnps'], summary: 'Rapprochement DISA ↔ déclarations périodiques' },
+    handler: async (request, reply) => {
+      const year = parseInt((request.params as { year: string }).year, 10)
+      if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+        return reply.status(400).send({ error: 'Année invalide' })
+      }
+      const { legalEntityId } = request.query as { legalEntityId?: string }
+      if (legalEntityId && !UUID_RE.test(legalEntityId)) {
+        return reply.status(400).send({ error: 'legalEntityId invalide (UUID requis)' })
+      }
+      const schema = request.user.schemaName
+      try {
+        const tenantRes = await rawPool.query<{
+          has_subsidiaries: boolean | null; default_country_code?: string | null; at_rate?: string | null
+        }>(
+          `SELECT has_subsidiaries, default_country_code, at_rate::text AS at_rate
+             FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema],
+        )
+        const tenantRow = tenantRes.rows[0]
+        const hasSubs = tenantRow?.has_subsidiaries === true
+        const scope = await loadCnpsEntityScope(schema, legalEntityId ?? null, hasSubs, 'DISA distincte par numéro CNPS')
+        if ('error' in scope) return reply.status(scope.status).send({ error: scope.error })
+        const entity = scope.entity
+        const entityId = entity?.id ?? null
+        const declScope = await declarationScope(request, 'd')
+
+        const disaRes = await rawPool.query<{ id: string; status: string | null; monthly_totals: unknown }>(
+          `SELECT d.id, d.status, d.monthly_totals FROM "${schema}".disa_records d
+            WHERE d.year = $1 AND d.legal_entity_id IS NOT DISTINCT FROM $2::uuid AND ${declScope} LIMIT 1`,
+          [year, entityId],
+        )
+        const disaRow = disaRes.rows[0] ?? null
+        let disaMonthly = parseMonthTotals(disaRow?.monthly_totals)
+        const disaSource = disaMonthly ? 'disa' : 'payslips'
+        if (!disaMonthly) {
+          const ctx = resolvePayrollContext({
+            tenant: {
+              id: '', hasSubsidiaries: hasSubs,
+              atRate: parseFloat(tenantRow?.at_rate ?? '0.020'),
+              defaultCountryCode: tenantRow?.default_country_code ?? null,
+            },
+            employee: { id: '', legalEntityId: entityId },
+            legalEntity: entity ? {
+              id: entity.id,
+              atRate: entity.at_rate ? parseFloat(entity.at_rate) : null,
+              legislationPackCode: entity.legislation_pack_code ?? null,
+              countryCode: entity.country_code ?? null,
+            } : null,
+          })
+          const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`)
+          const live = await collectDisa(
+            (sql, params) => rawPool.query<DisaSlipInput>(sql, params),
+            schema, { months, legalEntityId: entityId, extraWhere: await requestHrScope(request, 'e') },
+            ctx.legislationPack, ctx.atRate, year,
+          )
+          disaMonthly = live.monthly
+        }
+
+        const declRes = await rawPool.query<ReconDeclaration>(
+          `SELECT d.id, d.period_type, d.period_month, d.months, d.status,
+                  COALESCE(d.masse_salariale, 0)::text AS masse_salariale,
+                  COALESCE(d.total_cotisations, 0)::text AS total_cotisations,
+                  d.monthly_totals
+             FROM "${schema}".cnps_declarations d
+            WHERE d.year = $1 AND d.legal_entity_id IS NOT DISTINCT FROM $2::uuid AND ${declScope}
+            ORDER BY d.period_month NULLS LAST, d.quarter`,
+          [year, entityId],
+        )
+        const recon = reconcileDisa(year, disaMonthly, declRes.rows)
+        return reply.send({
+          data: { ...recon, disaSource, disaStatus: disaRow?.status ?? null, legalEntityId: entityId, currency: 'XOF' },
+        })
+      } catch (err) {
+        fastify.log.error({ err: (err as Error).message }, '[cnps] DISA reconciliation failed')
+        return reply.status(500).send({ error: 'Rapprochement DISA impossible' })
+      }
+    },
+  })
+
   // POST /cnps/disa/:id/file — marquer la DISA comme déposée à la CNPS (P1-3).
   // Transition unique draft → filed, date et auteur tracés ; la DISA devient
   // figée (plus de régénération). Réservé au DRH (admin, hr_manager).
@@ -819,9 +923,10 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
       try {
         const up = await rawPool.query(
           `INSERT INTO "${schema}".disa_records
-             (year, employees_count, masse_salariale, total_cnps, total_its, data, status, legal_entity_id)
-           VALUES ($1,$2,$3,$4,$5,$6,'draft',$7)
+             (year, employees_count, masse_salariale, total_cnps, total_its, data, status, legal_entity_id, monthly_totals)
+           VALUES ($1,$2,$3,$4,$5,$6,'draft',$7,$8)
            ON CONFLICT (year, legal_entity_id) DO UPDATE SET
+             monthly_totals  = EXCLUDED.monthly_totals,
              employees_count = EXCLUDED.employees_count,
              masse_salariale  = EXCLUDED.masse_salariale,
              total_cnps       = EXCLUDED.total_cnps,
@@ -830,7 +935,8 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
              status           = 'draft',
              updated_at       = now()
            WHERE disa_records.status IS DISTINCT FROM '${DISA_STATUS_FILED}'`,
-          [year, employees.length, masseSalariale, totalCnps, totalIts, JSON.stringify(employees), legalEntityId ?? null]
+          [year, employees.length, masseSalariale, totalCnps, totalIts, JSON.stringify(employees), legalEntityId ?? null,
+            JSON.stringify(disa.monthly)]
         )
         // Déposée entre la lecture du statut et l'écriture : rien n'est écrasé.
         if (up.rowCount === 0) filedMeanwhile = true

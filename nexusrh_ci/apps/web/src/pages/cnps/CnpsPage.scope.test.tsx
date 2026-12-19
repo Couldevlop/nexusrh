@@ -358,3 +358,33 @@ describe('CnpsPage — DISA : cycle de vie draft → déposée (P1-3)', () => {
     expect(screen.queryByRole('button', { name: 'disa.lifecycle.markFiled' })).toBeNull()
   })
 })
+
+describe('CnpsPage — DISA : rapprochement avec les déclarations (P1-2)', () => {
+  it('écarts mois par mois, chevauchement et déclaration ancienne affichés', async () => {
+    setup(false)
+    const YEAR = new Date().getFullYear() - 1
+    const amounts = (brut: number) => ({ brut, amPfAt: 0, retraite: 0, cotisations: 0 })
+    getMock.mockImplementation((url: string) => {
+      if (url === `/cnps/disa/${YEAR}/reconciliation`) {
+        return Promise.resolve({ data: { data: {
+          balanced: false, disaSource: 'disa', totals: { gap: amounts(4_210_000) },
+          months: [
+            { month: `${YEAR}-06`, disa: { ...amounts(4_200_000), slips: 2 }, declared: { ...amounts(0), slips: 0 },
+              gap: amounts(4_200_000), status: 'gap', source: 'quarterly', overlap: false },
+            { month: `${YEAR}-07`, disa: { ...amounts(1), slips: 1 }, declared: { ...amounts(1), slips: 1 },
+              gap: amounts(0), status: 'ok', source: 'monthly', overlap: true },
+          ],
+          legacy: [{ declarationId: 'q4', months: [`${YEAR}-10`], partial: false, gap: { brut: 0, cotisations: 0 } }],
+        } } })
+      }
+      return Promise.resolve({ data: { data: [] } })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'disa.recon.button' }))
+    const box = await screen.findByTestId('disa-recon')
+    expect(box.textContent).toContain('disa.recon.unbalanced')
+    expect(screen.getByTestId(`recon-${YEAR}-06`).textContent).toContain('4200000 FCFA')
+    expect(screen.getByTestId(`recon-${YEAR}-06`).textContent).toContain('disa.recon.status.gap')
+    expect(screen.getByTestId(`recon-${YEAR}-07`).textContent).toContain('disa.recon.overlap')
+    expect(box.textContent).toContain('disa.recon.legacy')
+  })
+})

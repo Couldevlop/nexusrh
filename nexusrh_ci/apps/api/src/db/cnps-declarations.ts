@@ -55,10 +55,25 @@ export function disaLifecycleStatements(schemaName: string): string[] {
   ]
 }
 
+/**
+ * P1-2 — cumuls mensuels (bulletins, brut, assiettes AM/PF/AT et retraite,
+ * cotisations) écrits à la génération d'une déclaration périodique et de la
+ * DISA : base du rapprochement DISA ↔ déclarations. NULL = ligne générée
+ * avant cette colonne (rapprochée à la maille de la déclaration).
+ */
+export function cnpsMonthlyTotalsStatements(schemaName: string): string[] {
+  const s = `"${schemaName}"`
+  return [
+    `ALTER TABLE ${s}.cnps_declarations ADD COLUMN IF NOT EXISTS monthly_totals jsonb`,
+    `ALTER TABLE ${s}.disa_records ADD COLUMN IF NOT EXISTS monthly_totals jsonb`,
+  ]
+}
+
 /** Toutes les migrations du module, dans l'ordre d'application. */
 export function cnpsDeclarationStatements(schemaName: string): string[] {
   return [
     ...cnpsNniPurgeStatements(schemaName),
     ...disaLifecycleStatements(schemaName),
+    ...cnpsMonthlyTotalsStatements(schemaName),
   ]
 }

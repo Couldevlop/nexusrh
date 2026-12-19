@@ -253,6 +253,34 @@
       "confirmNo": "Cancel",
       "filedOk": "DISA {{year}} marked as filed.",
       "fileError": "Unable to mark the DISA as filed."
+    },
+    "recon": {
+      "button": "Reconcile with declarations",
+      "error": "Reconciliation failed.",
+      "balanced": "The DISA and the periodic declarations match on every comparable month.",
+      "unbalanced": "Gaps between the DISA and the periodic declarations (gross: {{gap}}) — to settle before filing.",
+      "sourceDisa": "DISA side: totals of the generated DISA.",
+      "sourcePayslips": "DISA side: no DISA generated for this year, totals recomputed from closed payslips.",
+      "overlap": "declared both monthly and quarterly (monthly used)",
+      "legacy": "Older declaration ({{months}}) compared as a whole: gross gap {{gross}}, contributions {{contributions}} (bases not available).",
+      "legacyPartial": "Older declaration ({{months}}) partly covered by a monthly declaration: not compared.",
+      "col": {
+        "month": "Month",
+        "disaGross": "DISA gross",
+        "declaredGross": "Declared gross",
+        "gapGross": "Gross gap",
+        "gapAmPfAt": "AM/PF/AT gap",
+        "gapRetraite": "Pension gap",
+        "gapCotisations": "Contributions gap",
+        "status": "Status"
+      },
+      "status": {
+        "ok": "Matching",
+        "gap": "Gap",
+        "missing": "Not declared",
+        "legacy": "Older declaration",
+        "empty": "No payslip"
+      }
     }
   }
 }
