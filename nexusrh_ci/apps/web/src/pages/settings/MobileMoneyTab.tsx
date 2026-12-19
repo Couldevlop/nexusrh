@@ -87,7 +87,7 @@ function ProviderCard({ cfg, qc, encryptionAvailable }: { cfg: ProviderConfig; q
     },
     onSuccess: () => {
       setSaved(true); setApiKey(''); setWebhookSecret(''); setSubscriptionKey(''); setMerchantKey('')
-      qc.invalidateQueries({ queryKey: ['mm-config'] })
+      void qc.invalidateQueries({ queryKey: ['mm-config'] })
       setTimeout(() => setSaved(false), 2500)
     },
   })

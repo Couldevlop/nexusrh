@@ -41,7 +41,7 @@ export default function ResetPasswordPage() {
         token, newPassword: data.newPassword,
       })
       setDone(true)
-      setTimeout(() => navigate('/login', { replace: true }), 3500)
+      setTimeout(() => { void navigate('/login', { replace: true }) }, 3500)
     } catch (err: unknown) {
       const e = err as { response?: { status?: number; data?: { error?: string } } }
       const status = e.response?.status

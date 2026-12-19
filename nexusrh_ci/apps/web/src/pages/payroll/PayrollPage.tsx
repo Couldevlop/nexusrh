@@ -93,7 +93,7 @@ export default function PayrollPage() {
         }),
         month,
       })
-      queryClient.invalidateQueries({ queryKey: ['payroll-periods'] })
+      void queryClient.invalidateQueries({ queryKey: ['payroll-periods'] })
     },
   })
 

@@ -101,7 +101,7 @@ export default function RafVariablesSheet({ periodId, onSubmitted }: { periodId:
     setDrafts(next)
   }, [sheet])
 
-  const refresh = () => qc.invalidateQueries({ queryKey })
+  const refresh = () => { void qc.invalidateQueries({ queryKey }) }
 
   const saveMut = useMutation({
     mutationFn: ({ employeeId, values }: { employeeId: string; values: Record<string, number> }) =>

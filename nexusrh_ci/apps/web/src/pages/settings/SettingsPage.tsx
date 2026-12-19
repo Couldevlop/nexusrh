@@ -257,7 +257,7 @@ function LegislationTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     mutationFn: (countryCode: string) => api.put('/settings/legislation', { countryCode }),
     onSuccess: () => {
       setSaved(true); setCountry(null)
-      qc.invalidateQueries({ queryKey: ['settings-legislation'] })
+      void qc.invalidateQueries({ queryKey: ['settings-legislation'] })
       setTimeout(() => setSaved(false), 2500)
     },
   })
@@ -423,7 +423,7 @@ function AiTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     mutationFn: (payload: Record<string, unknown>) => api.put('/settings/ai', payload),
     onSuccess: () => {
       setSaved(true); setForm({})
-      qc.invalidateQueries({ queryKey: ['settings-ai'] })
+      void qc.invalidateQueries({ queryKey: ['settings-ai'] })
       setTimeout(() => setSaved(false), 2500)
     },
   })
@@ -539,7 +539,7 @@ function InterviewSimTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     mutationFn: (payload: Record<string, unknown>) => api.put('/interview-sim/config', payload),
     onSuccess: () => {
       setSaved(true); setForm({})
-      qc.invalidateQueries({ queryKey: ['settings-interview-sim'] })
+      void qc.invalidateQueries({ queryKey: ['settings-interview-sim'] })
       setTimeout(() => setSaved(false), 2500)
     },
   })
@@ -631,9 +631,9 @@ function GeneralTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
   const update = useMutation({
     mutationFn: (d: Partial<TenantSettings>) => api.patch('/settings/tenant', d),
     onSuccess: (_res, vars) => {
-      qc.invalidateQueries({ queryKey: ['settings-tenant'] })
+      void qc.invalidateQueries({ queryKey: ['settings-tenant'] })
       // Options du contrat signé (menu « Mon contrat », dépôt manager)
-      qc.invalidateQueries({ queryKey: ['contracts', 'signed', 'settings'] })
+      void qc.invalidateQueries({ queryKey: ['contracts', 'signed', 'settings'] })
       // Reflète immédiatement l'apparence/le nom dans l'UI (thème + sidebar)
       // sans nécessiter une reconnexion (le bug : la couleur ne changeait pas).
       const patch: Partial<TenantConfig> = {}
@@ -852,7 +852,7 @@ function EmailSmtpCard() {
   const [form, setForm] = useState<Partial<{ smtpHost: string; smtpPort: number; smtpSecure: boolean; smtpUser: string; smtpPassword: string }>>({})
   const save = useMutation({
     mutationFn: (d: typeof form) => api.put('/settings/email', d),
-    onSuccess: () => { setForm({}); refetch() },
+    onSuccess: () => { setForm({}); void refetch() },
   })
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null)
   const test = useMutation({
@@ -1355,11 +1355,11 @@ function DepartmentsTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
 
   const create = useMutation({
     mutationFn: (d: typeof form) => api.post('/settings/departments', d),
-    onSuccess: () => { setShowNew(false); setForm({ name: '', code: '' }); qc.invalidateQueries({ queryKey: ['settings-departments'] }) },
+    onSuccess: () => { setShowNew(false); setForm({ name: '', code: '' }); void qc.invalidateQueries({ queryKey: ['settings-departments'] }) },
   })
   const update = useMutation({
     mutationFn: ({ id, ...d }: { id: string; name: string; code: string }) => api.patch(`/settings/departments/${id}`, d),
-    onSuccess: () => { setEditing(null); qc.invalidateQueries({ queryKey: ['settings-departments'] }) },
+    onSuccess: () => { setEditing(null); void qc.invalidateQueries({ queryKey: ['settings-departments'] }) },
   })
   const remove = useMutation({
     mutationFn: (id: string) => api.delete(`/settings/departments/${id}`),
@@ -1465,7 +1465,7 @@ function AbsenceTypesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     mutationFn: (d: typeof form) => api.post('/settings/absence-types', {
       ...d, max_days_per_year: d.max_days_per_year ? parseInt(d.max_days_per_year) : null
     }),
-    onSuccess: () => { setShowNew(false); qc.invalidateQueries({ queryKey: ['settings-absence-types'] }) },
+    onSuccess: () => { setShowNew(false); void qc.invalidateQueries({ queryKey: ['settings-absence-types'] }) },
   })
   const toggleActive = useMutation({
     mutationFn: ({ id, is_active }: { id: string; is_active: boolean }) =>
@@ -1606,7 +1606,7 @@ function PayrollRulesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     mutationFn: (d: typeof form) => api.post('/settings/payroll-rules', {
       ...d, rate: d.rate ? parseFloat(d.rate) : null
     }),
-    onSuccess: () => { setShowNew(false); qc.invalidateQueries({ queryKey: ['settings-payroll-rules'] }) },
+    onSuccess: () => { setShowNew(false); void qc.invalidateQueries({ queryKey: ['settings-payroll-rules'] }) },
   })
   const toggleActive = useMutation({
     mutationFn: ({ id, is_active }: { id: string; is_active: boolean }) =>
@@ -1863,7 +1863,7 @@ function LegalEntitiesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     onSuccess: () => {
       setShowModal(false)
       setEditingId(null)
-      qc.invalidateQueries({ queryKey: ['settings-legal-entities'] })
+      void qc.invalidateQueries({ queryKey: ['settings-legal-entities'] })
     },
     onError: (e: { response?: { data?: { error?: string } } }) => void alertDialog({ message: e.response?.data?.error ?? t('error') }),
   })
@@ -2847,7 +2847,7 @@ function WorkflowTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     ),
     onSuccess: () => {
       setLocalLevels({}); setLocalCircuit({}); setLocalValidators(null)
-      qc.invalidateQueries({ queryKey: ['settings-workflow'] })
+      void qc.invalidateQueries({ queryKey: ['settings-workflow'] })
     },
   })
   const saveError = (save.error as { response?: { data?: { error?: string } } } | null)?.response?.data?.error

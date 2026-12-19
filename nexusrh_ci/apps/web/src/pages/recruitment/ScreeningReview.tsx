@@ -52,6 +52,18 @@ interface Counters {
   byRule: Array<{ rule: string; count: number }>
 }
 
+/**
+ * Réponse de pré-qualification (JSON libre) → texte affiché. Mêmes rendus que
+ * `String()` pour les primitives et les listes de primitives (« a,b ») ; un
+ * objet est sérialisé au lieu d'afficher « [object Object] ».
+ */
+function answerText(a: unknown): string {
+  if (typeof a === 'string') return a
+  if (typeof a === 'number' || typeof a === 'boolean' || typeof a === 'bigint') return String(a)
+  if (Array.isArray(a)) return a.map(answerText).join(',')
+  return JSON.stringify(a) ?? ''
+}
+
 export default function ScreeningReview({ jobId }: { jobId: string }) {
   const { t } = useTranslation('recruitment')
   const queryClient = useQueryClient()
@@ -83,9 +95,9 @@ export default function ScreeningReview({ jobId }: { jobId: string }) {
       api.patch(`/recruitment/applications/${current!.id}/screening-decision`,
         { decision, ...(motif ? { reason: motif } : {}) }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['screening-queue', jobId] })
-      queryClient.invalidateQueries({ queryKey: ['screening-counters', jobId] })
-      queryClient.invalidateQueries({ queryKey: ['applications'] })
+      void queryClient.invalidateQueries({ queryKey: ['screening-queue', jobId] })
+      void queryClient.invalidateQueries({ queryKey: ['screening-counters', jobId] })
+      void queryClient.invalidateQueries({ queryKey: ['applications'] })
       setIndex(i => Math.max(0, Math.min(i, items.length - 2)))
     },
     onError: (err: { response?: { data?: { error?: string } } }) => {
@@ -242,7 +254,7 @@ export default function ScreeningReview({ jobId }: { jobId: string }) {
                           <dd className="shrink-0 font-medium">
                             {a === undefined || a === null || a === ''
                               ? <span className="italic text-muted-foreground">{t('screening.noAnswer')}</span>
-                              : typeof a === 'boolean' ? t(a ? 'screening.yes' : 'screening.no') : String(a)}
+                              : typeof a === 'boolean' ? t(a ? 'screening.yes' : 'screening.no') : answerText(a)}
                           </dd>
                         </div>
                       )

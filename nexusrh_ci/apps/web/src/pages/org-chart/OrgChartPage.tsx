@@ -169,7 +169,8 @@ export default function OrgChartPage() {
   })
 
   const active = tab === 'departments' ? deptQ : repQ
-  const roots = (active.data ?? []) as AnyNode[]
+  // Tableau mémoïsé : un `?? []` neuf à chaque rendu relançait les useMemo qui en dépendent.
+  const roots = useMemo(() => (active.data ?? []) as AnyNode[], [active.data])
   const isEmpty = !active.isLoading && !active.isError && roots.length === 0
 
   // Normalisation dept/employé → ViewNode.

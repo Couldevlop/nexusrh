@@ -120,7 +120,7 @@ export default function PayrollMultiSitesPage() {
     queryFn: () => api.get('/payroll-workflow/periods').then(r => r.data),
   })
 
-  const invalidate = () => { setErrorMsg(null); qc.invalidateQueries({ queryKey: ['wf-periods'] }) }
+  const invalidate = () => { setErrorMsg(null); void qc.invalidateQueries({ queryKey: ['wf-periods'] }) }
   const onError = (fallback: string) => (err: unknown) => setErrorMsg(apiError(err, fallback))
   const pendingText = (month: string, pw: PendingWith | null | undefined) => pw?.name
     ? t('close.pendingWithNamed', { month, name: pw.name, fn: pw.functionLabel ?? '' })
@@ -143,7 +143,7 @@ export default function PayrollMultiSitesPage() {
         .then(r => ({ month: p.month, pendingWith: (r.data as { pendingWith?: PendingWith | null }).pendingWith ?? null })),
     onSuccess: ({ month: m, pendingWith }) => {
       invalidate()
-      qc.invalidateQueries({ queryKey: ['approvals-pending'] })
+      void qc.invalidateQueries({ queryKey: ['approvals-pending'] })
       setNotice(`${t('multiSites.consolidatedNotice', { month: m })} ${pendingText(m, pendingWith)}.`)
     },
     onError: onError(t('multiSites.errors.consolidate')),

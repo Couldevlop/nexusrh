@@ -41,7 +41,7 @@ export default function SagePage() {
       if (!cfg) return
       await api.put('/sage/config', { enabled: cfg.enabled, separator: cfg.separator, includeHeader: cfg.include_header, matriculeSource: cfg.matricule_source })
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['sage', 'config'] }); setFlash({ ok: true, msg: t('saved') }) },
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['sage', 'config'] }); setFlash({ ok: true, msg: t('saved') }) },
     onError: () => setFlash({ ok: false, msg: t('saveError') }),
   })
 

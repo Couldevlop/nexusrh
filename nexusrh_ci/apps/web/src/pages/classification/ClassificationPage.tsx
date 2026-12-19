@@ -59,7 +59,7 @@ export default function ClassificationPage() {
   }
   const saveLevel = useMutation({
     mutationFn: async () => { await api.put(`/classification/levels/${editLevel}`, draft) },
-    onSuccess: () => { setEditLevel(null); setDraft(null); qc.invalidateQueries({ queryKey: ['classification', 'levels'] }) },
+    onSuccess: () => { setEditLevel(null); setDraft(null); void qc.invalidateQueries({ queryKey: ['classification', 'levels'] }) },
   })
   const toggleRole = (r: string) => setDraft((d) => d ? { ...d, allowedRoles: d.allowedRoles.includes(r) ? d.allowedRoles.filter((x) => x !== r) : [...d.allowedRoles, r] } : d)
 
@@ -68,7 +68,7 @@ export default function ClassificationPage() {
   const [form, setForm] = useState({ categoryKey: '', label: '', level: 2, examples: '' })
   const createCat = useMutation({
     mutationFn: async () => { await api.post('/classification/categories', { categoryKey: form.categoryKey, label: form.label, level: form.level, examples: form.examples || undefined }) },
-    onSuccess: () => { setShowForm(false); setForm({ categoryKey: '', label: '', level: 2, examples: '' }); qc.invalidateQueries({ queryKey: ['classification', 'categories'] }) },
+    onSuccess: () => { setShowForm(false); setForm({ categoryKey: '', label: '', level: 2, examples: '' }); void qc.invalidateQueries({ queryKey: ['classification', 'categories'] }) },
   })
   const patchCat = useMutation({
     mutationFn: async ({ id, level }: { id: string; level: number }) => { await api.patch(`/classification/categories/${id}`, { level }) },

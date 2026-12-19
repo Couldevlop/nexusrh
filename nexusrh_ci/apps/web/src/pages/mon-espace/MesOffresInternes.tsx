@@ -68,7 +68,7 @@ export default function MesOffresInternes() {
       setSelected(null)
       setCoverLetter('')
       setPhone('')
-      queryClient.invalidateQueries({ queryKey: ['internal-jobs'] })
+      void queryClient.invalidateQueries({ queryKey: ['internal-jobs'] })
     },
     onError: (err: unknown) => {
       const msg = (err as { response?: { data?: { error?: string } } })?.response?.data?.error

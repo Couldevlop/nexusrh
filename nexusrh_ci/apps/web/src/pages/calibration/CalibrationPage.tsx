@@ -54,8 +54,8 @@ export default function CalibrationPage() {
   })
 
   const refresh = () => {
-    qc.invalidateQueries({ queryKey: ['calibration', 'sessions'] })
-    if (open) qc.invalidateQueries({ queryKey: ['calibration', 'session', open] })
+    void qc.invalidateQueries({ queryKey: ['calibration', 'sessions'] })
+    if (open) void qc.invalidateQueries({ queryKey: ['calibration', 'session', open] })
   }
   const createSession = useMutation({
     mutationFn: async () => { await api.post('/calibration/sessions', { title: form.title, sessionDate: form.sessionDate || undefined, scope: form.scope || undefined }) },

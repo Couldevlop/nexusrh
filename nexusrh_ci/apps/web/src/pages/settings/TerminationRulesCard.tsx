@@ -72,7 +72,7 @@ export default function TerminationRulesCard({ qc }: { qc: QueryClient }) {
     mutationFn: (rules: TerminationRules | null) => api.put('/settings/termination-rules', { rules }),
     onSuccess: () => {
       setDraft(null)
-      qc.invalidateQueries({ queryKey: ['settings-termination-rules'] })
+      void qc.invalidateQueries({ queryKey: ['settings-termination-rules'] })
     },
   })
 

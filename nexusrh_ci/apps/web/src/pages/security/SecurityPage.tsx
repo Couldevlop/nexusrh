@@ -60,7 +60,7 @@ export default function SecurityPage() {
         jitProvisioning: sso.jitProvisioning, groupMappings: sso.groupMappings.filter((m) => m.group.trim()),
       })
     },
-    onSuccess: () => { setSsoSecret(''); qc.invalidateQueries({ queryKey: ['security', 'sso'] }); setFlash({ ok: true, msg: t('saved') }) },
+    onSuccess: () => { setSsoSecret(''); void qc.invalidateQueries({ queryKey: ['security', 'sso'] }); setFlash({ ok: true, msg: t('saved') }) },
     onError: () => setFlash({ ok: false, msg: t('saveError') }),
   })
   const testSso = useMutation({
@@ -82,7 +82,7 @@ export default function SecurityPage() {
         format: siem.format, secret: siemSecret || undefined, categories: siem.categories,
       })
     },
-    onSuccess: () => { setSiemSecret(''); qc.invalidateQueries({ queryKey: ['security', 'siem'] }); setFlash({ ok: true, msg: t('saved') }) },
+    onSuccess: () => { setSiemSecret(''); void qc.invalidateQueries({ queryKey: ['security', 'siem'] }); setFlash({ ok: true, msg: t('saved') }) },
     onError: () => setFlash({ ok: false, msg: t('saveError') }),
   })
   const testSiem = useMutation({

@@ -83,7 +83,7 @@ export default function MfaEnrollmentPage() {
         /* quota / navigation privée — le message de succès est simplement perdu */
       }
       logout()
-      navigate('/login', { replace: true })
+      void navigate('/login', { replace: true })
     },
     onError: (err: unknown) => {
       const e = err as { response?: { status?: number; data?: { error?: string } } }
@@ -309,7 +309,7 @@ export default function MfaEnrollmentPage() {
             s'il ne parvient pas à enrôler sa MFA (incident prod du 2026-07-20). */}
         <button
           type="button"
-          onClick={() => { logout(); navigate('/login', { replace: true }) }}
+          onClick={() => { logout(); void navigate('/login', { replace: true }) }}
           className="mt-6 w-full text-center text-sm text-gray-500 underline-offset-4 transition hover:text-gray-700 hover:underline"
         >
           {t('mfaEnroll.signOut')}

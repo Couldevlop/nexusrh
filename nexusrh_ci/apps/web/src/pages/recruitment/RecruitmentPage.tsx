@@ -280,7 +280,7 @@ export default function RecruitmentPage() {
     onSuccess: () => {
       setShowNewJob(false)
       setNewJob(EMPTY_FORM)
-      queryClient.invalidateQueries({ queryKey: ['recruitment-jobs'] })
+      void queryClient.invalidateQueries({ queryKey: ['recruitment-jobs'] })
     },
   })
 
@@ -317,8 +317,8 @@ export default function RecruitmentPage() {
   const createApplication = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.post('/recruitment/applications', body),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['recruitment-applications'] })
-      queryClient.invalidateQueries({ queryKey: ['recruitment-jobs'] })
+      void queryClient.invalidateQueries({ queryKey: ['recruitment-applications'] })
+      void queryClient.invalidateQueries({ queryKey: ['recruitment-jobs'] })
       setAddCandidateJob(null)
     },
   })
@@ -352,15 +352,15 @@ export default function RecruitmentPage() {
       api.patch(`/recruitment/applications/${id}/stage`, body)
         .then(r => r.data as { data: Application; hire?: HireOutcome }),
     onSuccess: (data, variables) => {
-      queryClient.invalidateQueries({ queryKey: ['recruitment-applications'] })
+      void queryClient.invalidateQueries({ queryKey: ['recruitment-applications'] })
       // Si le nouveau stage est hired/rejected, l'historique IA évolue
       if (variables.stage === 'hired' || variables.stage === 'rejected') {
-        queryClient.invalidateQueries({ queryKey: ['recruitment-decisions-history'] })
+        void queryClient.invalidateQueries({ queryKey: ['recruitment-decisions-history'] })
       }
       if (data.hire) {
         // Fiche employé + parcours d'intégration créés côté serveur.
-        queryClient.invalidateQueries({ queryKey: ['employees'] })
-        queryClient.invalidateQueries({ queryKey: ['onboarding-journeys'] })
+        void queryClient.invalidateQueries({ queryKey: ['employees'] })
+        void queryClient.invalidateQueries({ queryKey: ['onboarding-journeys'] })
         const target = hireTarget ?? applications.find(a => a.id === variables.id) ?? null
         setHireNotice({ ...data.hire, name: target ? `${target.first_name} ${target.last_name}` : '' })
       }
@@ -444,8 +444,8 @@ export default function RecruitmentPage() {
         message?: string
       }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['recruitment-applications'] })
-      queryClient.invalidateQueries({ queryKey: ['recruitment-jobs'] })
+      void queryClient.invalidateQueries({ queryKey: ['recruitment-applications'] })
+      void queryClient.invalidateQueries({ queryKey: ['recruitment-jobs'] })
     },
   })
 
@@ -1329,8 +1329,8 @@ export default function RecruitmentPage() {
           jobs={jobs}
           aiCaps={aiCaps ?? { claude: false, mistral: false }}
           onTransferred={() => {
-            queryClient.invalidateQueries({ queryKey: ['recruitment-applications'] })
-            queryClient.invalidateQueries({ queryKey: ['recruitment-jobs'] })
+            void queryClient.invalidateQueries({ queryKey: ['recruitment-applications'] })
+            void queryClient.invalidateQueries({ queryKey: ['recruitment-jobs'] })
           }}
           onGoToKanban={(jobIdToSelect) => {
             const job = jobs.find(j => j.id === jobIdToSelect) ?? null
@@ -2909,7 +2909,8 @@ function SourcingTab({ jobs, aiCaps, onTransferred, onGoToKanban }: {
                     state: row.transferred_to_application_id
                       ? 'transferred'
                       : transferringId === row.id ? 'transferring' : 'pending',
-                    onTransfer: () => transferOne(row.id),
+                    // transferOne capte toutes ses erreurs (message affiché) : rien à rejeter.
+                    onTransfer: () => { void transferOne(row.id) },
                   }}
                 />
               ))}
@@ -3910,7 +3911,7 @@ function ScreeningCriteriaPanel({ jobId }: { jobId: string }) {
     },
     onSuccess: () => {
       setSaved(true)
-      queryClient.invalidateQueries({ queryKey: ['screening-criteria', jobId] })
+      void queryClient.invalidateQueries({ queryKey: ['screening-criteria', jobId] })
       setTimeout(() => setSaved(false), 2500)
     },
   })
