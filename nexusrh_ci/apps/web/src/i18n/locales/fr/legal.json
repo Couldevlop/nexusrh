@@ -1,7 +1,7 @@
 {
   "backHome": "Retour à l'accueil",
   "updated": "Dernière mise à jour",
-  "updatedValue": "24 août 2026",
+  "updatedValue": "19 décembre 2026",
   "disclaimer": "Ce document constitue la base contractuelle et informative du service. Il est destiné à être revu par le conseil juridique de l'éditeur avant toute évolution majeure de la plateforme.",
   "docs": {
     "notice": {
@@ -17,7 +17,7 @@
       },
       "s3": {
         "h": "Hébergement",
-        "p": "Le service est proposé en deux modes. En SaaS, il est hébergé sur une infrastructure sous contrôle de l'éditeur, avec chiffrement des échanges en HTTPS. En on-premise, il est installé sur les serveurs du client ou dans le datacenter de son choix : les données restent dans son infrastructure, dans le pays de son choix."
+        "p": "Le service est proposé en deux modes. En SaaS, il est hébergé par Hetzner Online GmbH (siège social : Industriestr. 25, 91710 Gunzenhausen, Allemagne ; registre du commerce d'Ansbach, HRB 6089), sous-traitant de l'éditeur, dans un centre de données situé dans l'Union européenne, avec chiffrement des échanges en HTTPS. Cet hébergement hors de l'espace CEDEAO constitue un transfert de données soumis à l'autorisation préalable de l'ARTCI : voir la politique de confidentialité, section « Hébergement et transferts hors CEDEAO ». En on-premise, il est installé sur les serveurs du client ou dans le datacenter de son choix : les données restent dans son infrastructure, dans le pays de son choix."
       },
       "s4": {
         "h": "Propriété intellectuelle",
@@ -47,7 +47,7 @@
       },
       "s3": {
         "h": "Finalités et bases légales",
-        "p": "Ces données servent exclusivement à répondre à votre demande commerciale et à organiser la démonstration : la base est votre démarche préalable et l'intérêt légitime de l'éditeur à y donner suite. Elles ne sont ni revendues, ni cédées, ni utilisées à des fins publicitaires, ni transmises à des tiers en dehors des prestataires techniques strictement nécessaires à l'acheminement du courriel."
+        "p": "Ces données servent exclusivement à répondre à votre demande commerciale et à organiser la démonstration : la base est votre démarche préalable et l'intérêt légitime de l'éditeur à y donner suite. Elles ne sont ni revendues, ni cédées, ni utilisées à des fins publicitaires, ni transmises à des tiers en dehors des prestataires techniques strictement nécessaires au service : l'hébergeur (voir « Hébergement et transferts hors CEDEAO ») et l'acheminement du courriel."
       },
       "s4": {
         "h": "Durées de conservation",
@@ -56,6 +56,10 @@
       "s5": {
         "h": "Sécurité",
         "p": "Les échanges sont chiffrés en HTTPS. Les données de chaque entreprise cliente sont isolées dans un schéma de base de données distinct. Les informations les plus sensibles — identifiants nationaux, coordonnées bancaires, secrets de connexion — sont chiffrées au repos. L'accès est soumis à une authentification renforcée et à un contrôle des droits vérifié côté serveur. Chaque consultation, modification et export est journalisé."
+      },
+      "s8": {
+        "h": "Hébergement et transferts hors CEDEAO",
+        "p": "Les données de ce site et de la plateforme SaaS sont hébergées par Hetzner Online GmbH (Industriestr. 25, 91710 Gunzenhausen, Allemagne), sous-traitant d'OpenLab Consulting, dans un centre de données situé dans l'Union européenne, où s'applique le Règlement général sur la protection des données. L'Union européenne étant hors de l'espace CEDEAO, cet hébergement constitue un transfert de données vers un pays tiers au sens de la loi n° 2013-450 : il est soumis à l'autorisation préalable de l'ARTCI (articles 7 et 26). Il appartient au responsable du traitement de la demander : OpenLab Consulting pour les données de ce site, l'entreprise cliente pour les données de sa plateforme, avec l'assistance de l'éditeur. Garanties mises en œuvre : chiffrement des échanges (HTTPS), chiffrement au repos des identifiants nationaux et des coordonnées bancaires, isolement des données de chaque client, authentification renforcée et journalisation des accès. Selon les fonctions activées par l'entreprise cliente, d'autres prestataires techniques peuvent recevoir des données (messagerie électronique, assistant d'intelligence artificielle) ; leurs transferts hors CEDEAO relèvent du même régime d'autorisation."
       },
       "s6": {
         "h": "Vos droits",
