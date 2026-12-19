@@ -45,7 +45,8 @@ import {
 import { effectiveLeavePolicy, leavePolicySchema, parseLeavePolicy } from '../../services/paid-leave.service.js'
 import { loadEmployeeTenantContext } from '../../services/employee-tenant-context.service.js'
 import { MIN_RESPONSES_CEIL, MIN_RESPONSES_FLOOR, resolveMinResponses } from '../climate/climate.service.js'
-import { checkNewEmployeeManager, findApex, planImportHierarchy } from '../../services/employee-hierarchy.guard.js'
+import { activeSubordinates, checkNewEmployeeManager, findApex, planImportHierarchy } from '../../services/employee-hierarchy.guard.js'
+import { createsCycle } from '../../services/hierarchy.service.js'
 
 // OWASP A03 — patterns de validation stricts
 const UUID_RE        = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -2865,6 +2866,10 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             (await findApex(pool, schema)) !== null,
           )
           const idByEmail = new Map(existingRes.rows.map((r) => [r.email, r.id]))
+          // Carte salarié → responsable, tenue à jour ligne après ligne : une
+          // réimportation ne doit pas créer de boucle (A responsable de B puis
+          // B déclaré responsable de A).
+          const managerOf = new Map<string, string | null>(existingRes.rows.map((r) => [r.id, r.manager_id]))
           for (let i = 0; i < rows.length; i++) {
             const row = rows[i]!
             const email = get(row, 'email')
@@ -2875,6 +2880,16 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             const managerId = managerEmail ? idByEmail.get(managerEmail) ?? null : null
             if (managerEmail && !managerId) {
               errors.push(`Ligne ${i + 2} : responsable ${managerEmail} non importé (sa ligne a été refusée).`); skipped++; continue
+            }
+            const existingId = idByEmail.get(email.toLowerCase())
+            if (existingId && managerId && createsCycle(existingId, managerId, managerOf)) {
+              errors.push(`Ligne ${i + 2} : ${managerEmail} ne peut pas être le responsable de ${email} (il dépend déjà de lui : boucle hiérarchique).`); skipped++; continue
+            }
+            if (existingId && get(row, 'statut') === 'inactive') {
+              const team = await activeSubordinates(pool, schema, existingId)
+              if (team.length > 0) {
+                errors.push(`Ligne ${i + 2} : ${email} ne peut pas être désactivé, ${team.length} subordonné(s) actif(s) à réaffecter d'abord (${team.slice(0, 5).map((e) => e.name).join(', ')}).`); skipped++; continue
+              }
             }
             const deptName = get(row, 'departement')
             let deptId: string | null = null
@@ -2928,7 +2943,11 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
                 managerId,
               ])
               const newId = (ins.rows[0] as { id?: string } | undefined)?.id
-              if (newId) idByEmail.set(email.toLowerCase(), newId)
+              if (newId) {
+                idByEmail.set(email.toLowerCase(), newId)
+                if (managerId) managerOf.set(newId, managerId)
+                else if (!managerOf.has(newId)) managerOf.set(newId, null)
+              }
               inserted++
             } catch (e) { errors.push(`Ligne ${i + 2} (${email}): ${(e as Error).message}`); skipped++ }
           }

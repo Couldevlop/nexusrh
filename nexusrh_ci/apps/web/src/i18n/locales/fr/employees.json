@@ -28,7 +28,6 @@
       "familySituation": "Situation familiale",
       "familySituationHint": "(détermine le nombre de parts ITS et la réduction pour charges de famille)"
     },
-    "noManager": "— Aucun —",
     "fields": {
       "firstName": "Prénom *",
       "lastName": "Nom *",

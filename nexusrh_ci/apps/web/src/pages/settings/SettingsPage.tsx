@@ -941,7 +941,7 @@ function EmailSmtpCard() {
 }
 
 // ── Tab: Utilisateurs ─────────────────────────────────────────────────────────
-const EMPTY_USER_FORM = { email: '', first_name: '', last_name: '', role: 'employee', department_id: '', employee_id: '', is_active: true }
+const EMPTY_USER_FORM = { email: '', first_name: '', last_name: '', role: 'employee', department_id: '', manager_id: '', employee_id: '', is_active: true }
 
 // Exporté pour les tests de composant (users-tab.test.tsx).
 export function UsersTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
@@ -960,6 +960,11 @@ export function UsersTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
   })
   const users = data?.data ?? []
   const depts = deptsData?.data ?? []
+  const { data: managerData } = useQuery<{ data: Array<{ id: string; first_name: string; last_name: string; job_title: string | null }> }>({
+    queryKey: ['employee-manager-options'],
+    queryFn: () => api.get('/employees/manager-options').then(r => r.data).catch(() => ({ data: [] })),
+  })
+  const managerOptions = managerData?.data ?? []
 
   const [resetResult, setResetResult] = useState<{ name: string; pwd: string; emailSent: boolean } | null>(null)
   const [copied, setCopied] = useState(false)
@@ -969,6 +974,9 @@ export function UsersTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
   const create = useMutation({
     mutationFn: (d: typeof form) => api.post('/settings/users', {
       ...d, department_id: d.department_id || undefined, employee_id: d.employee_id || undefined,
+      // Responsable de la fiche squelette (créée seulement avec un département
+      // et sans fiche liée) — obligatoire côté API sauf pour le sommet.
+      manager_id: d.department_id && !d.employee_id && d.manager_id ? d.manager_id : undefined,
     }),
     onSuccess: (res) => {
       setTempPwd({ pwd: res.data.tempPassword, emailSent: !!res.data.emailSent })
@@ -1307,6 +1315,19 @@ export function UsersTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
                       <p className="mt-1 text-xs text-muted-foreground">{t('users.form.noDepartmentsHint')}</p>
                     )}
                   </div>
+                  {form.department_id && !form.employee_id && (
+                    <div>
+                      <label className="text-xs font-medium text-muted-foreground">{t('users.form.manager')}</label>
+                      <select value={form.manager_id} onChange={e => setForm(p => ({ ...p, manager_id: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none">
+                        <option value="">{t('users.form.chooseManager')}</option>
+                        {managerOptions.map(m => (
+                          <option key={m.id} value={m.id}>{m.last_name} {m.first_name}{m.job_title ? ` — ${m.job_title}` : ''}</option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-xs text-muted-foreground">{t('users.form.managerHelp')}</p>
+                    </div>
+                  )}
                   <div>
                     <label className="text-xs font-medium text-muted-foreground">{t('users.form.status')}</label>
                     <select value={form.is_active ? 'true' : 'false'} onChange={e => setForm(p => ({ ...p, is_active: e.target.value === 'true' }))}

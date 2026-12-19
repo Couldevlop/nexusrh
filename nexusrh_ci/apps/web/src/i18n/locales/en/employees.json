@@ -28,7 +28,6 @@
       "familySituation": "Family situation",
       "familySituationHint": "(sets the number of ITS shares and the family-charges tax reduction)"
     },
-    "noManager": "— None —",
     "fields": {
       "firstName": "First name *",
       "lastName": "Last name *",
