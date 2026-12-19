@@ -19,7 +19,8 @@
     "grossPayroll": "Gross payroll",
     "totalEmployeeCnps": "Total employee CNPS",
     "totalEmployerCnps": "Total employer CNPS",
-    "totalIts": "Total ITS"
+    "totalIts": "Total ITS",
+    "closedOnly": "Closed payroll periods only. Months not closed excluded: {{months}}."
   },
   "validator": {
     "title": "Pre-DSN validator",
@@ -46,7 +47,12 @@
     "moreEmployees": "+ {{count}} more employee(s) to fix",
     "warnings": "Warnings ({{count}})",
     "generateSuccess": "Declaration generated successfully.",
-    "generateError": "Generation error"
+    "generateError": "Generation error",
+    "closure": {
+      "none": "No month of the period is closed ({{months}}): generation is refused. Close the payroll first — only payslips from closed periods are declared.",
+      "partial": "{{closed}}/{{total}} month(s) closed. Payslips from months not closed ({{months}}) will be excluded from the declaration.",
+      "complete": "All months of the period are closed ({{total}}/{{total}})."
+    }
   },
   "declarations": {
     "title": "{{year}} declarations",

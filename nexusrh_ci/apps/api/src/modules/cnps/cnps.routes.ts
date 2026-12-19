@@ -16,6 +16,9 @@ import { resolvePayrollContext } from '../../services/payroll-context-resolver.j
 import { currencyLabel, type LegislationPack } from '../../services/legislation-packs.js'
 import { refuserExportSiClassifie, CATEGORIES } from '../../utils/classification-guard.js'
 import {
+  NO_CLOSED_PERIOD, closureMessage, periodClosure, quarterMonths,
+} from '../../services/cnps-period-closure.js'
+import {
   DISA_FORMAT, DISA_SLIPS_SQL, aggregateDisa, buildDisaCsv, buildDisaXlsx, isDisaFormat,
   type DisaSlipInput,
 } from '../../services/disa-export.js'
@@ -117,6 +120,17 @@ const generateDeclarationSchema = z.object({
   legalEntityId: z.string().regex(UUID_RE, 'UUID requis').optional(),
 }).strict().refine((d) => (d.quarter != null) !== (d.month != null), {
   message: 'Fournir soit "quarter" (trimestriel) soit "month" (mensuel), pas les deux ni aucun',
+  path: ['month'],
+})
+
+// Lecture de la clôture d'une période : mêmes règles que la génération.
+const closureQuerySchema = z.object({
+  year:          z.coerce.number().int().min(2000).max(2100),
+  quarter:       z.coerce.number().int().min(1).max(4).optional(),
+  month:         z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Format AAAA-MM attendu').optional(),
+  legalEntityId: z.string().regex(UUID_RE, 'UUID requis').optional(),
+}).strict().refine((d) => (d.quarter != null) !== (d.month != null), {
+  message: 'Fournir soit "quarter" soit "month"',
   path: ['month'],
 })
 
@@ -302,6 +316,7 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
         cnps_pf_pat: string; cnps_at_pat: string
         gross_salary: string; net_payable: string
         closed_slips: string
+        closed_months: string[] | null
         unclosed_months: string[] | null; unclosed_periods: string[] | null
       }>(
         `SELECT e.id AS employee_id, e.first_name, e.last_name,
@@ -316,6 +331,7 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
                 COALESCE(SUM(COALESCE(ps.gross_salary,0))      FILTER (WHERE ${CLOSED}), 0)::text AS gross_salary,
                 COALESCE(SUM(COALESCE(ps.net_payable,0))       FILTER (WHERE ${CLOSED}), 0)::text AS net_payable,
                 COUNT(*) FILTER (WHERE ${CLOSED})::text AS closed_slips,
+                ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE ${CLOSED}) AS closed_months,
                 ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE pp.status IS DISTINCT FROM 'closed') AS unclosed_months,
                 ARRAY_AGG(DISTINCT ps.period_id::text) FILTER (WHERE pp.status IS DISTINCT FROM 'closed') AS unclosed_periods
          FROM "${schema}".pay_slips ps
@@ -328,16 +344,24 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
 
       const unclosedMonthSet = new Set<string>()
       const unclosedPeriodSet = new Set<string>()
+      const closedMonthSet = new Set<string>()
       for (const r of slipsRes.rows) {
         for (const m of r.unclosed_months ?? []) unclosedMonthSet.add(m)
         for (const id of r.unclosed_periods ?? []) unclosedPeriodSet.add(id)
+        for (const m of r.closed_months ?? []) closedMonthSet.add(m)
       }
       const unclosedMonthsIgnored = [...unclosedMonthSet].sort()
       const unclosedPeriodsIgnored = unclosedPeriodSet.size
+      // Aucun mois clôturé : rien de définitif à déclarer → refus explicite
+      // (plutôt qu'une déclaration vide qu'on pourrait soumettre par erreur).
+      const closure = periodClosure(months, closedMonthSet, unclosedMonthSet)
+      if (!closure.anyClosed) {
+        return reply.status(409).send({ error: closureMessage(closure), code: NO_CLOSED_PERIOD, closure })
+      }
       // Salariés sans aucun bulletin clôturé sur la période : hors déclaration.
       const employees = normaliserNni(slipsRes.rows
         .filter((r) => parseInt(r.closed_slips ?? '0', 10) > 0)
-        .map(({ closed_slips: _c, unclosed_months: _m, unclosed_periods: _p, ...rest }) => rest))
+        .map(({ closed_slips: _c, closed_months: _cm, unclosed_months: _m, unclosed_periods: _p, ...rest }) => rest))
       // Habilitations : une déclaration est un document unique pour sa filiale ; elle ne
       // peut pas être produite par un RH restreint si elle agrège d'autres filiales.
       if (await countEmployeesOutOfScope(schema, employees.map(e => e.employee_id), await requestHrScope(request, 'e')) > 0) {
@@ -421,11 +445,54 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
           totalSalarial, totalPatronal, totalCotisations,
           totalMasseSalariale,
           // Bulletins de périodes non clôturées : écartés (non définitifs).
-          unclosedPeriodsIgnored, unclosedMonthsIgnored,
+          unclosedPeriodsIgnored, unclosedMonthsIgnored, closure,
           currency: 'XOF',
         },
         employees,
       })
+    },
+  })
+
+  // GET /cnps/declarations/closure — clôture des mois de la période à déclarer.
+  // Même source que la génération (bulletins × statut de leur période) : l'écran
+  // prévient AVANT « Générer » des mois non clôturés, qui seront exclus, et du
+  // refus 409 si aucun mois n'est clôturé.
+  fastify.get('/declarations/closure', {
+    preHandler: [fastify.authorize('admin', 'hr_manager', 'hr_officer')],
+    schema: { tags: ['cnps'], summary: 'Clôture des mois de la période déclarative (mois / trimestre)' },
+    handler: async (request, reply) => {
+      const parsed = closureQuerySchema.safeParse(request.query)
+      if (!parsed.success) {
+        return reply.status(400).send({
+          error: 'Paramètres invalides',
+          details: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        })
+      }
+      const { year, quarter, month, legalEntityId } = parsed.data
+      if (month && month.slice(0, 4) !== String(year)) {
+        return reply.status(400).send({ error: `month invalide (année ${year} attendue)` })
+      }
+      const months = month ? [month] : quarterMonths(year, quarter ?? 1)
+      const schema = request.user.schemaName
+      const params: unknown[] = [months]
+      let filter = ''
+      if (legalEntityId) { params.push(legalEntityId); filter = ` AND ps.legal_entity_id = $${params.length}` }
+      try {
+        const res = await rawPool.query<{ closed_months: string[] | null; unclosed_months: string[] | null }>(
+          `SELECT ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE pp.status = 'closed') AS closed_months,
+                  ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE pp.status IS DISTINCT FROM 'closed') AS unclosed_months
+             FROM "${schema}".pay_slips ps
+             LEFT JOIN "${schema}".pay_periods pp ON pp.id = ps.period_id
+            WHERE ps.month = ANY($1::text[])${filter}
+              AND ${await requestEmployeeScope(request, 'ps.employee_id')}`,
+          params,
+        )
+        const row = res.rows[0]
+        return reply.send({ data: periodClosure(months, row?.closed_months, row?.unclosed_months) })
+      } catch (err) {
+        fastify.log.error({ err: (err as Error).message }, '[cnps] declaration closure failed')
+        return reply.status(500).send({ error: 'Lecture de la clôture de la période impossible' })
+      }
     },
   })
 
@@ -954,17 +1021,24 @@ ${salaries}
         params.push(legalEntityId)
         entityFilter = ` AND ps.legal_entity_id = $${params.length}`
       }
+      // Comme la génération des déclarations et la DISA : seuls les bulletins
+      // des périodes CLÔTURÉES comptent. Les mois portant des bulletins non
+      // clôturés sont signalés (`unclosedMonths`), jamais additionnés.
+      const CLOSED = `pp.status = 'closed'`
       const res = await rawPool.query<{
         month: string
         gross: string; cnps_sal: string; cnps_pat: string; its: string; net: string
+        unclosed_slips?: string | null
       }>(
         `SELECT ps.month,
-                SUM(ps.gross_salary)::text AS gross,
-                SUM(ps.total_cnps_sal)::text AS cnps_sal,
-                SUM(ps.total_cnps_pat)::text AS cnps_pat,
-                SUM(ps.its)::text AS its,
-                SUM(ps.net_payable)::text AS net
+                COALESCE(SUM(ps.gross_salary)   FILTER (WHERE ${CLOSED}), 0)::text AS gross,
+                COALESCE(SUM(ps.total_cnps_sal) FILTER (WHERE ${CLOSED}), 0)::text AS cnps_sal,
+                COALESCE(SUM(ps.total_cnps_pat) FILTER (WHERE ${CLOSED}), 0)::text AS cnps_pat,
+                COALESCE(SUM(ps.its)            FILTER (WHERE ${CLOSED}), 0)::text AS its,
+                COALESCE(SUM(ps.net_payable)    FILTER (WHERE ${CLOSED}), 0)::text AS net,
+                COUNT(*) FILTER (WHERE pp.status IS DISTINCT FROM 'closed')::text AS unclosed_slips
          FROM "${schema}".pay_slips ps
+         LEFT JOIN "${schema}".pay_periods pp ON pp.id = ps.period_id
          WHERE ps.month LIKE $1
            AND ${civPayslipFilter(schema)}${entityFilter}
            AND ${await requestEmployeeScope(request, 'ps.employee_id')}
@@ -973,7 +1047,10 @@ ${salaries}
         params,
       )
 
-      const rows = res.rows
+      const unclosedMonths = res.rows
+        .filter((r) => parseInt(r.unclosed_slips ?? '0', 10) > 0)
+        .map((r) => r.month)
+      const rows = res.rows.map(({ unclosed_slips: _u, ...r }) => r)
       const totals = rows.reduce(
         (acc, r) => ({
           gross:   acc.gross   + parseInt(r.gross ?? '0'),
@@ -985,7 +1062,7 @@ ${salaries}
         { gross: 0, cnpsSal: 0, cnpsPat: 0, its: 0, net: 0 }
       )
 
-      return reply.send({ data: rows, totals, year: parseInt(year), currency: 'XOF' })
+      return reply.send({ data: rows, totals, unclosedMonths, closedOnly: true, year: parseInt(year), currency: 'XOF' })
     },
   })
 
@@ -1092,14 +1169,34 @@ ${salaries}
       // Habilitations : seuls les bulletins des salariés du périmètre sont contrôlés.
       slipFilter += ` AND ${await requestEmployeeScope(request, 'ps.employee_id')}`
 
-      // 3. Vérifier bulletins de la période existent
-      const slipCountRes = await rawPool.query<{ cnt: string }>(
-        `SELECT COUNT(*)::text AS cnt FROM "${schema}".pay_slips ps WHERE ps.month = ANY($1::text[])${slipFilter}`, slipParams
+      // 3. Bulletins de la période et clôture de leurs mois : seuls les
+      // bulletins des périodes CLÔTURÉES sont déclarés (comme la génération).
+      const slipCountRes = await rawPool.query<{
+        cnt: string; all_cnt?: string | null
+        closed_months?: string[] | null; unclosed_months?: string[] | null
+      }>(
+        `SELECT COUNT(*) FILTER (WHERE pp.status = 'closed')::text AS cnt,
+                COUNT(*)::text AS all_cnt,
+                ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE pp.status = 'closed') AS closed_months,
+                ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE pp.status IS DISTINCT FROM 'closed') AS unclosed_months
+           FROM "${schema}".pay_slips ps
+           LEFT JOIN "${schema}".pay_periods pp ON pp.id = ps.period_id
+          WHERE ps.month = ANY($1::text[])${slipFilter}`, slipParams
       )
-      const slipCount = parseInt(slipCountRes.rows[0]?.cnt ?? '0')
-      if (slipCount === 0) {
+      const slipRow = slipCountRes.rows[0]
+      const slipCount = parseInt(slipRow?.cnt ?? '0')
+      const allSlips = parseInt(slipRow?.all_cnt ?? slipRow?.cnt ?? '0')
+      const closure = periodClosure(months, slipRow?.closed_months, slipRow?.unclosed_months)
+      if (allSlips === 0) {
         errors.push({ code: 'NO_PAYSLIPS', severity: 'blocking', message: `Aucun bulletin de paie trouvé pour ${periodLabel}${entity ? ` (filiale « ${entity.name ?? ''} »)` : ''} — clôturez d'abord la paie` })
+      } else if (slipCount === 0) {
+        errors.push({ code: NO_CLOSED_PERIOD, severity: 'blocking', message: `Aucun mois de ${periodLabel} n'est clôturé — la déclaration ne retient que les bulletins des périodes clôturées` })
+      } else if (!closure.complete) {
+        const excluded = [...closure.openMonths, ...closure.partialMonths, ...closure.emptyMonths].sort()
+        warnings.push({ code: 'UNCLOSED_MONTHS', message: `${closure.closedMonths.length}/${closure.totalMonths} mois clôturé(s) — bulletins non clôturés exclus de la déclaration (${excluded.join(', ')})` })
       }
+      // Les contrôles suivants ne portent que sur ce qui sera déclaré.
+      slipFilter += ` AND EXISTS (SELECT 1 FROM "${schema}".pay_periods ppc WHERE ppc.id = ps.period_id AND ppc.status = 'closed')`
 
       // 4. Employés sans numéro CNPS avec bulletins sur la période
       const noCnpsRes = await rawPool.query<{ id: string; first_name: string; last_name: string }>(
@@ -1204,6 +1301,7 @@ ${salaries}
         smigReference: smig,
         legislationPackCode: pack.code,
         totalPayslips: totalEmps,
+        closure,
         errors,
         warnings,
         summary: {

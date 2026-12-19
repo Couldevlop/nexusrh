@@ -19,7 +19,8 @@
     "grossPayroll": "Masse salariale",
     "totalEmployeeCnps": "CNPS salarial total",
     "totalEmployerCnps": "CNPS patronal total",
-    "totalIts": "ITS total"
+    "totalIts": "ITS total",
+    "closedOnly": "Périodes de paie clôturées uniquement. Mois non clôturés exclus : {{months}}."
   },
   "validator": {
     "title": "Validateur pré-DSN",
@@ -46,7 +47,12 @@
     "moreEmployees": "+ {{count}} autre(s) employé(s) à corriger",
     "warnings": "Avertissements ({{count}})",
     "generateSuccess": "Déclaration générée avec succès.",
-    "generateError": "Erreur de génération"
+    "generateError": "Erreur de génération",
+    "closure": {
+      "none": "Aucun mois de la période n'est clôturé ({{months}}) : la génération est refusée. Clôturez d'abord la paie — seuls les bulletins des périodes clôturées sont déclarés.",
+      "partial": "{{closed}}/{{total}} mois clôturé(s). Les bulletins des mois non clôturés ({{months}}) seront exclus de la déclaration.",
+      "complete": "Tous les mois de la période sont clôturés ({{total}}/{{total}})."
+    }
   },
   "declarations": {
     "title": "Déclarations {{year}}",

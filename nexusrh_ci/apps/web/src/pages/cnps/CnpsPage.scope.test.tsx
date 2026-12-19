@@ -243,3 +243,42 @@ describe('CnpsPage — tenant mono-entité', () => {
     expect(summary[1]).toEqual({ params: { year: new Date().getFullYear() } })
   })
 })
+
+describe('CnpsPage — clôture de la période avant « Générer »', () => {
+  function setupClosure(closure: unknown) {
+    authState.tenantConfig = { hasSubsidiaries: false }
+    getMock.mockImplementation((url: string) => {
+      if (url === '/cnps/declarations/closure') return Promise.resolve({ data: { data: closure } })
+      if (url === '/cnps/summary') return Promise.resolve({ data: { data: [], totals: { gross: 1 }, unclosedMonths: ['2026-03'], year: 2026 } })
+      return Promise.resolve({ data: { data: [] } })
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    render(<QueryClientProvider client={qc}><CnpsPage /></QueryClientProvider>)
+  }
+  const base = { totalMonths: 3, partialMonths: [], complete: false }
+
+  it('aucun mois clôturé : alerte et « Générer » désactivé', async () => {
+    setupClosure({ ...base, closedMonths: [], openMonths: ['2026-01'], emptyMonths: ['2026-02', '2026-03'], anyClosed: false })
+    const alert = await screen.findByTestId('closure-warning')
+    expect(alert.textContent).toContain('validator.closure.none')
+    expect(alert.textContent).toContain('2026-01, 2026-02, 2026-03')
+    expect((screen.getByRole('button', { name: /validator.generateDeclaration/ }) as HTMLButtonElement).disabled).toBe(true)
+    const call = getMock.mock.calls.find(([url]) => url === '/cnps/declarations/closure')
+    expect((call?.[1] as { params: Record<string, unknown> }).params).toHaveProperty('quarter')
+  })
+
+  it('période partiellement clôturée : avertissement, « Générer » reste possible', async () => {
+    setupClosure({ ...base, closedMonths: ['2026-01', '2026-02'], openMonths: ['2026-03'], emptyMonths: [], anyClosed: true })
+    const warn = await screen.findByTestId('closure-warning')
+    expect(warn.textContent).toContain('"closed":2')
+    expect(warn.textContent).toContain('2026-03')
+    expect((screen.getByRole('button', { name: /validator.generateDeclaration/ }) as HTMLButtonElement).disabled).toBe(false)
+    expect(await screen.findByText(/summary.closedOnly/)).toBeTruthy()
+  })
+
+  it('période complète : confirmation, pas d’avertissement', async () => {
+    setupClosure({ ...base, complete: true, closedMonths: ['2026-01', '2026-02', '2026-03'], openMonths: [], emptyMonths: [], anyClosed: true })
+    expect(await screen.findByTestId('closure-ok')).toBeTruthy()
+    expect(screen.queryByTestId('closure-warning')).toBeNull()
+  })
+})

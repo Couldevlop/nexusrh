@@ -67,6 +67,23 @@ interface ValidationIssue {
   employeeName?: string
 }
 
+/** Clôture des mois de la période à déclarer (GET /cnps/declarations/closure). */
+interface PeriodClosure {
+  totalMonths: number
+  closedMonths: string[]
+  partialMonths: string[]
+  openMonths: string[]
+  emptyMonths: string[]
+  anyClosed: boolean
+  complete: boolean
+}
+
+function isPeriodClosure(v: unknown): v is PeriodClosure {
+  const c = v as Partial<PeriodClosure> | null | undefined
+  return !!c && typeof c.anyClosed === 'boolean' && Array.isArray(c.closedMonths)
+    && Array.isArray(c.openMonths) && Array.isArray(c.emptyMonths) && typeof c.totalMonths === 'number'
+}
+
 interface ValidationResult {
   valid: boolean
   year: number; quarter: number
@@ -127,7 +144,23 @@ export default function CnpsPage() {
 
   // Tuiles : périmètre CNPS CI (filiales étrangères exclues côté API), filtrées
   // sur la filiale choisie le cas échéant.
-  const { data: summaryData } = useQuery<{ data: unknown[]; totals: Record<string, number>; year: number }>({
+  // Clôture des mois de la période choisie, lue AVANT « Générer » : la
+  // déclaration ne retient que les bulletins des périodes clôturées, et l'API
+  // refuse (409) une période dont aucun mois n'est clôturé.
+  const closureParams: Record<string, string | number> = declPeriod === 'monthly'
+    ? { year, month: monthValue, ...entityParams }
+    : { year, quarter, ...entityParams }
+  const { data: closureData } = useQuery<{ data?: unknown }>({
+    queryKey: ['cnps-declaration-closure', year, declPeriod, quarter, monthValue, scopedEntityId],
+    queryFn: () => api.get('/cnps/declarations/closure', { params: closureParams }).then(r => r.data),
+    enabled: !subsidiaryMissing,
+  })
+  const closure = isPeriodClosure(closureData?.data) ? closureData.data : null
+  const excludedMonths = closure
+    ? [...closure.openMonths, ...closure.partialMonths, ...closure.emptyMonths].sort().join(', ')
+    : ''
+
+  const { data: summaryData } = useQuery<{ data: unknown[]; totals: Record<string, number>; year: number; unclosedMonths?: string[] }>({
     queryKey: ['cnps-summary', year, scopedEntityId],
     queryFn: () => api.get('/cnps/summary', {
       params: scopedEntityId ? { year, legalEntityId: scopedEntityId } : { year },
@@ -144,6 +177,7 @@ export default function CnpsPage() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['cnps-declarations'] })
+      void queryClient.invalidateQueries({ queryKey: ['cnps-declaration-closure'] })
       setValidation(null)
     },
   })
@@ -419,6 +453,11 @@ export default function CnpsPage() {
               <p className="text-sm font-bold mt-1">{value}</p>
             </div>
           ))}
+          {(summaryData?.unclosedMonths?.length ?? 0) > 0 && (
+            <p className="col-span-2 lg:col-span-4 text-xs text-amber-700">
+              {t('summary.closedOnly', { months: (summaryData?.unclosedMonths ?? []).join(', ') })}
+            </p>
+          )}
         </div>
       )}
 
@@ -486,12 +525,33 @@ export default function CnpsPage() {
           </button>
           <button
             onClick={() => generateMut.mutate()}
-            disabled={generateMut.isPending || (validation !== null && !validation.valid) || subsidiaryMissing}
+            disabled={generateMut.isPending || (validation !== null && !validation.valid) || subsidiaryMissing || (closure !== null && !closure.anyClosed)}
             className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
             {generateMut.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
             {t('validator.generateDeclaration')}
           </button>
         </div>
+
+        {closure && !subsidiaryMissing && (
+          !closure.anyClosed ? (
+            <p role="alert" data-testid="closure-warning" className="mb-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              <XCircle className="h-4 w-4 mt-0.5 shrink-0" />
+              {t('validator.closure.none', { months: excludedMonths })}
+            </p>
+          ) : !closure.complete ? (
+            <p role="status" data-testid="closure-warning" className="mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+              {t('validator.closure.partial', {
+                closed: closure.closedMonths.length, total: closure.totalMonths, months: excludedMonths,
+              })}
+            </p>
+          ) : (
+            <p data-testid="closure-ok" className="mb-3 flex items-center gap-2 text-xs text-green-700">
+              <CheckCircle className="h-3.5 w-3.5" />
+              {t('validator.closure.complete', { total: closure.totalMonths })}
+            </p>
+          )
+        )}
 
         {validateError && (
           <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">

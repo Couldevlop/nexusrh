@@ -45,6 +45,8 @@ vi.mock('../../config.js', () => ({
 import authPlugin from '../../plugins/auth.js'
 import cnpsRoutes from './cnps.routes.js'
 
+// Mois portant des bulletins de périodes clôturées (validateur : clôture de la période).
+const CLOSED_MONTHS = ['2024-01', '2024-02', '2024-03', '2025-04', '2025-05', '2025-06', '2026-01', '2026-02', '2026-03']
 const TENANT = 'tenant_sotra'
 const UUID_A = '11111111-1111-1111-1111-111111111111'
 
@@ -177,7 +179,7 @@ describe('POST /cnps/declarations/generate — branches restantes', () => {
         total_cnps_sal: '15000', total_cnps_pat: '20000',
         cnps_retraite_sal: '10000', cnps_retraite_pat: '14000',
         cnps_pf_pat: '4000', cnps_at_pat: '2000',
-        gross_salary: '200000', net_payable: '170000', closed_slips: '3',
+        gross_salary: '200000', net_payable: '170000', closed_slips: '3', closed_months: ['2024-07', '2024-10', '2025-01', '2026-01'],
       }] }) // slipsRes
       .mockResolvedValueOnce({ rows: [] }) // UPDATE
       .mockResolvedValueOnce({ rows: [] }) // audit_log
@@ -197,7 +199,11 @@ describe('POST /cnps/declarations/generate — branches restantes', () => {
       .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false }] }) // tenant
       .mockRejectedValueOnce(new Error('colonne legal_entity_id inconnue')) // existing main -> catch
       .mockResolvedValueOnce({ rows: [] }) // existing fallback
-      .mockResolvedValueOnce({ rows: [] }) // slipsRes vide
+      .mockResolvedValueOnce({ rows: [{
+        employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C', nni: '',
+        total_cnps_sal: '1', total_cnps_pat: '1', gross_salary: '1', net_payable: '1',
+        closed_slips: '1', closed_months: ['2024-10'],
+      }] }) // slipsRes
       .mockResolvedValueOnce({ rows: [{ id: 'decl-fb' }] }) // INSERT
       .mockResolvedValueOnce({ rows: [] }) // audit_log
     const res = await app.inject({
@@ -206,6 +212,43 @@ describe('POST /cnps/declarations/generate — branches restantes', () => {
       payload: { year: 2024, quarter: 4 },
     })
     expect(res.statusCode).toBe(200)
+  })
+
+  it('aucun mois de la période clôturé → 409 NO_CLOSED_PERIOD, rien écrit', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false }] }) // tenant
+      .mockResolvedValueOnce({ rows: [] }) // existing
+      .mockResolvedValueOnce({ rows: [{
+        employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C', nni: '',
+        total_cnps_sal: '0', total_cnps_pat: '0', gross_salary: '0', net_payable: '0',
+        closed_slips: '0', closed_months: null, unclosed_months: ['2024-10', '2024-11'], unclosed_periods: ['p10', 'p11'],
+      }] }) // slipsRes : bulletins de périodes ouvertes seulement
+    const res = await app.inject({
+      method: 'POST', url: '/cnps/declarations/generate',
+      headers: authHeaders(app, 'admin'),
+      payload: { year: 2024, quarter: 4 },
+    })
+    expect(res.statusCode).toBe(409)
+    const body = JSON.parse(res.body)
+    expect(body.code).toBe('NO_CLOSED_PERIOD')
+    expect(body.closure.openMonths).toEqual(['2024-10', '2024-11'])
+    expect(body.closure.emptyMonths).toEqual(['2024-12'])
+    const writes = queryMock.mock.calls.filter((c) => /INSERT INTO|UPDATE "/.test(String(c[0])) && !String(c[0]).includes('audit_log'))
+    expect(writes).toEqual([])
+  })
+
+  it('aucun bulletin du tout → 409 NO_CLOSED_PERIOD', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+    const res = await app.inject({
+      method: 'POST', url: '/cnps/declarations/generate',
+      headers: authHeaders(app, 'admin'),
+      payload: { year: 2024, month: '2024-05' },
+    })
+    expect(res.statusCode).toBe(409)
+    expect(JSON.parse(res.body).closure.emptyMonths).toEqual(['2024-05'])
   })
 
   it('INSERT principal échoue → fallback INSERT sans legal_entity (200)', async () => {
@@ -218,7 +261,7 @@ describe('POST /cnps/declarations/generate — branches restantes', () => {
         total_cnps_sal: '15000', total_cnps_pat: '20000',
         cnps_retraite_sal: '0', cnps_retraite_pat: '0',
         cnps_pf_pat: '0', cnps_at_pat: '0',
-        gross_salary: '200000', net_payable: '170000', closed_slips: '3',
+        gross_salary: '200000', net_payable: '170000', closed_slips: '3', closed_months: ['2024-07', '2024-10', '2025-01', '2026-01'],
       }] }) // slipsRes
       .mockRejectedValueOnce(new Error('colonne legal_entity_id inconnue')) // INSERT main -> catch
       .mockResolvedValueOnce({ rows: [{ id: 'decl-ins-fb' }] }) // INSERT fallback
@@ -689,7 +732,7 @@ describe('GET /cnps/validate/:year/:quarter — validateur pré-DSN', () => {
   it('déclaration valide passée (deadline dépassée) → warning DEADLINE_PASSED', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ name: 'Sotra', cnps_number: 'CI-123' }] }) // tenant ok
-      .mockResolvedValueOnce({ rows: [{ cnt: '10' }] }) // slipCount > 0
+      .mockResolvedValueOnce({ rows: [{ cnt: '10', closed_months: CLOSED_MONTHS }] }) // slipCount > 0
       .mockResolvedValueOnce({ rows: [] }) // no cnps missing
       .mockResolvedValueOnce({ rows: [] }) // no nni missing
       .mockResolvedValueOnce({ rows: [] }) // below smig none
@@ -714,7 +757,7 @@ describe('GET /cnps/validate/:year/:quarter — validateur pré-DSN', () => {
     try {
       queryMock
         .mockResolvedValueOnce({ rows: [{ name: 'Sotra', cnps_number: 'CI-123' }] })
-        .mockResolvedValueOnce({ rows: [{ cnt: '5' }] })
+        .mockResolvedValueOnce({ rows: [{ cnt: '5', closed_months: CLOSED_MONTHS }] })
         .mockResolvedValueOnce({ rows: [] })
         .mockResolvedValueOnce({ rows: [] })
         .mockResolvedValueOnce({ rows: [] })
@@ -736,7 +779,7 @@ describe('GET /cnps/validate/:year/:quarter — validateur pré-DSN', () => {
     const nextYear = new Date().getFullYear() + 1
     queryMock
       .mockResolvedValueOnce({ rows: [{ name: 'Sotra', cnps_number: 'CI-123' }] })
-      .mockResolvedValueOnce({ rows: [{ cnt: '5' }] })
+      .mockResolvedValueOnce({ rows: [{ cnt: '5', closed_months: CLOSED_MONTHS }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
@@ -748,6 +791,99 @@ describe('GET /cnps/validate/:year/:quarter — validateur pré-DSN', () => {
     const body = JSON.parse(res.body)
     const wcodes = body.warnings.map((w: { code: string }) => w.code)
     expect(wcodes).not.toContain('DEADLINE_PASSED')
+  })
+
+  it('bulletins présents mais aucun mois clôturé → blocage NO_CLOSED_PERIOD', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ name: 'Sotra', cnps_number: 'CI-123' }] })
+      .mockResolvedValueOnce({ rows: [{ cnt: '0', all_cnt: '8', closed_months: null, unclosed_months: ['2024-01'] }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+    const res = await app.inject({ method: 'GET', url: '/cnps/validate/2024/1', headers: authHeaders(app, 'admin') })
+    const body = JSON.parse(res.body)
+    expect(body.valid).toBe(false)
+    const codes = body.errors.map((e: { code: string }) => e.code)
+    expect(codes).toContain('NO_CLOSED_PERIOD')
+    expect(codes).not.toContain('NO_PAYSLIPS')
+    expect(body.closure.openMonths).toEqual(['2024-01'])
+  })
+
+  it('trimestre partiellement clôturé → avertissement UNCLOSED_MONTHS, contrôles bornés aux périodes clôturées', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ name: 'Sotra', cnps_number: 'CI-123' }] })
+      .mockResolvedValueOnce({ rows: [{ cnt: '4', all_cnt: '6', closed_months: ['2024-01', '2024-02'], unclosed_months: ['2024-03'] }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+    const res = await app.inject({ method: 'GET', url: '/cnps/validate/2024/1', headers: authHeaders(app, 'admin') })
+    const body = JSON.parse(res.body)
+    expect(body.valid).toBe(true)
+    const w = body.warnings.find((x: { code: string }) => x.code === 'UNCLOSED_MONTHS')
+    expect(w.message).toContain('2/3')
+    expect(w.message).toContain('2024-03')
+    const noCnpsSql = String(queryMock.mock.calls[2]?.[0])
+    expect(noCnpsSql).toContain("ppc.status = 'closed'")
+  })
+})
+
+describe('GET /cnps/declarations/closure — clôture de la période avant génération', () => {
+  it('refuse employee (403)', async () => {
+    const res = await app.inject({ method: 'GET', url: '/cnps/declarations/closure?year=2024&quarter=1', headers: authHeaders(app, 'employee') })
+    expect(res.statusCode).toBe(403)
+  })
+
+  it('refuse quarter ET month (400), month d\'une autre année (400)', async () => {
+    const both = await app.inject({ method: 'GET', url: '/cnps/declarations/closure?year=2024&quarter=1&month=2024-02', headers: authHeaders(app, 'admin') })
+    expect(both.statusCode).toBe(400)
+    const other = await app.inject({ method: 'GET', url: '/cnps/declarations/closure?year=2024&month=2023-02', headers: authHeaders(app, 'admin') })
+    expect(other.statusCode).toBe(400)
+  })
+
+  it('trimestre : mois clôturés / ouverts / vides, filtré filiale', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ closed_months: ['2024-04'], unclosed_months: ['2024-05'] }] })
+    const res = await app.inject({
+      method: 'GET', url: `/cnps/declarations/closure?year=2024&quarter=2&legalEntityId=${UUID_A}`,
+      headers: authHeaders(app, 'hr_officer'),
+    })
+    expect(res.statusCode).toBe(200)
+    const { data } = JSON.parse(res.body)
+    expect(data.closedMonths).toEqual(['2024-04'])
+    expect(data.openMonths).toEqual(['2024-05'])
+    expect(data.emptyMonths).toEqual(['2024-06'])
+    expect(data.anyClosed).toBe(true)
+    const [sql, params] = queryMock.mock.calls[0] as [string, unknown[]]
+    expect(sql).toContain('ps.legal_entity_id = $2')
+    expect(params).toEqual([['2024-04', '2024-05', '2024-06'], UUID_A])
+  })
+
+  it('mensuel sans bulletin clôturé → anyClosed false', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ closed_months: null, unclosed_months: null }] })
+    const res = await app.inject({ method: 'GET', url: '/cnps/declarations/closure?year=2024&month=2024-07', headers: authHeaders(app, 'admin') })
+    expect(JSON.parse(res.body).data).toMatchObject({ anyClosed: false, totalMonths: 1, emptyMonths: ['2024-07'] })
+  })
+
+  it('erreur SQL → 500', async () => {
+    queryMock.mockRejectedValueOnce(new Error('boom'))
+    const res = await app.inject({ method: 'GET', url: '/cnps/declarations/closure?year=2024&month=2024-07', headers: authHeaders(app, 'admin') })
+    expect(res.statusCode).toBe(500)
+  })
+})
+
+describe('GET /cnps/summary — périodes clôturées seulement', () => {
+  it('sommes FILTER clôturées, mois non clôturés signalés', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [
+      { month: '2024-01', gross: '1000', cnps_sal: '63', cnps_pat: '77', its: '5', net: '850', unclosed_slips: '0' },
+      { month: '2024-02', gross: '0', cnps_sal: '0', cnps_pat: '0', its: '0', net: '0', unclosed_slips: '3' },
+    ] })
+    const res = await app.inject({ method: 'GET', url: '/cnps/summary?year=2024', headers: authHeaders(app, 'admin') })
+    const body = JSON.parse(res.body)
+    expect(body.totals.gross).toBe(1000)
+    expect(body.unclosedMonths).toEqual(['2024-02'])
+    expect(body.data[1]).not.toHaveProperty('unclosed_slips')
+    const sql = String(queryMock.mock.calls[0]?.[0])
+    expect(sql).toContain("FILTER (WHERE pp.status = 'closed')")
+    expect(sql).toContain('LEFT JOIN "tenant_sotra".pay_periods pp')
   })
 })
 

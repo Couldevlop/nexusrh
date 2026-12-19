@@ -67,7 +67,7 @@ describe('POST /cnps/declarations/generate — audit_log (OWASP A09)', () => {
         total_cnps_sal: '15000', total_cnps_pat: '20000',
         cnps_retraite_sal: '10000', cnps_retraite_pat: '14000',
         cnps_pf_pat: '4000', cnps_at_pat: '2000',
-        gross_salary: '200000', net_payable: '170000', closed_slips: '3',
+        gross_salary: '200000', net_payable: '170000', closed_slips: '3', closed_months: ['2024-07', '2024-10', '2025-01', '2026-01'],
       }] }) // slipsRes
       .mockResolvedValueOnce({ rows: [{ id: 'decl-1' }] }) // INSERT cnps_declarations RETURNING id
       .mockResolvedValueOnce({ rows: [] }) // audit_log
@@ -121,7 +121,11 @@ describe('POST /cnps/declarations/generate — audit_log (OWASP A09)', () => {
       .mockResolvedValueOnce({ rows: [{ has_subsidiaries: true }] })        // SELECT tenant
       .mockResolvedValueOnce({ rows: [{ id: UUID_A }] })                    // SELECT legal_entity (valide)
       .mockResolvedValueOnce({ rows: [] })                                  // SELECT existing
-      .mockResolvedValueOnce({ rows: [] })                                  // slipsRes (vide ok)
+      .mockResolvedValueOnce({ rows: [{                                     // slipsRes (mois clôturé)
+        employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C', nni: '',
+        total_cnps_sal: '1', total_cnps_pat: '1', gross_salary: '1', net_payable: '1',
+        closed_slips: '1', closed_months: ['2024-10'],
+      }] })
       .mockResolvedValueOnce({ rows: [{ id: 'decl-multi' }] })              // INSERT cnps_declarations
       .mockResolvedValueOnce({ rows: [] })                                  // audit_log
     const token = tokenFor(app, 'hr_manager')
@@ -334,7 +338,7 @@ describe('Périodes non clôturées — exclues des déclarations (CNPS : donné
         { employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C', nni: '',
           total_cnps_sal: '12600', total_cnps_pat: '20000', cnps_retraite_sal: '12600', cnps_retraite_pat: '15400',
           cnps_pf_pat: '3750', cnps_at_pat: '1500', gross_salary: '200000', net_payable: '170000',
-          closed_slips: '1', unclosed_months: ['2024-12'], unclosed_periods: ['p-12'] },
+          closed_slips: '1', closed_months: ['2024-07', '2024-10', '2025-01', '2026-01'], unclosed_months: ['2024-12'], unclosed_periods: ['p-12'] },
         { employee_id: '22222222-2222-2222-2222-222222222222', first_name: 'B', last_name: 'E', cnps_number: 'C2', nni: '',
           total_cnps_sal: '0', total_cnps_pat: '0', cnps_retraite_sal: '0', cnps_retraite_pat: '0',
           cnps_pf_pat: '0', cnps_at_pat: '0', gross_salary: '0', net_payable: '0',
