@@ -110,11 +110,29 @@ export interface DisaTotals {
   its:                     number
 }
 
+/** Salarié signalé par un contrôle préalable (avertissement non bloquant). */
+export interface DisaEmployeeRef {
+  employee_id: string
+  nom: string
+  prenoms: string
+}
+
+/**
+ * Contrôles préalables (P1-4) sur les salariés déclarés : le formulaire exige
+ * leur n° CNPS et leur année de naissance. Non bloquants : la DISA est produite
+ * et les manques figurent aussi dans la colonne « Observations ».
+ */
+export interface DisaChecks {
+  missingCnps:      DisaEmployeeRef[]
+  missingBirthDate: DisaEmployeeRef[]
+}
+
 export interface DisaAggregate {
   rows:   DisaRow[]
   totals: DisaTotals
   /** Bulletins de périodes non clôturées, écartés de la DISA */
   unclosed: { periods: number; months: string[] }
+  checks: DisaChecks
 }
 
 /**
@@ -314,7 +332,12 @@ export function aggregateDisa(
     cotisations_salariales: sorted.reduce((s, a) => s + a.cnpsSal, 0),
     its: sorted.reduce((s, a) => s + a.its, 0),
   }
-  return { rows, totals, unclosed: { periods: unclosedPeriods.size, months: [...unclosedMonths].sort() } }
+  const ref = (r: DisaRow): DisaEmployeeRef => ({ employee_id: r.employee_id, nom: r.nom, prenoms: r.prenoms })
+  const checks: DisaChecks = {
+    missingCnps: rows.filter((r) => !r.cnps_number).map(ref),
+    missingBirthDate: rows.filter((r) => !r.annee_naissance).map(ref),
+  }
+  return { rows, totals, unclosed: { periods: unclosedPeriods.size, months: [...unclosedMonths].sort() }, checks }
 }
 
 /** Vrai si toutes les lignes stockées ont été produites au format EN-GIC-11. */

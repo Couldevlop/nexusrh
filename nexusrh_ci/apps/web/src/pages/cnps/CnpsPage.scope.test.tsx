@@ -282,3 +282,26 @@ describe('CnpsPage — clôture de la période avant « Générer »', () => {
     expect(screen.queryByTestId('closure-warning')).toBeNull()
   })
 })
+
+describe('CnpsPage — DISA : contrôles préalables (P1-4)', () => {
+  it('salariés sans n° CNPS / date de naissance listés après la génération', async () => {
+    setup(false)
+    const refs = Array.from({ length: 12 }, (_, i) => ({ employee_id: `e${i}`, nom: `NOM${i}`, prenoms: 'P' }))
+    postMock.mockResolvedValue({ data: { data: { employeesCount: 12, checks: { missingCnps: refs, missingBirthDate: [] } } } })
+    fireEvent.click(screen.getByRole('button', { name: /Générer la DISA/ }))
+    const box = await screen.findByTestId('disa-checks')
+    expect(box.textContent).toContain('disa.checks.missingCnps')
+    expect(box.textContent).toContain('NOM0 P')
+    expect(box.textContent).not.toContain('NOM11')
+    expect(box.textContent).toContain('disa.checks.more')
+    expect(box.textContent).not.toContain('disa.checks.missingBirthDate')
+  })
+
+  it('n° CNPS employeur manquant : message 422 de l’API affiché', async () => {
+    setup(false)
+    postMock.mockRejectedValue(Object.assign(new Error('api'), { response: { data: { error: 'N° CNPS employeur manquant', code: 'EMPLOYER_CNPS_MISSING' } } }))
+    fireEvent.click(screen.getByRole('button', { name: /Générer la DISA/ }))
+    expect(await screen.findByText('N° CNPS employeur manquant')).toBeTruthy()
+    expect(screen.queryByTestId('disa-checks')).toBeNull()
+  })
+})

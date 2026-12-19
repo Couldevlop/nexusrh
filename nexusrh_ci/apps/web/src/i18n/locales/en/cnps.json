@@ -236,6 +236,12 @@
     "generated": "DISA {{year}} generated ({{count}} employees).",
     "unclosedIgnored": "{{count}} payroll period(s) not closed were ignored: {{months}}.",
     "error": "DISA generation failed.",
-    "exportError": "No DISA for this year — generate it first."
+    "exportError": "No DISA for this year — generate it first.",
+    "checks": {
+      "title": "Pre-filing checks — to fix before filing (the DISA is produced, the gaps are listed under \"Observations\")",
+      "missingCnps": "{{count}} employee(s) without a CNPS number: {{names}}",
+      "missingBirthDate": "{{count}} employee(s) without a date of birth: {{names}}",
+      "more": "and {{count}} more."
+    }
   }
 }

@@ -84,6 +84,23 @@ function isPeriodClosure(v: unknown): v is PeriodClosure {
     && Array.isArray(c.openMonths) && Array.isArray(c.emptyMonths) && typeof c.totalMonths === 'number'
 }
 
+/** Contrôles préalables de la DISA (réponse de POST /cnps/disa/generate). */
+interface DisaEmployeeRef { employee_id: string; nom: string; prenoms: string }
+interface DisaChecks { missingCnps: DisaEmployeeRef[]; missingBirthDate: DisaEmployeeRef[] }
+
+function isDisaChecks(v: unknown): v is DisaChecks {
+  const c = v as Partial<DisaChecks> | null | undefined
+  return !!c && Array.isArray(c.missingCnps) && Array.isArray(c.missingBirthDate)
+}
+
+/** Liste lisible des salariés signalés, tronquée au-delà de `max` noms. */
+function employeeList(refs: DisaEmployeeRef[], max = 10): { names: string; more: number } {
+  return {
+    names: refs.slice(0, max).map(r => `${r.nom} ${r.prenoms}`.trim()).join(', '),
+    more: Math.max(0, refs.length - max),
+  }
+}
+
 interface ValidationResult {
   valid: boolean
   year: number; quarter: number
@@ -119,6 +136,8 @@ export default function CnpsPage() {
   const [disaYear, setDisaYear] = useState(currentYear - 1)
   const [disaLoading, setDisaLoading] = useState<'generate' | 'csv' | 'xlsx' | null>(null)
   const [disaMsg, setDisaMsg] = useState<string | null>(null)
+  // P1-4 — salariés sans n° CNPS / date de naissance (avertissement non bloquant).
+  const [disaChecks, setDisaChecks] = useState<DisaChecks | null>(null)
 
   // Charge les filiales SEULEMENT en multi-filiales (cf. Palier 3)
   const { data: entitiesData } = useQuery<{ data: LegalEntity[] }>({
@@ -251,11 +270,14 @@ export default function CnpsPage() {
 
   // CNP-004 — génère la DISA annuelle (cumuls 12 mois par employé)
   const handleDisaGenerate = async () => {
-    setDisaLoading('generate'); setDisaMsg(null)
+    setDisaLoading('generate'); setDisaMsg(null); setDisaChecks(null)
     try {
       const res = await api.post('/cnps/disa/generate',
         scopedEntityId ? { year: disaYear, legalEntityId: scopedEntityId } : { year: disaYear })
-      const d = (res.data as { data?: { employeesCount?: number; unclosedPeriodsIgnored?: number; unclosedMonthsIgnored?: string[] } })?.data
+      const d = (res.data as { data?: {
+        employeesCount?: number; unclosedPeriodsIgnored?: number; unclosedMonthsIgnored?: string[]; checks?: unknown
+      } })?.data
+      if (isDisaChecks(d?.checks)) setDisaChecks(d.checks)
       const n = d?.employeesCount ?? 0
       const generated = t('disa.generated', { count: n, year: disaYear, defaultValue: `DISA ${disaYear} générée (${n} salariés).` })
       // Bulletins de périodes non clôturées : écartés par l'API, signalés ici.
@@ -305,7 +327,7 @@ export default function CnpsPage() {
             <select
               aria-label={t('validator.subsidiary')}
               value={scopedEntityId}
-              onChange={e => { setLegalEntityId(e.target.value); setValidation(null); setValidateError(null); setRnsError(null); setExportError(null); setDisaMsg(null) }}
+              onChange={e => { setLegalEntityId(e.target.value); setValidation(null); setValidateError(null); setRnsError(null); setExportError(null); setDisaMsg(null); setDisaChecks(null) }}
               className="rounded-lg border border-input bg-background px-3 py-2 text-sm focus:ring-2 focus:ring-ring outline-none min-w-[220px]"
             >
               <option value="">{t('validator.chooseSubsidiary')}</option>
@@ -415,7 +437,7 @@ export default function CnpsPage() {
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <select value={disaYear} onChange={e => setDisaYear(parseInt(e.target.value))}
+            <select value={disaYear} onChange={e => { setDisaYear(parseInt(e.target.value)); setDisaChecks(null) }}
               className="rounded-lg border border-input bg-background px-3 py-2 text-sm font-semibold focus:ring-2 focus:ring-ring outline-none">
               {[currentYear - 1, currentYear - 2, currentYear].map(y => <option key={y} value={y}>{y}</option>)}
             </select>
@@ -437,6 +459,25 @@ export default function CnpsPage() {
           </div>
         </div>
         {disaMsg && <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">{disaMsg}</p>}
+        {disaChecks && (disaChecks.missingCnps.length > 0 || disaChecks.missingBirthDate.length > 0) && (
+          <div data-testid="disa-checks" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 space-y-1">
+            <p className="font-semibold flex items-center gap-1">
+              <AlertTriangle className="h-3.5 w-3.5" /> {t('disa.checks.title')}
+            </p>
+            {([
+              ['missingCnps', disaChecks.missingCnps],
+              ['missingBirthDate', disaChecks.missingBirthDate],
+            ] as const).filter(([, refs]) => refs.length > 0).map(([key, refs]) => {
+              const { names, more } = employeeList(refs)
+              return (
+                <p key={key}>
+                  {t(`disa.checks.${key}`, { count: refs.length, names })}
+                  {more > 0 ? ` ${t('disa.checks.more', { count: more })}` : ''}
+                </p>
+              )
+            })}
+          </div>
+        )}
       </div>
 
       {/* Récapitulatif annuel */}

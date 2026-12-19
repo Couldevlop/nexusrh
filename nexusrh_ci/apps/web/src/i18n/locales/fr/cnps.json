@@ -236,6 +236,12 @@
     "generated": "DISA {{year}} générée ({{count}} salariés).",
     "unclosedIgnored": "{{count}} période(s) de paie non clôturée(s) ignorée(s) : {{months}}.",
     "error": "Échec de la génération DISA.",
-    "exportError": "Aucune DISA pour cette année — générez-la d'abord."
+    "exportError": "Aucune DISA pour cette année — générez-la d'abord.",
+    "checks": {
+      "title": "Contrôles préalables — à corriger avant le dépôt (la DISA est produite, les manques figurent en « Observations »)",
+      "missingCnps": "{{count}} salarié(s) sans n° CNPS : {{names}}",
+      "missingBirthDate": "{{count}} salarié(s) sans date de naissance : {{names}}",
+      "more": "et {{count}} autre(s)."
+    }
   }
 }

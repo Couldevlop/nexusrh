@@ -638,8 +638,9 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
       // (chaque filiale a son numéro CNPS distinct et sa DISA propre).
       const tenantRes = await rawPool.query<{
         has_subsidiaries: boolean; default_country_code?: string | null; at_rate?: string | null
+        cnps_number?: string | null
       }>(
-        `SELECT has_subsidiaries, default_country_code, at_rate::text AS at_rate
+        `SELECT has_subsidiaries, default_country_code, at_rate::text AS at_rate, cnps_number
            FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema],
       )
       const tenantRow = tenantRes.rows[0]
@@ -661,6 +662,19 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
           return reply.status(404).send({ error: 'Filiale introuvable ou inactive' })
         }
         if (!isCivEntity(entity)) return reply.status(400).send({ error: nonCivError(entity.name) })
+      }
+
+      // P1-4 — contrôle préalable BLOQUANT : l'en-tête du formulaire EN-GIC-11
+      // porte le n° CNPS de l'employeur (celui de la filiale en multi-filiales,
+      // jamais celui du siège à sa place). Sans lui, la DISA est irrecevable.
+      const employerCnps = (entity ? entity.cnps_number : tenantRow?.cnps_number)?.trim() ?? ''
+      if (!employerCnps) {
+        return reply.status(422).send({
+          error: entity
+            ? `N° CNPS employeur de la filiale « ${entity.name ?? ''} » manquant — à renseigner dans Paramètres → Entités juridiques avant de générer la DISA`
+            : 'N° CNPS employeur manquant — à renseigner dans Paramètres → Entreprise avant de générer la DISA',
+          code: 'EMPLOYER_CNPS_MISSING',
+        })
       }
 
       // Plafonds et taux du pack applicable (filiale, sinon pays du tenant) :
@@ -779,6 +793,9 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
           // Bulletins de périodes non clôturées : écartés (non définitifs).
           unclosedPeriodsIgnored: disa.unclosed.periods,
           unclosedMonthsIgnored: disa.unclosed.months,
+          // P1-4 — avertissements non bloquants (repris en « Observations »).
+          employerCnps,
+          checks: disa.checks,
           format: DISA_FORMAT,
           deadline: `${year + 1}-03-31`,
           currency: 'XOF',

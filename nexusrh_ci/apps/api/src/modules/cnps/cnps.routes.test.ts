@@ -161,7 +161,7 @@ describe('POST /cnps/disa/generate — cap + audit (OWASP A04 + A09)', () => {
       gross_salary: '100000', total_cnps_sal: '6300', its: '500', lines: [],
     }))
     queryMock
-      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false }] }) // SELECT tenant
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false, cnps_number: 'CI-T' }] }) // SELECT tenant
       .mockResolvedValueOnce({ rows: fakeRows })
 
     const token = tokenFor(app, 'admin')
@@ -176,7 +176,7 @@ describe('POST /cnps/disa/generate — cap + audit (OWASP A04 + A09)', () => {
 
   it('trace audit cnps.disa_generated', async () => {
     queryMock
-      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false }] }) // SELECT tenant
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false, cnps_number: 'CI-T' }] }) // SELECT tenant
       .mockResolvedValueOnce({ rows: [{
         employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C',
         birth_date: '1990-01-01', hire_date: '2020-01-01', exit_date: null,
@@ -365,7 +365,7 @@ describe('Périodes non clôturées — exclues des déclarations (CNPS : donné
 
   it('POST /cnps/disa/generate : seules les périodes closed comptent, le reste est signalé', async () => {
     queryMock
-      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false, default_country_code: 'CIV', at_rate: '0.02' }] })
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false, default_country_code: 'CIV', at_rate: '0.02', cnps_number: 'CI-T' }] })
       .mockResolvedValueOnce({ rows: [
         { employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C', birth_date: '1990-01-01',
           hire_date: '2020-01-01', exit_date: null, period_id: 'p1', period_status: 'closed', month: '2024-01',

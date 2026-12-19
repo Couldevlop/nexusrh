@@ -441,7 +441,7 @@ describe('POST /cnps/disa/generate — branches restantes', () => {
   it('avec legalEntityId valide → 200', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ has_subsidiaries: true }] }) // tenant
-      .mockResolvedValueOnce({ rows: [{ id: UUID_A }] }) // legal_entity valide
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A, cnps_number: 'CI-FIL' }] }) // legal_entity valide
       .mockResolvedValueOnce({ rows: [{
         employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C',
         birth_date: '1990-01-01', hire_date: '2020-01-01', exit_date: null,
@@ -458,9 +458,56 @@ describe('POST /cnps/disa/generate — branches restantes', () => {
     expect(res.statusCode).toBe(200)
   })
 
+  it('P1-4 : n° CNPS employeur du tenant manquant → 422 EMPLOYER_CNPS_MISSING, aucun bulletin lu', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ has_subsidiaries: false, cnps_number: '  ' }] })
+    const res = await app.inject({
+      method: 'POST', url: '/cnps/disa/generate', headers: authHeaders(app, 'admin'), payload: { year: 2024 },
+    })
+    expect(res.statusCode).toBe(422)
+    const body = JSON.parse(res.body)
+    expect(body.code).toBe('EMPLOYER_CNPS_MISSING')
+    expect(body.error).toContain('Paramètres → Entreprise')
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('pay_slips'))).toBe(false)
+  })
+
+  it('P1-4 : filiale sans n° CNPS → 422, le n° du siège ne la remplace pas', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: true, cnps_number: 'CI-SIEGE' }] })
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A, name: 'Bouaké', cnps_number: null }] })
+    const res = await app.inject({
+      method: 'POST', url: '/cnps/disa/generate', headers: authHeaders(app, 'admin'),
+      payload: { year: 2024, legalEntityId: UUID_A },
+    })
+    expect(res.statusCode).toBe(422)
+    expect(JSON.parse(res.body).error).toContain('« Bouaké »')
+  })
+
+  it('P1-4 : salariés sans n° CNPS / sans date de naissance listés, DISA produite', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false, cnps_number: 'CI-T' }] })
+      .mockResolvedValueOnce({ rows: [
+        { employee_id: 'e1', first_name: 'Awa', last_name: 'Koné', cnps_number: '', birth_date: null,
+          hire_date: '2020-01-01', exit_date: null, period_id: 'p1', period_status: 'closed', month: '2024-01',
+          gross_salary: '100000', total_cnps_sal: '0', its: '0', lines: [] },
+        { employee_id: 'e2', first_name: 'Yao', last_name: 'Bamba', cnps_number: 'C2', birth_date: '1980-02-02',
+          hire_date: '2020-01-01', exit_date: null, period_id: 'p1', period_status: 'closed', month: '2024-01',
+          gross_salary: '100000', total_cnps_sal: '0', its: '0', lines: [] },
+      ] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+    const res = await app.inject({
+      method: 'POST', url: '/cnps/disa/generate', headers: authHeaders(app, 'admin'), payload: { year: 2024 },
+    })
+    expect(res.statusCode).toBe(200)
+    const { data } = JSON.parse(res.body)
+    expect(data.employerCnps).toBe('CI-T')
+    expect(data.checks.missingCnps).toEqual([{ employee_id: 'e1', nom: 'KONÉ', prenoms: 'Awa' }])
+    expect(data.checks.missingBirthDate).toEqual([{ employee_id: 'e1', nom: 'KONÉ', prenoms: 'Awa' }])
+  })
+
   it('INSERT disa principal échoue → fallback INSERT (200)', async () => {
     queryMock
-      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false }] }) // tenant
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false, cnps_number: 'CI-T' }] }) // tenant
       .mockResolvedValueOnce({ rows: [{
         employee_id: UUID_A, first_name: 'A', last_name: 'D', cnps_number: 'C',
         birth_date: '1990-01-01', hire_date: '2020-01-01', exit_date: null,
