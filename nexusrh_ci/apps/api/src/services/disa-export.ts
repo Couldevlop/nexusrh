@@ -203,6 +203,8 @@ export interface DisaSlipScope {
   months: readonly string[]
   /** Filiale (multi-filiales) ; sinon `extraWhere` porte le périmètre. */
   legalEntityId?: string | null
+  /** Un seul salarié (paramètre LIÉ, jamais interpolé dans le SQL). */
+  employeeId?: string | null
   /**
    * Fragment SQL littéral supplémentaire (sans paramètre lié), p. ex. le
    * périmètre d'habilitation `requestHrScope(request, 'e')` ou le filtre CI.
@@ -216,13 +218,18 @@ export interface DisaSlipScope {
  * paramètres liés suivent `$1` (mois) et `$2` (filiale, si fournie) : curseur
  * salarié, curseur bulletin, taille de page.
  */
-export function DISA_SLIPS_PAGE_SQL(schema: string, withEntityFilter: boolean, extraWhere = ''): string {
-  const base = withEntityFilter ? 2 : 1
+export function DISA_SLIPS_PAGE_SQL(
+  schema: string, withEntityFilter: boolean, extraWhere = '', withEmployeeFilter = false,
+): string {
+  const ent = withEntityFilter ? 2 : 1
+  // Salarié unique : paramètre lié placé juste après la filiale (OWASP A03).
+  const emp = withEmployeeFilter ? `$${ent + 1}` : null
+  const base = withEmployeeFilter ? ent + 1 : ent
   const c1 = `$${base + 1}`
   const c2 = `$${base + 2}`
   const lim = `$${base + 3}`
   return `SELECT ${SLIP_COLUMNS(schema)}
-           WHERE ps.month = ANY($1::text[])${withEntityFilter ? ' AND ps.legal_entity_id = $2' : ''}
+           WHERE ps.month = ANY($1::text[])${withEntityFilter ? ' AND ps.legal_entity_id = $2' : ''}${emp ? ` AND ps.employee_id = ${emp}::uuid` : ''}
              ${extraWhere ? `AND ${extraWhere}` : ''}
              AND (${c1}::uuid IS NULL OR (ps.employee_id, ps.id) > (${c1}::uuid, ${c2}::uuid))
            ORDER BY ps.employee_id, ps.id
@@ -244,11 +251,13 @@ export async function collectDisa(
 ): Promise<DisaAggregate> {
   const acc = new DisaAccumulator(pack, atRate, year)
   const withEntity = Boolean(scope.legalEntityId)
-  const sql = DISA_SLIPS_PAGE_SQL(schema, withEntity, scope.extraWhere ?? '')
+  const withEmployee = Boolean(scope.employeeId)
+  const sql = DISA_SLIPS_PAGE_SQL(schema, withEntity, scope.extraWhere ?? '', withEmployee)
   let cursor: { employee: string; slip: string } | null = null
   for (;;) {
     const params: unknown[] = [scope.months]
     if (withEntity) params.push(scope.legalEntityId)
+    if (withEmployee) params.push(scope.employeeId)
     params.push(cursor?.employee ?? null, cursor?.slip ?? null, pageSize)
     const { rows } = await query(sql, params)
     acc.add(rows)

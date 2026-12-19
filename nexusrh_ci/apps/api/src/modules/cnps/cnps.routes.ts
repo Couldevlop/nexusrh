@@ -1766,10 +1766,10 @@ ${salaries}
         {
           months,
           legalEntityId: entity?.id ?? null,
+          employeeId: employeeId ?? null,
           extraWhere: [
             entity ? '' : civPayslipFilter(schema),
             await requestHrScope(request, 'e'),
-            employeeId ? `e.id = '${employeeId}'::uuid` : '',
           ].filter(Boolean).join(' AND '),
         },
         getPackByCountry('CIV') ?? CIV_2024, 0, yr,

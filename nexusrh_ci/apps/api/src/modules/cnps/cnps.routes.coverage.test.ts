@@ -1362,7 +1362,10 @@ describe('GET /cnps/rns/:year/pdf — branches restantes', () => {
     expect(tenantSql).toContain("TO_CHAR(cnps_affiliation_date, 'DD/MM/YYYY')")
     expect(tenantSql).not.toContain('created_at')
     const page = queryMock.mock.calls.find((c) => String(c[0]).includes('ORDER BY ps.employee_id, ps.id'))!
-    expect(String(page[0])).toContain(`e.id = '${UUID_A}'::uuid`)
+    // OWASP A03 : le salarié est un paramètre LIÉ, jamais interpolé dans le SQL.
+    expect(String(page[0])).not.toContain(UUID_A)
+    expect(String(page[0])).toMatch(/ps\.employee_id = \$\d+::uuid/)
+    expect(page[1]).toContain(UUID_A)
   })
 
   it('P1-6 : filiale sans date d\'affiliation → case vide, jamais celle du siège', async () => {
