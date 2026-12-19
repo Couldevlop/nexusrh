@@ -6,6 +6,9 @@ import { ensureTenantSchema } from '../../utils/schema-migrations.js'
 import { decryptStoredValue, encryptIfPresent } from '@nexusrhci/shared/crypto'
 import { describeDbError } from '../../utils/db-error.js'
 import { insertEmployeeRecord, afterEmployeeCreated } from '../../services/employee-create.service.js'
+import {
+  checkNewEmployeeManager, checkManagerChange, checkCanDeactivate, activeSubordinates,
+} from '../../services/employee-hierarchy.guard.js'
 import { archiveEmployeeCascade } from '../../services/employee-archive.service.js'
 import { encodeField } from '../sage/sage.service.js'
 import { parseInterviewFocus } from '../../services/interview-focus.service.js'
@@ -510,6 +513,11 @@ const employeesRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(403).send({ error: 'Filiale hors de votre périmètre' })
       }
 
+      // Pas de salarié sans hiérarchie : responsable obligatoire, sauf pour le
+      // sommet (premier salarié sans responsable du tenant, typiquement le DG).
+      const hierarchy = await checkNewEmployeeManager(pool, schema, body.managerId)
+      if (!hierarchy.ok) return reply.status(hierarchy.status).send({ error: hierarchy.error, code: hierarchy.code })
+
       // Pays de l'employé (filiale ou tenant) + champs personnalisés du tenant.
       const ctx = await loadEmployeeTenantContext(pool, schema, body.legalEntityId)
       const smig = smigError(ctx.legislation.legislationPack, body.baseSalary)
@@ -615,6 +623,11 @@ const employeesRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(422).send({
           error: 'Responsable invalide : un employé ne peut pas dépendre de lui-même ni de l\'un de ses subordonnés.',
         })
+      }
+      // Pas de retrait du responsable (sauf sommet) ni de responsable inactif.
+      if (request.user.role !== 'employee' && body.managerId !== undefined) {
+        const change = await checkManagerChange(pool, schema, id, body.managerId as string | null)
+        if (!change.ok) return reply.status(change.status).send({ error: change.error, code: change.code })
       }
 
       // EMP-010 — capter l'ancien salaire AVANT l'UPDATE pour historiser le
@@ -838,6 +851,11 @@ const employeesRoutes: FastifyPluginAsync = async (fastify) => {
         const expCount = parseInt(expRes.rows[0].count)
         if (expCount > 0) pending.push({ type: 'expenses', label: `${expCount} note(s) de frais non clôturée(s)`, path: '/expenses', count: expCount })
 
+        const subordinates = await activeSubordinates(pool, schema, id)
+        if (subordinates.length > 0) {
+          pending.push({ type: 'subordinates', label: `${subordinates.length} subordonné(s) actif(s) à réaffecter à un autre responsable`, path: '/org-chart', count: subordinates.length })
+        }
+
   
         return reply.send({ canDelete: pending.length === 0, pendingActions: pending })
       } catch (err) {
@@ -874,6 +892,13 @@ const employeesRoutes: FastifyPluginAsync = async (fastify) => {
         )
         if (!snapshot.rows[0]) {
           return reply.status(404).send({ error: 'Employé introuvable ou déjà archivé' })
+        }
+        // Un responsable n'est pas archivé tant que son équipe n'est pas réaffectée.
+        const deactivation = await checkCanDeactivate(pool, schema, id)
+        if (!deactivation.ok) {
+          return reply.status(deactivation.status).send({
+            error: deactivation.error, code: deactivation.code, employees: deactivation.employees,
+          })
         }
         // Archivage cohérent : désactive le compte lié + rompt les contrats actifs
         // + annule les sanctions disciplinaires en cours + annule les demandes de

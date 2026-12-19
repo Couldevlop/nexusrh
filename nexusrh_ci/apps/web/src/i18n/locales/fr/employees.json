@@ -98,7 +98,8 @@
       "salaryBelowSmig": "Le salaire brut doit être ≥ {{smig}} (SMIG).",
       "createGeneric": "Erreur lors de la création",
       "salaryRequired": "Saisissez un salaire de base.",
-      "bankNameRequired": "Le virement bancaire exige le nom de la banque."
+      "bankNameRequired": "Le virement bancaire exige le nom de la banque.",
+      "managerRequired": "Choisissez le responsable hiérarchique. Seul le sommet de la hiérarchie (le DG) peut être sans responsable ; créez d'abord les sommets (DG, directeurs)."
     },
     "submit": "Créer l'employé",
     "submitting": "Création...",
@@ -119,7 +120,10 @@
       "spouseCoveredUnknown": "À renseigner",
       "childrenCoveredTooltip": "Les enfants de 21 ans ou plus ne sont pas couverts par la CMU du salarié. Laisser vide pour retenir le nombre d’enfants à charge.",
       "spouseToVerify": "Situation du conjoint à renseigner (CMU)"
-    }
+    },
+    "chooseManager": "— Choisir le responsable —",
+    "apexOption": "Aucun — sommet de la hiérarchie (DG)",
+    "managerHelp": "Obligatoire : créez d'abord les sommets de la hiérarchie (DG, directeurs), puis rattachez chaque collaborateur à son responsable."
   },
   "edit": {
     "title": "Modifier l'employé",

@@ -140,6 +140,7 @@ describe('PATCH /employees/:id — responsable hiérarchique', () => {
   it('responsable valide → mise à jour de manager_id', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [] })                          // pas de boucle
+      .mockResolvedValueOnce({ rows: [{ id: MGR }] })               // responsable actif
       .mockResolvedValueOnce({ rows: [{ id: EMP, manager_id: MGR }] }) // UPDATE
       .mockResolvedValue({ rows: [] })
     const res = await app.inject({
@@ -152,9 +153,10 @@ describe('PATCH /employees/:id — responsable hiérarchique', () => {
     expect(String(update?.[0])).toContain('manager_id = $1')
   })
 
-  it('retrait du responsable (null) → accepté sans contrôle de boucle', async () => {
+  it('retrait du responsable (null) → accepté seulement si le salarié devient le sommet', async () => {
     queryMock
-      .mockResolvedValueOnce({ rows: [{ id: EMP, manager_id: null }] })
+      .mockResolvedValueOnce({ rows: [] })                            // aucun autre sommet
+      .mockResolvedValueOnce({ rows: [{ id: EMP, manager_id: null }] }) // UPDATE
       .mockResolvedValue({ rows: [] })
     const res = await app.inject({
       method: 'PATCH', url: `/employees/${EMP}`,
@@ -162,7 +164,37 @@ describe('PATCH /employees/:id — responsable hiérarchique', () => {
       payload: { managerId: null },
     })
     expect(res.statusCode).toBe(200)
-    expect(String(queryMock.mock.calls[0]![0])).toMatch(/^UPDATE/)
+    expect(String(queryMock.mock.calls[0]![0])).toContain('manager_id IS NULL')
+  })
+
+  it('retrait du responsable refusé quand un sommet existe déjà (400 MANAGER_REQUIRED)', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: MGR, first_name: 'Nadège', last_name: 'Coulibaly' }] })
+      .mockResolvedValue({ rows: [] })
+    const res = await app.inject({
+      method: 'PATCH', url: `/employees/${EMP}`,
+      headers: { authorization: `Bearer ${tokenFor(app, 'hr_manager')}` },
+      payload: { managerId: null },
+    })
+    expect(res.statusCode).toBe(400)
+    const body = JSON.parse(res.body) as { code: string; error: string }
+    expect(body.code).toBe('MANAGER_REQUIRED')
+    expect(body.error).toContain('Nadège Coulibaly')
+    expect(queryMock.mock.calls.some((c) => String(c[0]).startsWith('UPDATE'))).toBe(false)
+  })
+
+  it('responsable inactif ou archivé → 400 MANAGER_INVALID', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [] }) // pas de boucle
+      .mockResolvedValueOnce({ rows: [] }) // responsable introuvable parmi les actifs
+      .mockResolvedValue({ rows: [] })
+    const res = await app.inject({
+      method: 'PATCH', url: `/employees/${EMP}`,
+      headers: { authorization: `Bearer ${tokenFor(app, 'hr_manager')}` },
+      payload: { managerId: MGR },
+    })
+    expect(res.statusCode).toBe(400)
+    expect((JSON.parse(res.body) as { code: string }).code).toBe('MANAGER_INVALID')
   })
 })
 
@@ -185,5 +217,41 @@ describe('GET /employees/manager-options', () => {
       headers: { authorization: `Bearer ${tokenFor(app, role, MGR)}` },
     })
     expect(res.statusCode).toBe(403)
+  })
+})
+
+describe('Pas de salarié sans hiérarchie (routes)', () => {
+  it('POST /employees sans responsable alors qu\'un sommet existe → 400 MANAGER_REQUIRED, aucun INSERT', async () => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('manager_id IS NULL')) return { rows: [{ id: MGR, first_name: 'Nadège', last_name: 'Coulibaly' }] }
+      return { rows: [] }
+    })
+    const res = await app.inject({
+      method: 'POST', url: '/employees',
+      headers: { authorization: `Bearer ${tokenFor(app, 'hr_manager')}` },
+      payload: { firstName: 'Awa', lastName: 'Diallo', baseSalary: 300000 },
+    })
+    expect(res.statusCode).toBe(400)
+    const body = JSON.parse(res.body) as { code: string; error: string }
+    expect(body.code).toBe('MANAGER_REQUIRED')
+    expect(body.error).toContain('sommets de la hiérarchie')
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('INSERT INTO'))).toBe(false)
+  })
+
+  it('DELETE /employees/:id d\'un responsable avec subordonnés actifs → 409 avec la liste, rien n\'est archivé', async () => {
+    queryMock.mockImplementation(async (sql: string) => {
+      if (sql.includes('SELECT first_name, last_name, employee_number')) return { rows: [{ first_name: 'Chef', last_name: 'Dépôt', employee_number: 'M1' }] }
+      if (sql.includes('e.manager_id = $1')) return { rows: [{ id: SUB, first_name: 'Koffi', last_name: 'Yao' }] }
+      return { rows: [] }
+    })
+    const res = await app.inject({
+      method: 'DELETE', url: `/employees/${EMP}`,
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+    })
+    expect(res.statusCode).toBe(409)
+    const body = JSON.parse(res.body) as { code: string; employees: Array<{ id: string; name: string }> }
+    expect(body.code).toBe('HAS_ACTIVE_SUBORDINATES')
+    expect(body.employees).toEqual([{ id: SUB, name: 'Koffi Yao' }])
+    expect(queryMock.mock.calls.some((c) => /UPDATE "tenant_sotra"\.employees SET (is_active|deleted_at)/.test(String(c[0])))).toBe(false)
   })
 })

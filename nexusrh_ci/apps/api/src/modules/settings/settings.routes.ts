@@ -45,6 +45,7 @@ import {
 import { effectiveLeavePolicy, leavePolicySchema, parseLeavePolicy } from '../../services/paid-leave.service.js'
 import { loadEmployeeTenantContext } from '../../services/employee-tenant-context.service.js'
 import { MIN_RESPONSES_CEIL, MIN_RESPONSES_FLOOR, resolveMinResponses } from '../climate/climate.service.js'
+import { checkNewEmployeeManager, findApex, planImportHierarchy } from '../../services/employee-hierarchy.guard.js'
 
 // OWASP A03 — patterns de validation stricts
 const UUID_RE        = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -1513,6 +1514,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         last_name:     z.string().min(1).max(100).trim(),
         role:          z.enum(['admin', 'hr_manager', 'hr_officer', 'manager', 'employee', 'readonly', 'raf_site', 'dg']).optional(),
         department_id: z.guid().optional(),
+        // Responsable hiérarchique de la fiche squelette éventuellement créée.
+        manager_id:    z.guid().optional(),
         // Lien EXPLICITE vers une fiche employé du même tenant (1 compte ↔ 1 fiche).
         employee_id:   z.guid().optional(),
         is_active:     z.boolean().optional(),
@@ -1561,12 +1564,15 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             // Squelette d'employé aligné sur le plancher SMIG contrôlé par
             // POST/PATCH /employees (SMIG du pack du pays du tenant) — un salaire
             // sous ce plancher créait un dossier impossible à re-sauvegarder.
+            // Pas de salarié sans hiérarchie (sauf sommet) : même règle que POST /employees.
+            const hierarchy = await checkNewEmployeeManager(pool, schema, body.manager_id ?? null)
+            if (!hierarchy.ok) return reply.status(hierarchy.status).send({ error: hierarchy.error, code: hierarchy.code })
             const smig = await tenantDefaultSmig(schema)
             const emp = await pool.query(`
               INSERT INTO "${schema}".employees
-                (first_name, last_name, email, hire_date, is_active, job_title, base_salary, contract_type, department_id)
-              VALUES ($1,$2,$3,NOW(),$4,'Employé',$6,'cdi',$5) RETURNING id
-            `, [body.first_name, body.last_name, body.email, isActive, body.department_id, smig])
+                (first_name, last_name, email, hire_date, is_active, job_title, base_salary, contract_type, department_id, manager_id)
+              VALUES ($1,$2,$3,NOW(),$4,'Employé',$6,'cdi',$5,$7) RETURNING id
+            `, [body.first_name, body.last_name, body.email, isActive, body.department_id, smig, body.manager_id ?? null])
             employeeId = emp.rows[0].id as string
           }
         }
@@ -2841,10 +2847,35 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             if (!defaultSalaryPromise) defaultSalaryPromise = tenantDefaultSmig(schema)
             return defaultSalaryPromise
           }
+          // Pas de salarié sans hiérarchie : colonne « email_responsable »
+          // (email d'un salarié déjà en base OU d'une ligne PRÉCÉDENTE du
+          // fichier). Seul le sommet (aucun salarié sans responsable en base)
+          // peut être importé sans responsable. Une fiche existante déjà
+          // rattachée garde son responsable si la colonne est vide.
+          const managerCol = idx('email_responsable') >= 0 ? 'email_responsable' : 'responsable_email'
+          const existingRes = await pool.query<{ email: string; id: string; manager_id: string | null }>(
+            `SELECT lower(email) AS email, id, manager_id FROM "${schema}".employees
+              WHERE email IS NOT NULL AND deleted_at IS NULL AND is_active = true`,
+          )
+          const existing = new Map(existingRes.rows.map((r) => [r.email, { id: r.id, hasManager: r.manager_id !== null }]))
+          const plan = planImportHierarchy(
+            rows.map((row, i) => ({ line: i + 2, email: get(row, 'email'), managerEmail: get(row, managerCol) || null }))
+              .filter((r) => r.email),
+            existing,
+            (await findApex(pool, schema)) !== null,
+          )
+          const idByEmail = new Map(existingRes.rows.map((r) => [r.email, r.id]))
           for (let i = 0; i < rows.length; i++) {
             const row = rows[i]!
             const email = get(row, 'email')
             if (!email) { errors.push(`Ligne ${i + 2}: email manquant`); skipped++; continue }
+            const planError = plan.errors.get(i + 2)
+            if (planError) { errors.push(planError); skipped++; continue }
+            const managerEmail = get(row, managerCol).toLowerCase()
+            const managerId = managerEmail ? idByEmail.get(managerEmail) ?? null : null
+            if (managerEmail && !managerId) {
+              errors.push(`Ligne ${i + 2} : responsable ${managerEmail} non importé (sa ligne a été refusée).`); skipped++; continue
+            }
             const deptName = get(row, 'departement')
             let deptId: string | null = null
             if (deptName) {
@@ -2853,12 +2884,12 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             }
             try {
               const baseSalary = await salaryOrSmig(get(row, 'salaire_brut'))
-              await pool.query(`
+              const ins = await pool.query(`
                 INSERT INTO "${schema}".employees
                   (first_name, last_name, email, birth_date, phone, job_title, department_id,
                    hire_date, base_salary, contract_type, is_active, gender, cnps_number, city,
-                   weekly_hours, professional_category, iban, bank_name, employee_number)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NULLIF($19, ''))
+                   weekly_hours, professional_category, iban, bank_name, employee_number, manager_id)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NULLIF($19, ''),$20)
                 ON CONFLICT (email) DO UPDATE SET
                   first_name=EXCLUDED.first_name, last_name=EXCLUDED.last_name,
                   birth_date=EXCLUDED.birth_date, phone=EXCLUDED.phone,
@@ -2872,7 +2903,9 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
                   iban=COALESCE(EXCLUDED.iban, "${schema}".employees.iban),
                   bank_name=COALESCE(EXCLUDED.bank_name, "${schema}".employees.bank_name),
                   employee_number=COALESCE(NULLIF($19, ''), "${schema}".employees.employee_number),
+                  manager_id=COALESCE(EXCLUDED.manager_id, "${schema}".employees.manager_id),
                   updated_at=now()
+                RETURNING id
               `, [
                 get(row, 'prenom'), get(row, 'nom'), email,
                 toDate(get(row, 'date_naissance')), get(row, 'telephone') || null,
@@ -2892,7 +2925,10 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
                 get(row, 'banque') || null,
                 // Matricule facultatif (colonne « matricule ») : vide → généré par la base.
                 get(row, 'matricule').slice(0, 50),
+                managerId,
               ])
+              const newId = (ins.rows[0] as { id?: string } | undefined)?.id
+              if (newId) idByEmail.set(email.toLowerCase(), newId)
               inserted++
             } catch (e) { errors.push(`Ligne ${i + 2} (${email}): ${(e as Error).message}`); skipped++ }
           }
@@ -2908,7 +2944,10 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             let managerId: string | null = null
             const responsableEmail = get(row, 'responsable_email')
             if (responsableEmail) {
-              const u = await pool.query(`SELECT id FROM "${schema}".users WHERE email = $1 LIMIT 1`, [responsableEmail])
+              const u = await pool.query(
+                `SELECT id FROM "${schema}".employees WHERE lower(email) = lower($1) AND deleted_at IS NULL LIMIT 1`,
+                [responsableEmail],
+              )
               managerId = u.rows[0]?.id ?? null
               if (!managerId) {
                 errors.push(`Ligne ${i + 2}: responsable ${responsableEmail} introuvable (département créé sans manager)`)

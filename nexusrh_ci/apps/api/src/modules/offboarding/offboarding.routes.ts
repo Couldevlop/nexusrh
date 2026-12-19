@@ -37,6 +37,7 @@ import {
 import {
   DEPARTURE_REASON_KEY_RE, loadDepartureReasonCategories,
 } from '../../services/departure-reasons.service.js'
+import { checkCanDeactivate } from '../../services/employee-hierarchy.guard.js'
 
 const READ_ROLES = ['admin', 'hr_manager', 'hr_officer', 'readonly'] as const
 const WRITE_ROLES = ['admin', 'hr_manager', 'hr_officer'] as const
@@ -267,6 +268,16 @@ const offboardingRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(409).send({
           error: `Transition de statut interdite : ${cur.rows[0].status} → ${b.status}`, statusCode: 409,
         })
+      }
+      // La clôture archive le salarié : son équipe doit d'abord être réaffectée,
+      // sinon elle resterait rattachée à une fiche inactive (organigramme cassé).
+      if (b.status === 'closed') {
+        const deactivation = await checkCanDeactivate(rawPool, schema, cur.rows[0].employee_id)
+        if (!deactivation.ok) {
+          return reply.status(deactivation.status).send({
+            error: deactivation.error, code: deactivation.code, employees: deactivation.employees,
+          })
+        }
       }
 
       const sets: string[] = []
