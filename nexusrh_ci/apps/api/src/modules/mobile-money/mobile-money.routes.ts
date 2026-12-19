@@ -531,6 +531,25 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(422).send({ error: 'Provider inconnu sur ce paiement' })
       }
 
+      // Une relance déclenche un NOUVEAU virement : même garde que l'exécution
+      // de campagne (période clôturée + second acteur, réglable par tenant).
+      let release: PaymentRelease
+      try {
+        release = decidePaymentRelease(
+          await loadPaymentPeriodRows(rawPool, schema, 'ps.id = ANY($1::uuid[])', [[payment.pay_slip_id]]),
+          { userId: request.user.sub, role: request.user.role },
+          await loadPaymentDualApproval(rawPool, schema),
+        )
+      } catch (err) {
+        request.log.error({ err }, '[mobile-money] vérification de la double validation impossible (relance)')
+        return reply.status(500).send({ error: 'Vérification de la validation impossible : aucun virement relancé.' })
+      }
+      if (!release.allowed) {
+        auditLogMobileMoney(schema, request.user.sub, 'mobile_money.retry.refused', payment.id,
+          { reference: payment.reference, reason: release.reason }, request.ip ?? null)
+        return reply.status(release.status).send({ error: release.error, reason: release.reason })
+      }
+
       const retryResult = await initiateTransfer(schema, payment.provider, {
         phone: payment.phone_number,
         amount: retryAmount,

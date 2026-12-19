@@ -208,6 +208,64 @@ describe.each([
   })
 })
 
+// Chemins voisins qui font aussi sortir de l'argent : le fichier bancaire
+// téléchargé (déposé tel quel au guichet) et la relance d'un paiement échoué.
+describe('chemins voisins — même garde', () => {
+  function downloadBank(sub: string, role = 'admin') {
+    return app.inject({ method: 'GET', url: '/bank-transfer/file?month=2026-12&bank=SGCI', headers: auth(sub, role) })
+  }
+  function retryMm(sub: string, role = 'admin') {
+    return app.inject({ method: 'PATCH', url: '/mobile-money/payments/22222222-2222-4222-8222-222222222222/retry', headers: auth(sub, role) })
+  }
+  function failedPayment() {
+    queryMock.mockImplementation((sql: string) => {
+      if (sql.includes('mobile_money_payments mp')) {
+        return Promise.resolve({ rows: [{
+          id: '22222222-2222-4222-8222-222222222222', employee_id: ADMIN_B, pay_slip_id: SLIP, provider: 'wave',
+          phone_number: '+2250711122233', amount: '150000', reference: 'REF1', status: 'failed',
+          first_name: 'Awa', last_name: 'Koné',
+        }] })
+      }
+      return Promise.resolve({ rows: [] })
+    })
+  }
+
+  it('téléchargement du fichier bancaire par l’initiateur : refus 403, aucun fichier', async () => {
+    bankHappyPath()
+    periodRowsMock.mockResolvedValue(closedBy(ADMIN_A))
+    const res = await downloadBank(ADMIN_A)
+    expect(res.statusCode).toBe(403)
+    expect(res.json()).toMatchObject({ reason: 'initiator' })
+    expect(periodRowsMock).toHaveBeenCalledWith(expect.anything(), TENANT, expect.stringContaining('e.bank_name = $2'), ['2026-12', 'SGCI'])
+  })
+
+  it('téléchargement sur une période non clôturée : refus 409', async () => {
+    bankHappyPath()
+    dualMock.mockResolvedValue(false)
+    periodRowsMock.mockResolvedValue([{ status: 'pending_validation', initiatedBy: ADMIN_B }])
+    const res = await downloadBank(ADMIN_A)
+    expect(res.statusCode).toBe(409)
+  })
+
+  it('relance d’un paiement échoué par l’initiateur : refus 403, aucun virement', async () => {
+    failedPayment()
+    periodRowsMock.mockResolvedValue(closedBy(ADMIN_A))
+    const res = await retryMm(ADMIN_A)
+    expect(res.statusCode).toBe(403)
+    expect(initiateTransferMock).not.toHaveBeenCalled()
+    expect(periodRowsMock).toHaveBeenCalledWith(expect.anything(), TENANT, 'ps.id = ANY($1::uuid[])', [[SLIP]])
+  })
+
+  it('relance par un second acteur : virement relancé', async () => {
+    failedPayment()
+    periodRowsMock.mockResolvedValue(closedBy(ADMIN_A))
+    initiateTransferMock.mockResolvedValueOnce({ success: true, status: 'completed', transactionId: 'TX2' })
+    const res = await retryMm(ADMIN_B, 'hr_manager')
+    expect(res.statusCode).toBe(200)
+    expect(initiateTransferMock).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('decidePaymentRelease — cas purs', () => {
   it('lot vide : refus (rien à vérifier)', async () => {
     const { decidePaymentRelease } = await vi.importActual<typeof import('../services/payment-release.service.js')>('../services/payment-release.service.js')

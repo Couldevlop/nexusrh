@@ -315,6 +315,29 @@ const bankTransferRoutes: FastifyPluginAsync = async (fastify) => {
       const schema = request.user.schemaName
       const rows = await fetchTransfers(schema, month, bank, await requestHrScope(request, 'e'))
       if (rows.length === 0) return reply.status(404).send({ error: 'Aucun virement pour cette banque/période' })
+      // Le fichier téléchargé est le MÊME que celui envoyé à la banque : il se
+      // dépose tel quel au guichet. Même garde que POST /send (période clôturée
+      // + second acteur, réglable par tenant), sinon la double validation se
+      // contournerait par un simple téléchargement.
+      let release: PaymentRelease
+      try {
+        release = decidePaymentRelease(
+          await loadPaymentPeriodRows(rawPool, schema,
+            `ps.month = $1 AND e.payment_method = 'bank_transfer' AND e.bank_name = $2
+               AND e.iban IS NOT NULL AND e.iban <> ''`,
+            [month, bank]),
+          { userId: request.user.sub, role: request.user.role },
+          await loadPaymentDualApproval(rawPool, schema),
+        )
+      } catch (err) {
+        request.log.error({ err }, '[bank-transfer] vérification de la double validation impossible')
+        return reply.status(500).send({ error: 'Vérification de la validation impossible : aucun fichier généré.' })
+      }
+      if (!release.allowed) {
+        auditBank(schema, request.user.sub, 'bank_transfer.file_refused',
+          { month, bank, reason: release.reason }, request.ip ?? null)
+        return reply.status(release.status).send({ error: release.error, reason: release.reason })
+      }
       const tenant = await rawPool.query<{ name: string }>(`SELECT name FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema]).catch(() => ({ rows: [] as Array<{ name: string }> }))
       const file = await generateFile(schema, bank, month, rows, tenant.rows[0]?.name ?? 'NexusRH')
       auditBank(schema, request.user.sub, 'bank_transfer.file_downloaded', { month, bank, count: rows.length, templateVersion: file.templateVersion }, request.ip ?? null)
