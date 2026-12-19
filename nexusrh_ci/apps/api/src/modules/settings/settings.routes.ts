@@ -39,6 +39,7 @@ import {
   professionalCategoriesSchema, parseProfessionalCategories, categoriesForCountry,
   PROFESSIONAL_CATEGORIES_MAX,
 } from '../../services/professional-categories.service.js'
+import { migrateFreeTextCategories } from '../../services/category-minimum.service.js'
 import {
   effectiveTerminationRules, parseTerminationRules, terminationRulesSchema,
 } from '../../services/termination-rules.service.js'
@@ -590,17 +591,29 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         pays = asked.toUpperCase()
       }
       try {
-        const res = await pool.query<{ professional_categories: unknown }>(
-          `SELECT professional_categories FROM platform.tenants WHERE schema_name = $1 LIMIT 1`,
+        const res = await pool.query<{
+          professional_categories: unknown; category_minimum_blocking?: boolean | null; default_country_code?: string | null
+        }>(
+          `SELECT professional_categories, category_minimum_blocking, default_country_code
+             FROM platform.tenants WHERE schema_name = $1 LIMIT 1`,
           [request.user.schemaName],
         )
         if (!res.rows[0]) return reply.status(404).send({ error: 'Tenant introuvable' })
         const raw = res.rows[0].professional_categories
         const toutes = parseProfessionalCategories(raw)
+        // Grille de RÉFÉRENCE du pays (pack législatif) : proposée au
+        // pré-remplissage, jamais appliquée d'office (la grille du tenant reste
+        // vide tant que l'admin ne l'a pas copiée).
+        const refCountry = pays ?? (res.rows[0].default_country_code ?? 'CIV').toUpperCase()
+        const refPack = getPackByCountry(refCountry)
         return reply.send({
           data: pays === null ? toutes : categoriesForCountry(toutes, pays),
           configured: toutes.length > 0,
           max: PROFESSIONAL_CATEGORIES_MAX,
+          blocking: res.rows[0].category_minimum_blocking === true,
+          reference: refPack?.referenceCategoryGrids?.length
+            ? { countryCode: refPack.countryCode, packCode: refPack.code, grids: refPack.referenceCategoryGrids }
+            : null,
         })
       } catch (err) {
         fastify.log.error(err)
@@ -621,12 +634,31 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       const parsed = z.union([
         z.object({ categories: professionalCategoriesSchema }).strict(),
         z.object({ reset: z.literal(true) }).strict(),
+        // Réglage seul : minimum catégoriel bloquant (défaut : avertissement).
+        z.object({ blocking: z.boolean() }).strict(),
       ]).safeParse(request.body)
       if (!parsed.success) {
         return reply.status(400).send({
           error: 'Grille de catégories invalide',
           details: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
         })
+      }
+      const schema = request.user.schemaName
+      if ('blocking' in parsed.data) {
+        try {
+          const upd = await pool.query(
+            `UPDATE platform.tenants SET category_minimum_blocking = $1, updated_at = now() WHERE schema_name = $2 RETURNING id`,
+            [parsed.data.blocking, schema],
+          )
+          if (!upd.rows[0]) return reply.status(404).send({ error: 'Tenant introuvable' })
+          auditLogSettings(schema, request.user.sub, 'settings.category_minimum_blocking_updated', request.user.tenantId ?? null, {
+            blocking: parsed.data.blocking,
+          }, request.ip ?? null)
+          return reply.send({ blocking: parsed.data.blocking })
+        } catch (err) {
+          fastify.log.error(err)
+          return reply.status(500).send({ error: 'Erreur serveur' })
+        }
       }
       const next = 'categories' in parsed.data ? parsed.data.categories : null
       // Un pays inconnu du catalogue rendrait la catégorie INVISIBLE partout :
@@ -635,7 +667,6 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       if (inconnu) {
         return reply.status(400).send({ error: `Pays non pris en charge : ${inconnu.countryCode}` })
       }
-      const schema = request.user.schemaName
       try {
         const before = await pool.query<{ professional_categories: unknown }>(
           `SELECT professional_categories FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema],
@@ -652,7 +683,16 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             .map((c) => ({ key: c.key, minimum: c.minimum, countryCode: c.countryCode })),
           after: (next ?? []).map((c) => ({ key: c.key, minimum: c.minimum, countryCode: c.countryCode })),
         }, request.ip ?? null)
-        return reply.send({ data: next ?? [], configured: next !== null })
+        // Fiches existantes : une valeur libre égale à un libellé de la grille
+        // est rattachée à sa clé (idempotent, une valeur inconnue n'est jamais
+        // touchée). Échec non bloquant : la grille est enregistrée.
+        let migrated = 0
+        if (next !== null) {
+          try { migrated = await migrateFreeTextCategories(pool, schema, next) } catch (err) {
+            request.log.error({ err, schema }, 'Migration des catégories libres vers la grille en échec')
+          }
+        }
+        return reply.send({ data: next ?? [], configured: next !== null, migratedEmployees: migrated })
       } catch (err) {
         fastify.log.error(err)
         return reply.status(500).send({ error: 'Erreur serveur' })
