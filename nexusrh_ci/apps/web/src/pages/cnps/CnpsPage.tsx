@@ -67,6 +67,83 @@ interface ValidationIssue {
   employeeName?: string
 }
 
+/** Clôture des mois de la période à déclarer (GET /cnps/declarations/closure). */
+interface PeriodClosure {
+  totalMonths: number
+  closedMonths: string[]
+  partialMonths: string[]
+  openMonths: string[]
+  emptyMonths: string[]
+  anyClosed: boolean
+  complete: boolean
+}
+
+function isPeriodClosure(v: unknown): v is PeriodClosure {
+  const c = v as Partial<PeriodClosure> | null | undefined
+  return !!c && typeof c.anyClosed === 'boolean' && Array.isArray(c.closedMonths)
+    && Array.isArray(c.openMonths) && Array.isArray(c.emptyMonths) && typeof c.totalMonths === 'number'
+}
+
+/** Contrôles préalables de la DISA (réponse de POST /cnps/disa/generate). */
+interface DisaEmployeeRef { employee_id: string; nom: string; prenoms: string }
+interface DisaChecks { missingCnps: DisaEmployeeRef[]; missingBirthDate: DisaEmployeeRef[] }
+
+function isDisaChecks(v: unknown): v is DisaChecks {
+  const c = v as Partial<DisaChecks> | null | undefined
+  return !!c && Array.isArray(c.missingCnps) && Array.isArray(c.missingBirthDate)
+}
+
+/** Liste lisible des salariés signalés, tronquée au-delà de `max` noms. */
+function employeeList(refs: DisaEmployeeRef[], max = 10): { names: string; more: number } {
+  return {
+    names: refs.slice(0, max).map(r => `${r.nom} ${r.prenoms}`.trim()).join(', '),
+    more: Math.max(0, refs.length - max),
+  }
+}
+
+/** DISA enregistrée (GET /cnps/disa) — cycle de vie draft → filed (P1-3). */
+interface DisaRecord {
+  id: string; year: number; status: string | null
+  employees_count?: number | null; updated_at?: string | null
+  filed_at?: string | null
+}
+
+function isDisaRecordList(v: unknown): v is DisaRecord[] {
+  return Array.isArray(v) && v.every(r => !!r && typeof (r as DisaRecord).id === 'string' && typeof (r as DisaRecord).year === 'number')
+}
+
+/** Date ISO → JJ/MM/AAAA (fuseau Abidjan = UTC). */
+function frDay(iso: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? '')
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : ''
+}
+
+/** Rapprochement DISA ↔ déclarations périodiques (GET /cnps/disa/:year/reconciliation). */
+interface ReconAmounts { brut: number; amPfAt: number; retraite: number; cotisations: number }
+interface ReconMonth {
+  month: string
+  disa: ReconAmounts & { slips: number }
+  declared: (ReconAmounts & { slips: number }) | null
+  gap: ReconAmounts | null
+  status: 'ok' | 'gap' | 'missing' | 'legacy' | 'empty'
+  source: 'monthly' | 'quarterly' | null
+  overlap: boolean
+}
+interface ReconLegacy {
+  declarationId: string; months: string[]; partial: boolean
+  gap: { brut: number; cotisations: number } | null
+}
+interface DisaReconciliation {
+  months: ReconMonth[]; legacy: ReconLegacy[]; balanced: boolean
+  totals: { gap: ReconAmounts }
+  disaSource: 'disa' | 'payslips'
+}
+
+function isReconciliation(v: unknown): v is DisaReconciliation {
+  const r = v as Partial<DisaReconciliation> | null | undefined
+  return !!r && Array.isArray(r.months) && Array.isArray(r.legacy) && typeof r.balanced === 'boolean' && !!r.totals
+}
+
 interface ValidationResult {
   valid: boolean
   year: number; quarter: number
@@ -82,6 +159,9 @@ export default function CnpsPage() {
   const queryClient = useQueryClient()
   const tenantConfig = useAuthStore(s => s.tenantConfig)
   const hasSubsidiaries = tenantConfig?.hasSubsidiaries === true
+  // Dépôt de la DISA : réservé au DRH (admin, hr_manager), comme côté API.
+  const role = useAuthStore(s => s.user?.role ?? '')
+  const canFileDisa = role === 'admin' || role === 'hr_manager'
 
   const currentYear = new Date().getFullYear()
   const [year, setYear] = useState(currentYear)
@@ -100,8 +180,15 @@ export default function CnpsPage() {
   // CNP-004/005 — DISA annuelle (génération + export CSV/Excel). Exercice
   // déclaré = année N-1 (dépôt avant le 31 mars N+1) : proposé par défaut.
   const [disaYear, setDisaYear] = useState(currentYear - 1)
-  const [disaLoading, setDisaLoading] = useState<'generate' | 'csv' | 'xlsx' | null>(null)
+  const [disaLoading, setDisaLoading] = useState<'generate' | 'csv' | 'xlsx' | 'dasc' | null>(null)
   const [disaMsg, setDisaMsg] = useState<string | null>(null)
+  // P1-4 — salariés sans n° CNPS / date de naissance (avertissement non bloquant).
+  const [disaChecks, setDisaChecks] = useState<DisaChecks | null>(null)
+  // Dépôt en deux temps (bouton puis confirmation) : l'action est irréversible.
+  const [disaFileConfirm, setDisaFileConfirm] = useState(false)
+  // P1-2 — rapprochement DISA ↔ déclarations, chargé à la demande (lecture seule).
+  const [recon, setRecon] = useState<DisaReconciliation | null>(null)
+  const [reconLoading, setReconLoading] = useState(false)
 
   // Charge les filiales SEULEMENT en multi-filiales (cf. Palier 3)
   const { data: entitiesData } = useQuery<{ data: LegalEntity[] }>({
@@ -127,7 +214,47 @@ export default function CnpsPage() {
 
   // Tuiles : périmètre CNPS CI (filiales étrangères exclues côté API), filtrées
   // sur la filiale choisie le cas échéant.
-  const { data: summaryData } = useQuery<{ data: unknown[]; totals: Record<string, number>; year: number }>({
+  // Clôture des mois de la période choisie, lue AVANT « Générer » : la
+  // déclaration ne retient que les bulletins des périodes clôturées, et l'API
+  // refuse (409) une période dont aucun mois n'est clôturé.
+  const closureParams: Record<string, string | number> = declPeriod === 'monthly'
+    ? { year, month: monthValue, ...entityParams }
+    : { year, quarter, ...entityParams }
+  const { data: closureData } = useQuery<{ data?: unknown }>({
+    queryKey: ['cnps-declaration-closure', year, declPeriod, quarter, monthValue, scopedEntityId],
+    queryFn: () => api.get('/cnps/declarations/closure', { params: closureParams }).then(r => r.data),
+    enabled: !subsidiaryMissing,
+  })
+  const closure = isPeriodClosure(closureData?.data) ? closureData.data : null
+  const excludedMonths = closure
+    ? [...closure.openMonths, ...closure.partialMonths, ...closure.emptyMonths].sort().join(', ')
+    : ''
+
+  // DISA déjà enregistrées (statut draft / filed) de la filiale choisie.
+  const { data: disaListData } = useQuery<{ data?: unknown }>({
+    queryKey: ['cnps-disa', scopedEntityId],
+    queryFn: () => api.get('/cnps/disa', { params: entityParams }).then(r => r.data),
+    enabled: !subsidiaryMissing,
+  })
+  const disaRecord = isDisaRecordList(disaListData?.data)
+    ? disaListData.data.find(r => r.year === disaYear) ?? null
+    : null
+  const disaFiled = disaRecord?.status === 'filed'
+
+  const fileDisaMut = useMutation({
+    mutationFn: (id: string) => api.post(`/cnps/disa/${id}/file`),
+    onSuccess: () => {
+      setDisaFileConfirm(false)
+      setDisaMsg(t('disa.lifecycle.filedOk', { year: disaYear }))
+      void queryClient.invalidateQueries({ queryKey: ['cnps-disa'] })
+    },
+    onError: async (e: unknown) => {
+      setDisaFileConfirm(false)
+      setDisaMsg(await apiErrorMessage(e, t('disa.lifecycle.fileError')))
+    },
+  })
+
+  const { data: summaryData } = useQuery<{ data: unknown[]; totals: Record<string, number>; year: number; unclosedMonths?: string[] }>({
     queryKey: ['cnps-summary', year, scopedEntityId],
     queryFn: () => api.get('/cnps/summary', {
       params: scopedEntityId ? { year, legalEntityId: scopedEntityId } : { year },
@@ -144,6 +271,7 @@ export default function CnpsPage() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['cnps-declarations'] })
+      void queryClient.invalidateQueries({ queryKey: ['cnps-declaration-closure'] })
       setValidation(null)
     },
   })
@@ -217,11 +345,15 @@ export default function CnpsPage() {
 
   // CNP-004 — génère la DISA annuelle (cumuls 12 mois par employé)
   const handleDisaGenerate = async () => {
-    setDisaLoading('generate'); setDisaMsg(null)
+    setDisaLoading('generate'); setDisaMsg(null); setDisaChecks(null)
     try {
       const res = await api.post('/cnps/disa/generate',
         scopedEntityId ? { year: disaYear, legalEntityId: scopedEntityId } : { year: disaYear })
-      const d = (res.data as { data?: { employeesCount?: number; unclosedPeriodsIgnored?: number; unclosedMonthsIgnored?: string[] } })?.data
+      const d = (res.data as { data?: {
+        employeesCount?: number; unclosedPeriodsIgnored?: number; unclosedMonthsIgnored?: string[]; checks?: unknown
+      } })?.data
+      if (isDisaChecks(d?.checks)) setDisaChecks(d.checks)
+      void queryClient.invalidateQueries({ queryKey: ['cnps-disa'] })
       const n = d?.employeesCount ?? 0
       const generated = t('disa.generated', { count: n, year: disaYear, defaultValue: `DISA ${disaYear} générée (${n} salariés).` })
       // Bulletins de périodes non clôturées : écartés par l'API, signalés ici.
@@ -234,6 +366,30 @@ export default function CnpsPage() {
         : generated)
     } catch (e) {
       setDisaMsg(await apiErrorMessage(e, t('disa.error', 'Échec de la génération DISA.')))
+    } finally { setDisaLoading(null) }
+  }
+  const handleReconcile = async () => {
+    setReconLoading(true); setDisaMsg(null)
+    try {
+      const res = await api.get(`/cnps/disa/${disaYear}/reconciliation`, { params: entityParams })
+      const d = (res.data as { data?: unknown })?.data
+      setRecon(isReconciliation(d) ? d : null)
+    } catch (e) {
+      setRecon(null)
+      setDisaMsg(await apiErrorMessage(e, t('disa.recon.error')))
+    } finally { setReconLoading(false) }
+  }
+  // P1-1 — DASC (EN-GRC-10 v05) : récapitulatif préparatoire en Excel.
+  const handleDascExport = async () => {
+    setDisaLoading('dasc'); setDisaMsg(null)
+    try {
+      const res = await api.get(`/cnps/disa/${disaYear}/dasc`, { responseType: 'blob', params: { ...entityParams, format: 'xlsx' } })
+      const blobUrl = URL.createObjectURL(res.data as Blob)
+      const a = document.createElement('a')
+      a.href = blobUrl; a.download = `DASC_${disaYear}_CNPS_preparatoire.xlsx`; a.click()
+      URL.revokeObjectURL(blobUrl)
+    } catch (e) {
+      setDisaMsg(await apiErrorMessage(e, t('disa.dasc.error')))
     } finally { setDisaLoading(null) }
   }
   // CNP-005 — export DISA (formulaire CNPS EN-GIC-11) en CSV ou Excel, celle
@@ -271,7 +427,7 @@ export default function CnpsPage() {
             <select
               aria-label={t('validator.subsidiary')}
               value={scopedEntityId}
-              onChange={e => { setLegalEntityId(e.target.value); setValidation(null); setValidateError(null); setRnsError(null); setExportError(null); setDisaMsg(null) }}
+              onChange={e => { setLegalEntityId(e.target.value); setValidation(null); setValidateError(null); setRnsError(null); setExportError(null); setDisaMsg(null); setDisaChecks(null) }}
               className="rounded-lg border border-input bg-background px-3 py-2 text-sm focus:ring-2 focus:ring-ring outline-none min-w-[220px]"
             >
               <option value="">{t('validator.chooseSubsidiary')}</option>
@@ -381,11 +537,12 @@ export default function CnpsPage() {
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <select value={disaYear} onChange={e => setDisaYear(parseInt(e.target.value))}
+            <select value={disaYear} onChange={e => { setDisaYear(parseInt(e.target.value)); setDisaChecks(null); setDisaFileConfirm(false); setRecon(null) }}
               className="rounded-lg border border-input bg-background px-3 py-2 text-sm font-semibold focus:ring-2 focus:ring-ring outline-none">
               {[currentYear - 1, currentYear - 2, currentYear].map(y => <option key={y} value={y}>{y}</option>)}
             </select>
-            <button onClick={() => void handleDisaGenerate()} disabled={disaLoading !== null || subsidiaryMissing}
+            <button onClick={() => void handleDisaGenerate()} disabled={disaLoading !== null || subsidiaryMissing || disaFiled}
+              title={disaFiled ? t('disa.lifecycle.locked') : undefined}
               className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50">
               {disaLoading === 'generate' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               {t('disa.generate', 'Générer la DISA')}
@@ -400,9 +557,122 @@ export default function CnpsPage() {
               {disaLoading === 'csv' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
               {t('disa.exportCsv', 'Exporter (CSV)')}
             </button>
+            <button onClick={() => void handleDascExport()} disabled={disaLoading !== null || subsidiaryMissing}
+              title={t('disa.dasc.hint')}
+              className="flex items-center gap-2 rounded-lg border border-primary bg-background px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/5 disabled:opacity-50">
+              {disaLoading === 'dasc' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+              {t('disa.dasc.export')}
+            </button>
+            <button onClick={() => void handleReconcile()} disabled={reconLoading || subsidiaryMissing}
+              className="flex items-center gap-2 rounded-lg border border-input bg-background px-4 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-50">
+              {reconLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldCheck className="h-4 w-4" />}
+              {t('disa.recon.button')}
+            </button>
           </div>
         </div>
+        <p data-testid="dasc-note" className="mt-2 text-xs text-muted-foreground">{t('disa.dasc.hint')}</p>
+        {disaRecord && (
+          <div data-testid="disa-status" className={`mt-3 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+            disaFiled ? 'border-green-200 bg-green-50 text-green-800' : 'border-border bg-muted/40 text-muted-foreground'}`}>
+            {disaFiled ? <CheckCircle className="h-3.5 w-3.5" /> : <FileText className="h-3.5 w-3.5" />}
+            <span className="font-semibold">
+              {disaFiled
+                ? t('disa.lifecycle.filed', { year: disaYear, date: frDay(disaRecord.filed_at) })
+                : t('disa.lifecycle.draft', { year: disaYear, date: frDay(disaRecord.updated_at) })}
+            </span>
+            {disaFiled && <span>{t('disa.lifecycle.locked')}</span>}
+            {!disaFiled && canFileDisa && !disaFileConfirm && (
+              <button type="button" onClick={() => setDisaFileConfirm(true)}
+                className="ml-auto rounded-md border border-primary px-2.5 py-1 font-semibold text-primary hover:bg-primary/5">
+                {t('disa.lifecycle.markFiled')}
+              </button>
+            )}
+            {!disaFiled && canFileDisa && disaFileConfirm && (
+              <span className="ml-auto flex items-center gap-2">
+                <span>{t('disa.lifecycle.confirm')}</span>
+                <button type="button" onClick={() => fileDisaMut.mutate(disaRecord.id)} disabled={fileDisaMut.isPending}
+                  className="rounded-md bg-primary px-2.5 py-1 font-semibold text-primary-foreground disabled:opacity-50">
+                  {fileDisaMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : t('disa.lifecycle.confirmYes')}
+                </button>
+                <button type="button" onClick={() => setDisaFileConfirm(false)}
+                  className="rounded-md border border-border px-2.5 py-1 font-semibold">
+                  {t('disa.lifecycle.confirmNo')}
+                </button>
+              </span>
+            )}
+          </div>
+        )}
         {disaMsg && <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">{disaMsg}</p>}
+        {disaChecks && (disaChecks.missingCnps.length > 0 || disaChecks.missingBirthDate.length > 0) && (
+          <div data-testid="disa-checks" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 space-y-1">
+            <p className="font-semibold flex items-center gap-1">
+              <AlertTriangle className="h-3.5 w-3.5" /> {t('disa.checks.title')}
+            </p>
+            {([
+              ['missingCnps', disaChecks.missingCnps],
+              ['missingBirthDate', disaChecks.missingBirthDate],
+            ] as const).filter(([, refs]) => refs.length > 0).map(([key, refs]) => {
+              const { names, more } = employeeList(refs)
+              return (
+                <p key={key}>
+                  {t(`disa.checks.${key}`, { count: refs.length, names })}
+                  {more > 0 ? ` ${t('disa.checks.more', { count: more })}` : ''}
+                </p>
+              )
+            })}
+          </div>
+        )}
+        {recon && (
+          <div data-testid="disa-recon" className="mt-4 space-y-2">
+            <p className={`flex items-center gap-1 text-xs font-semibold ${recon.balanced ? 'text-green-700' : 'text-amber-700'}`}>
+              {recon.balanced ? <CheckCircle className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+              {recon.balanced ? t('disa.recon.balanced') : t('disa.recon.unbalanced', { gap: formatFCFA(recon.totals.gap.brut) })}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {recon.disaSource === 'disa' ? t('disa.recon.sourceDisa') : t('disa.recon.sourcePayslips')}
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b text-left text-muted-foreground">
+                    <th className="py-1 pr-2">{t('disa.recon.col.month')}</th>
+                    <th className="py-1 pr-2 text-right">{t('disa.recon.col.disaGross')}</th>
+                    <th className="py-1 pr-2 text-right">{t('disa.recon.col.declaredGross')}</th>
+                    <th className="py-1 pr-2 text-right">{t('disa.recon.col.gapGross')}</th>
+                    <th className="py-1 pr-2 text-right">{t('disa.recon.col.gapAmPfAt')}</th>
+                    <th className="py-1 pr-2 text-right">{t('disa.recon.col.gapRetraite')}</th>
+                    <th className="py-1 pr-2 text-right">{t('disa.recon.col.gapCotisations')}</th>
+                    <th className="py-1">{t('disa.recon.col.status')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recon.months.map(m => (
+                    <tr key={m.month} data-testid={`recon-${m.month}`} className={`border-b ${m.status === 'gap' || m.status === 'missing' ? 'bg-amber-50' : ''}`}>
+                      <td className="py-1 pr-2 font-medium">{m.month}</td>
+                      <td className="py-1 pr-2 text-right">{formatFCFA(m.disa.brut)}</td>
+                      <td className="py-1 pr-2 text-right">{m.declared ? formatFCFA(m.declared.brut) : '—'}</td>
+                      <td className="py-1 pr-2 text-right">{m.gap ? formatFCFA(m.gap.brut) : '—'}</td>
+                      <td className="py-1 pr-2 text-right">{m.gap ? formatFCFA(m.gap.amPfAt) : '—'}</td>
+                      <td className="py-1 pr-2 text-right">{m.gap ? formatFCFA(m.gap.retraite) : '—'}</td>
+                      <td className="py-1 pr-2 text-right">{m.gap ? formatFCFA(m.gap.cotisations) : '—'}</td>
+                      <td className="py-1">
+                        {t(`disa.recon.status.${m.status}`)}
+                        {m.overlap ? ` · ${t('disa.recon.overlap')}` : ''}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {recon.legacy.map(g => (
+              <p key={g.declarationId} className="text-xs text-muted-foreground">
+                {g.gap
+                  ? t('disa.recon.legacy', { months: g.months.join(', '), gross: formatFCFA(g.gap.brut), contributions: formatFCFA(g.gap.cotisations) })
+                  : t('disa.recon.legacyPartial', { months: g.months.join(', ') })}
+              </p>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Récapitulatif annuel */}
@@ -419,6 +689,11 @@ export default function CnpsPage() {
               <p className="text-sm font-bold mt-1">{value}</p>
             </div>
           ))}
+          {(summaryData?.unclosedMonths?.length ?? 0) > 0 && (
+            <p className="col-span-2 lg:col-span-4 text-xs text-amber-700">
+              {t('summary.closedOnly', { months: (summaryData?.unclosedMonths ?? []).join(', ') })}
+            </p>
+          )}
         </div>
       )}
 
@@ -486,12 +761,33 @@ export default function CnpsPage() {
           </button>
           <button
             onClick={() => generateMut.mutate()}
-            disabled={generateMut.isPending || (validation !== null && !validation.valid) || subsidiaryMissing}
+            disabled={generateMut.isPending || (validation !== null && !validation.valid) || subsidiaryMissing || (closure !== null && !closure.anyClosed)}
             className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
             {generateMut.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
             {t('validator.generateDeclaration')}
           </button>
         </div>
+
+        {closure && !subsidiaryMissing && (
+          !closure.anyClosed ? (
+            <p role="alert" data-testid="closure-warning" className="mb-3 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              <XCircle className="h-4 w-4 mt-0.5 shrink-0" />
+              {t('validator.closure.none', { months: excludedMonths })}
+            </p>
+          ) : !closure.complete ? (
+            <p role="status" data-testid="closure-warning" className="mb-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+              {t('validator.closure.partial', {
+                closed: closure.closedMonths.length, total: closure.totalMonths, months: excludedMonths,
+              })}
+            </p>
+          ) : (
+            <p data-testid="closure-ok" className="mb-3 flex items-center gap-2 text-xs text-green-700">
+              <CheckCircle className="h-3.5 w-3.5" />
+              {t('validator.closure.complete', { total: closure.totalMonths })}
+            </p>
+          )
+        )}
 
         {validateError && (
           <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">

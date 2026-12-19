@@ -8,6 +8,7 @@ import { requestHrScope, requestEmployeeScope, employeeInHrScope, requestSensiti
 import { maskSensitive, maskSensitiveRows } from '../../services/sensitive-mask.js'
 import { loadEmployeeTenantContext } from '../../services/employee-tenant-context.service.js'
 import { DEFAULT_LEGISLATION_PACK, type LegislationPack } from '../../services/legislation-packs.js'
+import { checkCanDeactivate } from '../../services/employee-hierarchy.guard.js'
 
 // OWASP A03 — validation stricte du body POST /contracts (whitelist de champs
 // et types). Rejette les types inattendus et les enums hors liste légale OHADA/CI.
@@ -306,6 +307,16 @@ const contractsRoutes: FastifyPluginAsync = async (fastify) => {
         const scope = await requestEmployeeScope(request, 'contracts.employee_id')
         const own = await contractOwner(schema, id, scope)
         if (own && isSelfAction(request, own)) return reply.status(403).send({ error: SELF_ACTION_ERROR })
+        // La rupture désactive le salarié : son équipe doit d'abord être réaffectée.
+        if (own) {
+          const deactivation = await checkCanDeactivate(pool, schema, own, await requestHrScope(request, 'e'))
+          if (!deactivation.ok) {
+            return reply.status(deactivation.status).send({
+              error: deactivation.error, code: deactivation.code,
+            employees: deactivation.employees, hiddenCount: deactivation.hiddenCount,
+            })
+          }
+        }
         const res = await pool.query(`
           UPDATE "${schema}".contracts
           SET status = 'terminated', end_date = $1, updated_at = now()

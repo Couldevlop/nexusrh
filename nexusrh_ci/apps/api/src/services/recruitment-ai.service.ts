@@ -273,7 +273,7 @@ async function analyzeWithClaude(
   const msg = await client.messages.create({
     model:       claudeModel(creds),
     max_tokens:  Math.min(config.ai.maxTokens, 2048),
-    temperature: 0.2,
+    // Pas de `temperature` : refusée en 400 par Claude 4.7 et suivants (claude-models.ts).
     system:      SYSTEM_PROMPT,
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     messages:    [{ role: 'user', content: userContent as any }],
@@ -696,7 +696,7 @@ async function callClaudeRaw(prompt: string, maxTokens: number, creds?: AiCreds,
   const msg = await client.messages.create({
     model,
     max_tokens:  maxTokens,
-    temperature: 0.3,
+    // Pas de `temperature` : refusée en 400 par Claude 4.7 et suivants (claude-models.ts).
     messages:    [{ role: 'user', content: prompt }],
   })
   const latencyMs = Date.now() - t0

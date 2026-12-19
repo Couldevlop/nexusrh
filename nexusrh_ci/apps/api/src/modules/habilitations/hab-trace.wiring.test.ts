@@ -6,6 +6,7 @@
  * écrit la trace pour l'utilisateur habilité, et pour lui seul. Sans ce banc,
  * la fonction de classement pourrait rester correcte et muette.
  */
+import { scalarText } from '../../utils/scalar-text.js'
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 
@@ -110,7 +111,7 @@ beforeEach(() => {
     if (q.includes('INSERT INTO') && q.includes('audit_log')) {
       store.audits.push({
         action: String(params[1]),
-        entityId: params[3] === null ? null : String(params[3]),
+        entityId: params[3] === null ? null : scalarText(params[3]),
         changes: JSON.parse(String(params[4])) as Record<string, unknown>,
       })
       return { rows: [] }

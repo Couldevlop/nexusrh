@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DEFAULT_CLAUDE_MODEL, resolveClaudeModel } from './services/claude-models.js'
 
 const envSchema = z.object({
   NODE_ENV:     z.enum(['development', 'production', 'test']).default('development'),
@@ -75,7 +76,9 @@ const envSchema = z.object({
   GOOGLE_CALLBACK_URL:  z.string().default('http://localhost:4001/auth/google/callback'),
 
   ANTHROPIC_API_KEY: z.string().optional(),
-  AI_MODEL:          z.string().default('claude-sonnet-4-20250514'),
+  // Défaut = modèle actif (services/claude-models.ts). Une valeur d'environnement
+  // désignant un modèle RETIRÉ est remplacée par son successeur (voir `ai.model`).
+  AI_MODEL:          z.string().default(DEFAULT_CLAUDE_MODEL),
   AI_MAX_TOKENS:     z.coerce.number().default(4096),
   AI_TEMPERATURE:    z.coerce.number().default(0.3),
   // Fournisseur IA par défaut au niveau plateforme (repli quand un tenant n'a
@@ -293,7 +296,7 @@ export const config = {
 
   ai: {
     apiKey:          env.ANTHROPIC_API_KEY,
-    model:           env.AI_MODEL,
+    model:           resolveClaudeModel(env.AI_MODEL),
     maxTokens:       env.AI_MAX_TOKENS,
     temperature:     env.AI_TEMPERATURE,
     defaultProvider: env.AI_DEFAULT_PROVIDER,

@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from './App'
 import { refreshCsrfToken, clearCsrfToken } from '@/lib/api'
+import { listenOrgChartChanges } from '@/lib/org-chart-sync'
 import './i18n' // initialise i18next (FR par défaut, EN) avant le premier rendu
 import './index.css'
 
@@ -19,6 +20,9 @@ const queryClient = new QueryClient({
 // OWASP A01 — Au logout depuis n'importe quel store/composant, purger TOUT
 // le cache React Query (bulletins, employés, paie en attente, etc.) pour
 // éviter qu'un autre user qui rouvre l'onglet voit des données mises en cache.
+// Mouvements de personnel / réorganisation → organigramme rechargé sans F5.
+listenOrgChartChanges(queryClient)
+
 if (typeof window !== 'undefined') {
   window.addEventListener('nexusrh:logout', () => {
     queryClient.clear()

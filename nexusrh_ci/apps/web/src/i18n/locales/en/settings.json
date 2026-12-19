@@ -112,7 +112,8 @@
       "rccm": "RCCM",
       "atRate": "CNPS AT rate (e.g. 0.03)",
       "senderName": "Sender name (e.g. HR SOTRA)",
-      "senderEmail": "Sender email (e.g. hr@mycompany.ci)"
+      "senderEmail": "Sender email (e.g. hr@mycompany.ci)",
+      "cnpsAffiliationDate": "CNPS affiliation date"
     },
     "emailSender": "Company email sender",
     "emailSenderHint": "Address used as the sender of emails to your staff (access creation, reset). Leave empty to use the platform default sender.",
@@ -222,7 +223,10 @@
       "create": "Create",
       "creating": "Creating...",
       "error": "Creation failed. If the problem persists, refresh the list: the account may have been created despite the error.",
-      "employee": "Linked employee record (optional)"
+      "employee": "Linked employee record (optional)",
+      "manager": "Line manager of the employee record",
+      "chooseManager": "— Choose the line manager —",
+      "managerHelp": "Required to create the employee record (except the top of the hierarchy): create the top positions first (CEO, directors)."
     },
     "confirmResetMfa": "Reset two-factor authentication for {{name}}? Their current authenticator and backup codes will stop working; a new QR code will be shown at their next sign-in.",
     "resetMfaTitle": "Reset two-factor authentication (MFA)",
@@ -424,7 +428,8 @@
       "updating": "Updating...",
       "creating": "Creating...",
       "save": "Save",
-      "createSubsidiary": "Create subsidiary"
+      "createSubsidiary": "Create subsidiary",
+      "cnpsAffiliationDate": "Subsidiary CNPS affiliation date"
     }
   },
   "dataImport": {

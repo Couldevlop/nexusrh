@@ -105,7 +105,9 @@ export default function PayslipBuilder() {
   useEffect(() => {
     if (!active) return
     let cancelled = false
-    const handle = setTimeout(async () => {
+    // Toutes les erreurs sont captées dans la fonction (aperçu best-effort) :
+    // la promesse ne peut pas être rejetée, d'où le `void`.
+    const renderPreview = async () => {
       setPreviewing(true)
       try {
         const res = await api.post('/settings/payslip-template/preview', {
@@ -118,7 +120,8 @@ export default function PayslipBuilder() {
         const url = URL.createObjectURL(res.data as Blob)
         setPreviewUrl(prev => { if (prev) URL.revokeObjectURL(prev); return url })
       } catch { /* aperçu best-effort */ } finally { if (!cancelled) setPreviewing(false) }
-    }, 600)
+    }
+    const handle = setTimeout(() => { void renderPreview() }, 600)
     return () => { cancelled = true; clearTimeout(handle) }
   }, [active])
 
@@ -129,18 +132,20 @@ export default function PayslipBuilder() {
       if (meta?.multiCountry && Object.keys(model.byCountry).length) body.byCountry = model.byCountry
       await api.put('/settings/payslip-template', body)
     },
-    onSuccess: () => { setSaved(true); setTimeout(() => setSaved(false), 2500); qc.invalidateQueries({ queryKey: ['settings-payslip-template'] }) },
+    onSuccess: () => { setSaved(true); setTimeout(() => setSaved(false), 2500); void qc.invalidateQueries({ queryKey: ['settings-payslip-template'] }) },
   })
 
   async function handleLogo(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
+    // Élément capturé AVANT l'await : c'est lui qu'on remet à zéro ensuite.
+    const input = e.target
+    const file = input.files?.[0]
     if (!file) return
     setUploading(true)
     try {
       const fd = new FormData(); fd.append('file', file)
       const res = await api.post('/settings/payslip-template/logo', fd, { headers: { 'Content-Type': 'multipart/form-data' } })
       patch({ logoAssetId: (res.data as { data: { logoAssetId: string } }).data.logoAssetId })
-    } finally { setUploading(false); e.target.value = '' }
+    } finally { setUploading(false); input.value = '' }
   }
 
   // Réordonnancement par glisser-déposer (setData obligatoire Firefox ; pas de

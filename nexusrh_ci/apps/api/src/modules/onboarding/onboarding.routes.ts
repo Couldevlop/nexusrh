@@ -349,7 +349,7 @@ const onboardingRoutes: FastifyPluginAsync = async (fastify) => {
         sql += ` AND j.status = $${i++}`; params.push(status)
       }
       if (request.user.role === 'manager') {
-        const emailParam = `$${i++}`
+        const emailParam = `$${i}`
         sql += ` AND ${managerScopeSql(schema, 'e', `(SELECT id FROM "${schema}".employees WHERE email = ${emailParam} LIMIT 1)`)}`
         params.push(request.user.email)
       }

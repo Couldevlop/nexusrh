@@ -13,7 +13,9 @@ export interface FieldMapping {
   employeePath: string
   employeeMatchBy: 'matricule' | 'email' | 'badge_id'
   timestampPath: string
-  timestampFormat: 'iso8601' | 'epoch_s' | 'epoch_ms' | string
+  // `string & {}` : garde l'autocomplétion des trois formats connus sans
+  // fermer le type (un format inconnu est rejeté à l'exécution).
+  timestampFormat: 'iso8601' | 'epoch_s' | 'epoch_ms' | (string & {})
   directionPath?: string
   directionInValue?: string
   directionOutValue?: string

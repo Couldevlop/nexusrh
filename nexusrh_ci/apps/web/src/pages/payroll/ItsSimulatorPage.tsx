@@ -211,7 +211,8 @@ export default function ItsSimulatorPage() {
     enabled: !!pays,
     staleTime: 10 * 60 * 1000,
   })
-  const categories = categoriesQ.data ?? []
+  // Tableau mémoïsé : un `?? []` neuf à chaque rendu relançait les useMemo qui en dépendent.
+  const categories = useMemo(() => categoriesQ.data ?? [], [categoriesQ.data])
 
   useEffect(() => {
     if (!pays && tenantQ.data?.countryCode) setPays(tenantQ.data.countryCode)

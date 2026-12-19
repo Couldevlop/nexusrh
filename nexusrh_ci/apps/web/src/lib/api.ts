@@ -1,6 +1,7 @@
-import axios from 'axios'
+import axios, { AxiosHeaders, type AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import { useAuthStore } from '@/stores/authStore'
 import i18n from '@/i18n'
+import { affectsOrgChart, notifyOrgChartChanged } from './org-chart-sync'
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '/api'
 
@@ -75,11 +76,31 @@ async function trySilentRefresh(): Promise<string | null> {
   return refreshPromise
 }
 
+/** Champs du corps d'erreur que l'intercepteur lit (posés par l'API). */
+interface ApiErrorBody {
+  maintenance?: boolean
+  offline?: boolean
+  billingLocked?: boolean
+  error?: unknown
+}
+
+/** Retour à la page de connexion (rechargement complet : purge l'état en mémoire). */
+function redirectToLogin(): void {
+  window.location.href = '/login'
+}
+
 // Intercepteur réponse : 401 → refresh silencieux + rejeu (sinon déconnexion),
 // 503 → bannière maintenance.
 api.interceptors.response.use(
-  (response) => response,
-  async (error) => {
+  (response) => {
+    // Écriture réussie sur un salarié / service / mobilité / sortie… :
+    // l'organigramme ouvert se recharge (lib/org-chart-sync.ts).
+    if (affectsOrgChart(response.config?.method, response.config?.url)) notifyOrgChartChanged()
+    return response
+  },
+  // Une erreur arrivant ici est une AxiosError (ou CanceledError, qui en hérite) :
+  // elle est rejetée telle quelle, les appelants lisent `err.response`.
+  async (error: AxiosError<ApiErrorBody | undefined>) => {
     if (error.response?.status === 503 && error.response?.data?.maintenance) {
       window.dispatchEvent(new CustomEvent('nexusrh:maintenance'))
     }
@@ -95,7 +116,7 @@ api.interceptors.response.use(
         try { sessionStorage.setItem('nexusrh:offline-message', message) } catch { /* quota */ }
         if (useAuthStore.getState().token) {
           useAuthStore.getState().logout()
-          window.location.href = '/login'
+          redirectToLogin()
         }
       }
     }
@@ -122,12 +143,12 @@ api.interceptors.response.use(
       // token n'est plus en localStorage : il vit dans un cookie httpOnly que le
       // navigateur envoie automatiquement (withCredentials) — d'où le test sur
       // `token` et non sur `refreshToken` (absent après un rechargement de page).
-      const original = error.config as (typeof error.config & { _retry?: boolean }) | undefined
+      const original = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined
       if (original && !original._retry && useAuthStore.getState().token) {
         original._retry = true
         const newToken = await trySilentRefresh()
         if (newToken) {
-          original.headers = original.headers ?? {}
+          original.headers = original.headers ?? new AxiosHeaders()
           original.headers['Authorization'] = `Bearer ${newToken}`
           return api(original)
         }
@@ -137,7 +158,7 @@ api.interceptors.response.use(
       // déconnexion propre et retour au login.
       if (useAuthStore.getState().token) {
         useAuthStore.getState().logout()
-        window.location.href = '/login'
+        redirectToLogin()
       }
     }
     return Promise.reject(error)

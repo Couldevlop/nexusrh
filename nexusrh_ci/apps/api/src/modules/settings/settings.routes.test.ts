@@ -137,6 +137,32 @@ describe('PATCH /settings/tenant — Zod + audit (OWASP A03 + A09)', () => {
     expect(changes.modifiedFields).toEqual(expect.arrayContaining(['name', 'at_rate', 'primary_color']))
   })
 
+  it.each(['2999-01-01', '1900-01-01', '15/03/2020', '2020-02-30'])(
+    'P1-6 : date d\'affiliation CNPS invalide (%s) → 400', async (d) => {
+      const res = await app.inject({
+        method: 'PATCH', url: '/settings/tenant',
+        headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+        payload: { cnps_affiliation_date: d },
+      })
+      expect(res.statusCode).toBe(400)
+    })
+
+  it.each([['2001-05-14', '2001-05-14'], ['', null], [null, null]])(
+    'P1-6 : date d\'affiliation CNPS %j enregistrée → %j', async (input, stored) => {
+      queryMock
+        .mockResolvedValueOnce({ rows: [{ id: 't1' }] })
+        .mockResolvedValueOnce({ rows: [] })
+      const res = await app.inject({
+        method: 'PATCH', url: '/settings/tenant',
+        headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+        payload: { cnps_affiliation_date: input },
+      })
+      expect(res.statusCode).toBe(200)
+      const upd = queryMock.mock.calls[0]!
+      expect(String(upd[0])).toContain('cnps_affiliation_date = $1')
+      expect((upd[1] as unknown[])[0]).toBe(stored)
+    })
+
   it('admin active la génération de proposition de contrat (booléen strict)', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ id: 't1', contract_generation_enabled: true }] }) // UPDATE
@@ -176,6 +202,20 @@ describe('PATCH /settings/tenant — Zod + audit (OWASP A03 + A09)', () => {
       payload: { primary_color: '#E85D04', logo_url: logoDataUrl },
     })
     expect(res.statusCode).toBe(200)
+  })
+})
+
+describe('GET /settings/legal-entities — date d\'affiliation CNPS (P1-6)', () => {
+  it('renvoie la date en chaîne AAAA-MM-JJ (jamais un objet Date décalé par le fuseau)', async () => {
+    queryMock.mockResolvedValue({ rows: [{ id: 'le1', name: 'F', cnps_affiliation_date: '2001-05-14', employees_count: 0 }] })
+    const res = await app.inject({
+      method: 'GET', url: '/settings/legal-entities',
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+    })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(res.body).data[0].cnps_affiliation_date).toBe('2001-05-14')
+    const list = queryMock.mock.calls.find((c) => String(c[0]).includes('employees_count'))!
+    expect(String(list[0])).toMatch(/le\.\*,[\s\S]*TO_CHAR\(le\.cnps_affiliation_date, 'YYYY-MM-DD'\) AS cnps_affiliation_date/)
   })
 })
 
@@ -248,7 +288,7 @@ describe('POST /settings/legal-entities — Zod + audit + bornes AT (OWASP A03 +
     // Constantes partagées, pas de littéraux recopiés dans le SQL.
     expect(sql).not.toContain("'RH Filiale '")
     expect(sql).not.toContain("'DRH Groupe'")
-    expect((ins[1] as unknown[]).slice(13)).toEqual(['DRH Groupe', 'RH Filiale '])
+    expect((ins[1] as unknown[]).slice(13)).toEqual(['DRH Groupe', 'RH Filiale ', null]) // $16 : date d'affiliation CNPS
     // L'indicateur interne n'est pas exposé.
     expect(JSON.parse(res.body).data._hab_group_ok).toBeUndefined()
   })

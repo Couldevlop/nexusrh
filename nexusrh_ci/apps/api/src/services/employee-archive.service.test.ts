@@ -30,7 +30,7 @@ const SCHEMA = 'tenant_sotra'
 const EMP = '11111111-1111-1111-1111-111111111111'
 
 // Mock pool minimal : on contrôle chaque réponse query() dans l'ordre d'appel.
-function makePool(responses: Array<unknown | Error>) {
+function makePool(responses: unknown[]) {
   let i = 0
   const query = vi.fn((_sql: string, _params?: unknown[]) => {
     const r = responses[i++]

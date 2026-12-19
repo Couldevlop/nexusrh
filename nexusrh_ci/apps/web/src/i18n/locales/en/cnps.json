@@ -19,7 +19,8 @@
     "grossPayroll": "Gross payroll",
     "totalEmployeeCnps": "Total employee CNPS",
     "totalEmployerCnps": "Total employer CNPS",
-    "totalIts": "Total ITS"
+    "totalIts": "Total ITS",
+    "closedOnly": "Closed payroll periods only. Months not closed excluded: {{months}}."
   },
   "validator": {
     "title": "Pre-DSN validator",
@@ -46,7 +47,12 @@
     "moreEmployees": "+ {{count}} more employee(s) to fix",
     "warnings": "Warnings ({{count}})",
     "generateSuccess": "Declaration generated successfully.",
-    "generateError": "Generation error"
+    "generateError": "Generation error",
+    "closure": {
+      "none": "No month of the period is closed ({{months}}): generation is refused. Close the payroll first — only payslips from closed periods are declared.",
+      "partial": "{{closed}}/{{total}} month(s) closed. Payslips from months not closed ({{months}}) will be excluded from the declaration.",
+      "complete": "All months of the period are closed ({{total}}/{{total}})."
+    }
   },
   "declarations": {
     "title": "{{year}} declarations",
@@ -230,6 +236,56 @@
     "generated": "DISA {{year}} generated ({{count}} employees).",
     "unclosedIgnored": "{{count}} payroll period(s) not closed were ignored: {{months}}.",
     "error": "DISA generation failed.",
-    "exportError": "No DISA for this year — generate it first."
+    "exportError": "No DISA for this year — generate it first.",
+    "checks": {
+      "title": "Pre-filing checks — to fix before filing (the DISA is produced, the gaps are listed under \"Observations\")",
+      "missingCnps": "{{count}} employee(s) without a CNPS number: {{names}}",
+      "missingBirthDate": "{{count}} employee(s) without a date of birth: {{names}}",
+      "more": "and {{count}} more."
+    },
+    "lifecycle": {
+      "draft": "DISA {{year}}: draft (generated on {{date}}) — can be regenerated",
+      "filed": "DISA {{year}} filed with the CNPS on {{date}}",
+      "locked": "Filed: it can no longer be regenerated (corrections go through the CNPS).",
+      "markFiled": "Mark as filed",
+      "confirm": "Confirm filing with the CNPS? The DISA can no longer be regenerated.",
+      "confirmYes": "Confirm",
+      "confirmNo": "Cancel",
+      "filedOk": "DISA {{year}} marked as filed.",
+      "fileError": "Unable to mark the DISA as filed."
+    },
+    "recon": {
+      "button": "Reconcile with declarations",
+      "error": "Reconciliation failed.",
+      "balanced": "The DISA and the periodic declarations match on every comparable month.",
+      "unbalanced": "Gaps between the DISA and the periodic declarations (gross: {{gap}}) — to settle before filing.",
+      "sourceDisa": "DISA side: totals of the generated DISA.",
+      "sourcePayslips": "DISA side: no DISA generated for this year, totals recomputed from closed payslips.",
+      "overlap": "declared both monthly and quarterly (monthly used)",
+      "legacy": "Older declaration ({{months}}) compared as a whole: gross gap {{gross}}, contributions {{contributions}} (bases not available).",
+      "legacyPartial": "Older declaration ({{months}}) partly covered by a monthly declaration: not compared.",
+      "col": {
+        "month": "Month",
+        "disaGross": "DISA gross",
+        "declaredGross": "Declared gross",
+        "gapGross": "Gross gap",
+        "gapAmPfAt": "AM/PF/AT gap",
+        "gapRetraite": "Pension gap",
+        "gapCotisations": "Contributions gap",
+        "status": "Status"
+      },
+      "status": {
+        "ok": "Matching",
+        "gap": "Gap",
+        "missing": "Not declared",
+        "legacy": "Older declaration",
+        "empty": "No payslip"
+      }
+    },
+    "dasc": {
+      "export": "DASC (Excel)",
+      "hint": "DASC (form EN-GRC-10): preparatory summary — contributions due per scheme (closed payslips), contributions declared (periodic declarations) and balance, to be copied onto the signed and stamped official form. Payments made are left for you to fill in.",
+      "error": "DASC export failed."
+    }
   }
 }

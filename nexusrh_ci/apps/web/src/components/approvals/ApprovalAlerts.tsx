@@ -59,7 +59,7 @@ export default function ApprovalAlerts({ href }: { href: string }) {
   ].filter((p): p is string => !!p)
 
   const markSeen = () => { writeSession(SEEN_KEY, signature); setOpen(false) }
-  const processNow = () => { markSeen(); navigate(href) }
+  const processNow = () => { markSeen(); void navigate(href) }
   const remindLater = () => { writeSession(SNOOZE_KEY, String(Date.now() + SNOOZE_MS)); setOpen(false) }
 
   return (

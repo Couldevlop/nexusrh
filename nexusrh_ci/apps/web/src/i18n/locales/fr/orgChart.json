@@ -1,9 +1,10 @@
 {
   "title": "Organigramme",
-  "subtitle": "Organigramme dynamique, mis à jour automatiquement selon les mouvements de personnel.",
+  "subtitle": "Organigramme pyramidal de l'entreprise, mis à jour à chaque mouvement de personnel ou réorganisation.",
   "tabs": {
     "departments": "Par service",
-    "reporting": "Hiérarchie managériale"
+    "reporting": "Hiérarchie réelle",
+    "pyramid": "Pyramide"
   },
   "export": {
     "pdf": "Exporter en PDF",
@@ -15,7 +16,12 @@
     "headcount_one": "{{count}} agent",
     "headcount_other": "{{count}} agents",
     "noManager": "Responsable non défini",
-    "noTitle": "Poste non renseigné"
+    "noTitle": "Poste non renseigné",
+    "company": "Entreprise",
+    "companyFallback": "Entreprise",
+    "head": "Responsable",
+    "inferred": "Rattachement déduit",
+    "headInferred": "Responsable déduit"
   },
   "empty": "Aucune donnée d'organigramme. Ajoutez des services et rattachez des employés pour voir l'organigramme.",
   "loadError": "Impossible de charger l'organigramme.",
@@ -31,6 +37,37 @@
     "zoomIn": "Agrandir",
     "zoomOut": "Réduire",
     "zoomReset": "Taille réelle",
-    "hint": "Cliquez sur un nœud pour déployer ou réduire ses subordonnés."
+    "hint": "Cliquez sur une carte pour la centrer ; faites glisser le fond pour vous déplacer.",
+    "expand": "Déplier",
+    "collapse": "Replier",
+    "focusNode": "Centrer sur ce nœud",
+    "fit": "Ajuster à l'écran",
+    "showTeam_one": "Voir l'équipe ({{count}} personne)",
+    "showTeam_other": "Voir l'équipe ({{count}} personnes)",
+    "hiddenCount_one": "{{count}} personne repliée",
+    "hiddenCount_other": "{{count}} personnes repliées"
+  },
+  "nav": {
+    "breadcrumb": "Chemin jusqu'au sommet",
+    "up": "Remonter d'un niveau",
+    "down": "Descendre"
+  },
+  "search": {
+    "label": "Rechercher un salarié",
+    "placeholder": "Rechercher un salarié…",
+    "submit": "Trouver",
+    "notFound": "Aucun salarié trouvé."
+  },
+  "legend": {
+    "real": "Lien saisi",
+    "inferred": "Rattachement déduit (à compléter)"
+  },
+  "gaps": {
+    "none": "Hiérarchie complète : chaque salarié et chaque service a un responsable.",
+    "summary": "{{employees}} salarié(s) sans responsable · {{departments}} service(s) sans responsable — à compléter",
+    "employeesTitle": "Salariés sans responsable ({{count}})",
+    "departmentsTitle": "Services sans responsable ({{count}})",
+    "managerUnavailable": "responsable inactif ou hors périmètre",
+    "inferredHead": "déduit : {{name}}"
   }
 }

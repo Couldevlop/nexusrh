@@ -21,7 +21,10 @@ vi.mock('react-i18next', () => ({
     t: (key: string, vars?: Record<string, unknown>) => {
       const raw = key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], fr)
       const s = typeof raw === 'string' ? raw : key
-      return s.replace(/\{\{(\w+)\}\}/g, (_, v: string) => String(vars?.[v] ?? ''))
+      return s.replace(/\{\{(\w+)\}\}/g, (_, v: string) => {
+        const val = vars?.[v]
+        return typeof val === 'string' || typeof val === 'number' ? String(val) : ''
+      })
     },
   }),
 }))

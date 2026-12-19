@@ -82,7 +82,9 @@ interface FieldMapping {
   employeePath: string
   employeeMatchBy: 'matricule' | 'email' | 'badge_id'
   timestampPath: string
-  timestampFormat: 'iso8601' | 'epoch_s' | 'epoch_ms' | string
+  // `string & {}` : garde l'autocomplétion des trois formats connus sans
+  // fermer le type (un format inconnu est rejeté à l'exécution).
+  timestampFormat: 'iso8601' | 'epoch_s' | 'epoch_ms' | (string & {})
   directionPath?: string
   directionInValue?: string
   directionOutValue?: string
@@ -103,6 +105,22 @@ function getByPath(obj: unknown, path: string): unknown {
     current = (current as Record<string, unknown>)[segment]
   }
   return current
+}
+
+/**
+ * Valeur de badgeuse (JSON externe) → chaîne de comparaison. Les primitives
+ * donnent exactement `String(v)`, un tableau sa jointure native ; un objet est sérialisé en JSON
+ * au lieu de « [object Object] », qui rendait tous les objets égaux entre eux.
+ */
+function scalarToString(v: unknown): string {
+  if (typeof v === 'string') return v
+  if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') return String(v)
+  // Comme `String([1, null, 'a'])` (« 1,,a ») et comme `scalarText` côté API
+  // (attendance.mapping.ts) : les deux lectures d'une badgeuse doivent concorder.
+  if (Array.isArray(v)) {
+    return v.map((x: unknown) => (x === null || x === undefined ? '' : scalarToString(x))).join(',')
+  }
+  return JSON.stringify(v) ?? ''
 }
 
 function parseTimestamp(v: unknown, format: string): Date | null {
@@ -133,7 +151,7 @@ function resolveDirection(record: unknown, mapping: FieldMapping): PunchDirectio
   if (!mapping.directionPath) return 'unknown'
   const raw = getByPath(record, mapping.directionPath)
   if (raw === undefined || raw === null) return 'unknown'
-  const value = String(raw)
+  const value = scalarToString(raw)
   if (mapping.directionInValue !== undefined && value === mapping.directionInValue) return 'in'
   if (mapping.directionOutValue !== undefined && value === mapping.directionOutValue) return 'out'
   return 'unknown'
@@ -157,7 +175,7 @@ function mapDeviceResponse(body: unknown, mapping: FieldMapping): NormalizedPunc
 
         const rawEmployeeRefValue = getByPath(record, mapping.employeePath)
         if (rawEmployeeRefValue === undefined || rawEmployeeRefValue === null) continue
-        const rawEmployeeRef = String(rawEmployeeRefValue)
+        const rawEmployeeRef = scalarToString(rawEmployeeRefValue)
 
         const rawTimestamp = getByPath(record, mapping.timestampPath)
         const punchedAt = parseTimestamp(rawTimestamp, mapping.timestampFormat)

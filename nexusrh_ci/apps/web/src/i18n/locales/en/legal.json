@@ -1,7 +1,7 @@
 {
   "backHome": "Back to home",
   "updated": "Last updated",
-  "updatedValue": "24 August 2026",
+  "updatedValue": "19 December 2026",
   "disclaimer": "This document forms the contractual and informational basis of the service. It is intended to be reviewed by the publisher's legal counsel before any major change to the platform.",
   "docs": {
     "notice": {
@@ -17,7 +17,7 @@
       },
       "s3": {
         "h": "Hosting",
-        "p": "The service is offered in two modes. As SaaS, it is hosted on infrastructure under the publisher's control, with all traffic encrypted over HTTPS. On-premise, it is installed on the client's own servers or in the datacenter of its choice: the data stays within its infrastructure, in the country of its choice."
+        "p": "The service is offered in two modes. As SaaS, it is hosted by Hetzner Online GmbH (registered office: Industriestr. 25, 91710 Gunzenhausen, Germany; Ansbach commercial register, HRB 6089), a processor acting for the publisher, in a data centre located in the European Union, with all traffic encrypted over HTTPS. Because this hosting lies outside the ECOWAS area, it is a data transfer subject to prior authorisation by ARTCI: see the privacy policy, section \"Hosting and transfers outside ECOWAS\". On-premise, it is installed on the client's own servers or in the datacenter of its choice: the data stays within its infrastructure, in the country of its choice."
       },
       "s4": {
         "h": "Intellectual property",
@@ -47,7 +47,7 @@
       },
       "s3": {
         "h": "Purposes and legal basis",
-        "p": "This data is used solely to answer your commercial enquiry and arrange the demonstration: the basis is your own approach and the publisher's legitimate interest in following it up. It is never sold, transferred, used for advertising, or passed to third parties beyond the technical providers strictly required to deliver the email."
+        "p": "This data is used solely to answer your commercial enquiry and arrange the demonstration: the basis is your own approach and the publisher's legitimate interest in following it up. It is never sold, transferred, used for advertising, or passed to third parties beyond the technical providers strictly required for the service: the hosting provider (see \"Hosting and transfers outside ECOWAS\") and email delivery."
       },
       "s4": {
         "h": "Retention",
@@ -56,6 +56,10 @@
       "s5": {
         "h": "Security",
         "p": "All traffic is encrypted over HTTPS. Each client company's data is isolated in its own database schema. The most sensitive information — national identifiers, bank details, connection secrets — is encrypted at rest. Access requires strong authentication and rights enforced on the server. Every view, change and export is logged."
+      },
+      "s8": {
+        "h": "Hosting and transfers outside ECOWAS",
+        "p": "Data from this site and from the SaaS platform is hosted by Hetzner Online GmbH (Industriestr. 25, 91710 Gunzenhausen, Germany), a processor acting for OpenLab Consulting, in a data centre located in the European Union, where the General Data Protection Regulation applies. As the European Union lies outside the ECOWAS area, this hosting is a transfer of data to a third country within the meaning of Law No. 2013-450: it is subject to prior authorisation by ARTCI (articles 7 and 26). It is for the data controller to apply for that authorisation: OpenLab Consulting for data from this site, and the client company for data in its platform, with the publisher's assistance. Safeguards in place: encrypted traffic (HTTPS), encryption at rest of national identifiers and bank details, isolation of each client's data, strong authentication and access logging. Depending on the features a client company enables, other technical providers may receive data (email delivery, AI assistant); their transfers outside ECOWAS fall under the same authorisation regime."
       },
       "s6": {
         "h": "Your rights",

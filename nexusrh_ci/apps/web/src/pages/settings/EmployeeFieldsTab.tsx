@@ -47,7 +47,7 @@ export default function EmployeeFieldsTab({ qc }: { qc: QueryClient }) {
     mutationFn: () => api.put('/settings/employee-fields', { fields: rows.map(toDefinition) }),
     onSuccess: () => {
       setDrafts(null); setSaved(true)
-      qc.invalidateQueries({ queryKey: ['settings-employee-fields'] })
+      void qc.invalidateQueries({ queryKey: ['settings-employee-fields'] })
       setTimeout(() => setSaved(false), 2500)
     },
   })

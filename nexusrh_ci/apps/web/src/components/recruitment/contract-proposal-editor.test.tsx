@@ -13,7 +13,7 @@ vi.mock('@/lib/api', () => ({
   formatDate: (d: string) => d,
 }))
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (o?.version ? `${k}:${String(o.version)}` : k) }),
+  useTranslation: () => ({ t: (k: string, o?: Record<string, unknown>) => (typeof o?.version === 'string' || typeof o?.version === 'number' ? `${k}:${o.version}` : k) }),
 }))
 
 import { ContractProposalEditor } from './ContractProposalEditor'

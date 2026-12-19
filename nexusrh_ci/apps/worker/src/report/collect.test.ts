@@ -20,8 +20,8 @@ const TENANT = {
  * moindre ajout sans rien dire d'utile.
  */
 function repondSelonSql(reponses: Array<[RegExp, unknown]>): void {
-  queryMock.mockImplementation((sql: unknown) => {
-    const texte = String(sql ?? '')
+  queryMock.mockImplementation((sql?: string) => {
+    const texte = sql ?? ''
     for (const [motif, valeur] of reponses) {
       if (motif.test(texte)) return Promise.resolve(valeur)
     }
@@ -44,8 +44,8 @@ describe('collectReport', () => {
 
   it('isole un tenant dont le schéma est cassé sans faire échouer le rapport', async () => {
     const t2 = { ...TENANT, id: 't2', name: 'CABEX', schema_name: 'tenant_cabex' }
-    queryMock.mockImplementation((sql: unknown) => {
-      const texte = String(sql ?? '')
+    queryMock.mockImplementation((sql?: string) => {
+      const texte = sql ?? ''
       if (/FROM platform\.tenants/.test(texte)) return Promise.resolve({ rows: [TENANT, t2] })
       if (texte.includes('tenant_cabex')) {
         return Promise.reject(Object.assign(new Error('relation absente'), { code: '42P01' }))

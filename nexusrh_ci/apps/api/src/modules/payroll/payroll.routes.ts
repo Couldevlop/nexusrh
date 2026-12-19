@@ -490,7 +490,12 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
       let totalGross = 0; let totalNet = 0; let totalCnps = 0; let totalIts = 0
       // Devise des bulletins (pack du pays) — plus de XOF en dur.
       const currencies = new Set<string>()
-      const paySlips: unknown[] = []
+      // Résumé par bulletin (renvoyé tel quel au client, sous `paySlips`).
+      const paySlips: Array<{
+        employeeId: unknown; paySlipId: unknown; netPayable: number
+        hasAbsence: boolean; absenceType: unknown; hasBordereauCnps: boolean
+        finalPayslip?: boolean; settlementTotal?: number
+      }> = []
       // Lien badgeuse → paie : chargé une fois pour le lot (null = désactivé)
       const attendanceSettings = await loadEffectiveAttendancePayrollSettings(schema)
 
@@ -655,12 +660,12 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         [request.user.sub, totalGross, totalNet, totalCnps, totalIts, periodId]
       )
 
-      const absenceCount = paySlips.filter((s: any) => s.hasAbsence).length
-      const finalPayslipCount = paySlips.filter((s: any) => s.finalPayslip).length
-      const bordereauCount = paySlips.filter((s: any) => s.hasBordereauCnps).length
+      const absenceCount = paySlips.filter((s) => s.hasAbsence).length
+      const finalPayslipCount = paySlips.filter((s) => s.finalPayslip).length
+      const bordereauCount = paySlips.filter((s) => s.hasBordereauCnps).length
 
       // Valideur attendu du 1er niveau (circuit nominatif, Paramètres → Workflow)
-      let firstLevel: PayrollLevelState | null = null
+      let firstLevel: PayrollLevelState | null
       try {
         const circuit = await loadPayrollCircuit(rawPool, schema)
         const users = await loadPayrollUsers(rawPool, schema, [circuit.steps[0]?.userId])
@@ -934,7 +939,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
       const params: unknown[] = []
       let idx = 1
       if (month)      { sql += ` AND ps.month = $${idx++}`; params.push(month) }
-      if (employeeId) { sql += ` AND ps.employee_id = $${idx++}`; params.push(employeeId) }
+      if (employeeId) { sql += ` AND ps.employee_id = $${idx}`; params.push(employeeId) }
       sql += ` ORDER BY ps.month DESC, e.last_name`
       const res = await rawPool.query<Record<string, unknown> & { legal_entity_id?: string | null }>(sql, params)
       // Libellés courts caisse/impôt du pack de chaque bulletin (multi-pays) :

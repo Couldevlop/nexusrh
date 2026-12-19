@@ -1,3 +1,4 @@
+import { errorMessage } from '../../utils/scalar-text.js'
 import type { FastifyInstance } from 'fastify'
 import { pool } from '../../db/pool.js'
 import {
@@ -31,9 +32,10 @@ export async function referentielsRoutes(app: FastifyInstance): Promise<void> {
     preHandler: [app.authenticate, app.authorize('admin', 'hr_manager', 'hr_officer', 'manager', 'employee', 'readonly', 'raf_site')],
   }, async (req, reply) => {
     try {
-      return reply.send(await searchReferentiel(req.query as any))
-    } catch (err: any) {
-      app.log.error('[referentiels search]', err.message)
+      // Forme garantie par le schéma `querystring` de la route (Fastify/Ajv).
+      return reply.send(await searchReferentiel(req.query as Parameters<typeof searchReferentiel>[0]))
+    } catch (err) {
+      app.log.error({ err: errorMessage(err) }, '[referentiels search]')
       return reply.status(503).send({ error: 'Service de recherche temporairement indisponible' })
     }
   })
@@ -83,8 +85,8 @@ export async function referentielsRoutes(app: FastifyInstance): Promise<void> {
         scope: 'multi_country',
         defaultCountryCode: tenant.default_country_code,
       })
-    } catch (err: any) {
-      app.log.warn('[referentiels my-country]', err.message)
+    } catch (err) {
+      app.log.warn({ err: errorMessage(err) }, '[referentiels my-country]')
       return reply.send({ countryCode: 'CIV', hasSubsidiaries: false, scope: 'fallback' })
     }
   })
@@ -153,9 +155,9 @@ export async function referentielsRoutes(app: FastifyInstance): Promise<void> {
       const result = await seedReferentiel()
       auditLogReferentiels(req.user.sub, 'referentiels.seeded', result as Record<string, unknown>, req.ip ?? null)
       return reply.send({ success: true, ...result })
-    } catch (err: any) {
+    } catch (err) {
       // OWASP A10 — masquer le détail interne (path DB/ES, stack, connection string)
-      app.log.error({ err: err.message }, '[referentiels seed] failed')
+      app.log.error({ err: errorMessage(err) }, '[referentiels seed] failed')
       return reply.status(500).send({ error: 'Échec du seed du référentiel' })
     }
   })
@@ -170,9 +172,9 @@ export async function referentielsRoutes(app: FastifyInstance): Promise<void> {
       const indexed = await reindexFromDb()
       auditLogReferentiels(req.user.sub, 'referentiels.reindexed', { indexed }, req.ip ?? null)
       return reply.send({ success: true, indexed })
-    } catch (err: any) {
+    } catch (err) {
       // OWASP A10 — masquer le détail interne
-      app.log.error({ err: err.message }, '[referentiels reindex] failed')
+      app.log.error({ err: errorMessage(err) }, '[referentiels reindex] failed')
       return reply.status(500).send({ error: 'Échec de la réindexation' })
     }
   })

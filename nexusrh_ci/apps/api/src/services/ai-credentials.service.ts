@@ -12,6 +12,7 @@
  *   A10 — toute erreur de lecture/déchiffrement → repli silencieux sur l'env
  *         (jamais d'exception qui casserait une fonctionnalité IA).
  */
+import { resolveClaudeModel } from './claude-models.js'
 import { config } from '../config.js'
 import { pool } from '../db/pool.js'
 import { decryptIfPresent } from '@nexusrhci/shared/crypto'
@@ -226,7 +227,10 @@ export async function resolveAiCreds(schemaName: string | null | undefined): Pro
 
   // Construit les creds d'un provider : clé tenant prioritaire, sinon repli
   // plateforme si autorisé, sinon aucune clé.
-  const pick = (tenantKey: string | null, tenantModel: string | null, fb: ProviderCreds): ProviderCreds => {
+  const pick = (tenantKey: string | null, rawTenantModel: string | null, fb: ProviderCreds, provider: 'claude' | 'mistral'): ProviderCreds => {
+    // Un modèle Claude retiré choisi jadis par le tenant répondrait 404 à chaque
+    // requête : on envoie son successeur (services/claude-models.ts).
+    const tenantModel = provider === 'claude' && rawTenantModel ? resolveClaudeModel(rawTenantModel) : rawTenantModel
     if (tenantKey) return { apiKey: tenantKey, model: tenantModel || fb.model, source: 'tenant' }
     if (platformAllowed && fb.apiKey) return { apiKey: fb.apiKey, model: fb.model, source: 'platform' }
     return { apiKey: null, model: tenantModel || fb.model, source: null }
@@ -247,14 +251,14 @@ export async function resolveAiCreds(schemaName: string | null | undefined): Pro
     if (!r) {
       // Pas de réglage tenant : repli plateforme si autorisé, sinon aucune clé.
       return {
-        claude:  pick(null, null, fallback.claude),
-        mistral: pick(null, null, fallback.mistral),
+        claude:  pick(null, null, fallback.claude, 'claude'),
+        mistral: pick(null, null, fallback.mistral, 'mistral'),
         preferredProvider: fallback.preferredProvider,
       }
     }
     return {
-      claude:  pick(decryptIfPresent(r.claude_api_key_enc),  r.claude_model,  fallback.claude),
-      mistral: pick(decryptIfPresent(r.mistral_api_key_enc), r.mistral_model, fallback.mistral),
+      claude:  pick(decryptIfPresent(r.claude_api_key_enc),  r.claude_model,  fallback.claude, 'claude'),
+      mistral: pick(decryptIfPresent(r.mistral_api_key_enc), r.mistral_model, fallback.mistral, 'mistral'),
       preferredProvider: r.preferred_provider === 'mistral' ? 'mistral' : 'claude',
     }
   } catch {

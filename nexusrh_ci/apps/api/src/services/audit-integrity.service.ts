@@ -25,6 +25,7 @@
  * de la base : un sceau dont la clé est stockée à côté des données ne vaut
  * rien, puisque qui modifie les données peut resceller.
  */
+import { scalarText } from '../utils/scalar-text.js'
 import { createHash, createHmac } from 'node:crypto'
 import { assertValidSchemaName } from '../utils/schema-name.js'
 
@@ -176,7 +177,7 @@ export async function verifyChain(
 
 /** Échappement CSV : guillemets doublés, champ cité dès qu'il peut casser la ligne. */
 function csvCell(value: unknown): string {
-  const raw = value === null || value === undefined ? '' : String(value)
+  const raw = value === null || value === undefined ? '' : scalarText(value)
   return /[",;\r\n]/.test(raw) ? `"${raw.replace(/"/g, '""')}"` : raw
 }
 

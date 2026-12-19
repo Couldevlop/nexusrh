@@ -9,6 +9,7 @@
  * Conformité OWASP A02 : aucune clé/credential ici, uniquement de la config
  * métier paramétrable par le super_admin.
  */
+import { DEFAULT_CLAUDE_MODEL_LABEL, resolveClaudeModel } from './claude-models.js'
 import { pool } from '../db/pool.js'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -17,7 +18,7 @@ import { pool } from '../db/pool.js'
 
 export interface AiModelRow {
   id:                     string
-  provider:               'claude' | 'mistral' | string
+  provider:               'claude' | 'mistral' | (string & {})
   model_id:               string
   display_name:           string
   max_tokens:             number
@@ -75,11 +76,12 @@ export interface SourcingSettings {
 
 const DEFAULT_MODELS: AiModelRow[] = [
   {
-    id: 'default-claude-sonnet-4', provider: 'claude',
-    model_id: process.env['AI_MODEL'] ?? 'claude-sonnet-4-20250514',
-    display_name: 'Claude Sonnet 4 (par défaut)',
+    id: 'default-claude', provider: 'claude',
+    model_id: resolveClaudeModel(process.env['AI_MODEL']),
+    display_name: `${DEFAULT_CLAUDE_MODEL_LABEL} (par défaut)`,
     max_tokens: 4000,
-    input_cost_per_1m_eur: 2.76, output_cost_per_1m_eur: 13.80, // 3$ / 15$ × 0.92
+    // Sonnet 5.5 : 2 $ / 10 $ par million de jetons (page Pricing, 19/12/2026) × 0.92
+    input_cost_per_1m_eur: 1.84, output_cost_per_1m_eur: 9.20,
     is_active: true, sort_order: 10,
   },
   {
@@ -172,11 +174,30 @@ const CACHE_TTL_MS = 60_000  // 1 minute — ajustable
 let modelsCache:    CacheEntry<AiModelRow[]> | null = null
 let platformsCache: CacheEntry<SourcingPlatformRow[]> | null = null
 let settingsCache:  CacheEntry<SourcingSettings> | null = null
+// Incrémentée à chaque invalidation. Une lecture commencée AVANT une
+// invalidation (le super_admin vient de modifier le catalogue) ne doit pas
+// réécrire sa valeur périmée dans le cache pour une minute : elle la rend à
+// son appelant, mais ne la mémorise pas.
+let cacheGeneration = 0
 
 export function invalidateSourcingConfigCache(): void {
+  cacheGeneration++
   modelsCache = null
   platformsCache = null
   settingsCache = null
+}
+
+function entry<T>(value: T): CacheEntry<T> {
+  return { value, expiresAt: Date.now() + CACHE_TTL_MS }
+}
+function storeModels(generation: number, value: AiModelRow[]): void {
+  if (generation === cacheGeneration) modelsCache = entry(value)
+}
+function storePlatforms(generation: number, value: SourcingPlatformRow[]): void {
+  if (generation === cacheGeneration) platformsCache = entry(value)
+}
+function storeSettings(generation: number, value: SourcingSettings): void {
+  if (generation === cacheGeneration) settingsCache = entry(value)
 }
 
 function isFresh<T>(entry: CacheEntry<T> | null): entry is CacheEntry<T> {
@@ -189,6 +210,7 @@ function isFresh<T>(entry: CacheEntry<T> | null): entry is CacheEntry<T> {
 
 export async function loadAiModels(): Promise<AiModelRow[]> {
   if (isFresh(modelsCache)) return modelsCache.value
+  const generation = cacheGeneration
   try {
     const res = await pool.query<AiModelRow>(
       `SELECT id, provider, model_id, display_name, max_tokens,
@@ -200,7 +222,7 @@ export async function loadAiModels(): Promise<AiModelRow[]> {
         ORDER BY sort_order, provider, model_id`,
     )
     const rows = res.rows.length > 0 ? res.rows : DEFAULT_MODELS
-    modelsCache = { value: rows, expiresAt: Date.now() + CACHE_TTL_MS }
+    storeModels(generation, rows)
     return rows
   } catch {
     return DEFAULT_MODELS
@@ -209,6 +231,7 @@ export async function loadAiModels(): Promise<AiModelRow[]> {
 
 export async function loadSourcingPlatforms(): Promise<SourcingPlatformRow[]> {
   if (isFresh(platformsCache)) return platformsCache.value
+  const generation = cacheGeneration
   try {
     const res = await pool.query<SourcingPlatformRow>(
       `SELECT id, code, name, country_code, url,
@@ -218,7 +241,7 @@ export async function loadSourcingPlatforms(): Promise<SourcingPlatformRow[]> {
         ORDER BY sort_order, name`,
     )
     const rows = res.rows.length > 0 ? res.rows : DEFAULT_PLATFORMS
-    platformsCache = { value: rows, expiresAt: Date.now() + CACHE_TTL_MS }
+    storePlatforms(generation, rows)
     return rows
   } catch {
     return DEFAULT_PLATFORMS
@@ -227,6 +250,7 @@ export async function loadSourcingPlatforms(): Promise<SourcingPlatformRow[]> {
 
 export async function loadSourcingSettings(): Promise<SourcingSettings> {
   if (isFresh(settingsCache)) return settingsCache.value
+  const generation = cacheGeneration
   try {
     const res = await pool.query<{ key: string; value: unknown }>(
       `SELECT key, value FROM platform.sourcing_settings`,
@@ -244,7 +268,7 @@ export async function loadSourcingSettings(): Promise<SourcingSettings> {
       tokensPerProfile:     num(map.get('tokens_per_profile'), DEFAULT_SETTINGS.tokensPerProfile),
       tokensCeiling:        num(map.get('tokens_ceiling'),     DEFAULT_SETTINGS.tokensCeiling),
     }
-    settingsCache = { value: merged, expiresAt: Date.now() + CACHE_TTL_MS }
+    storeSettings(generation, merged)
     return merged
   } catch {
     return DEFAULT_SETTINGS

@@ -48,7 +48,7 @@ export default function ExpensesPage() {
       api.patch(`/expenses/${id}/pay`, provider ? { provider } : {}),
     onSuccess: () => {
       setPayId(null)
-      queryClient.invalidateQueries({ queryKey: ['expenses'] })
+      void queryClient.invalidateQueries({ queryKey: ['expenses'] })
     },
     onError: (err: unknown) => {
       const apiErr = (err as { response?: { data?: { error?: string } } })?.response?.data?.error

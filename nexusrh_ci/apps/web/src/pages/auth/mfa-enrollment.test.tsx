@@ -130,7 +130,7 @@ describe('MfaEnrollmentPage', () => {
     postMock.mockImplementation((url: string) => {
       if (url === '/auth/mfa/setup') return Promise.resolve({ data: SETUP_DATA })
       if (url === '/auth/mfa/verify') {
-        return Promise.reject({ response: { status: 400, data: { error: 'Code MFA invalide' } } })
+        return Promise.reject(Object.assign(new Error('400'), { response: { status: 400, data: { error: 'Code MFA invalide' } } }))
       }
       return Promise.reject(new Error('unexpected ' + url))
     })
@@ -153,7 +153,7 @@ describe('MfaEnrollmentPage', () => {
   it('affiche un message dédié quand /verify est rate-limité (429)', async () => {
     postMock.mockImplementation((url: string) => {
       if (url === '/auth/mfa/setup') return Promise.resolve({ data: SETUP_DATA })
-      if (url === '/auth/mfa/verify') return Promise.reject({ response: { status: 429, data: {} } })
+      if (url === '/auth/mfa/verify') return Promise.reject(Object.assign(new Error('429'), { response: { status: 429, data: {} } }))
       return Promise.reject(new Error('unexpected ' + url))
     })
     loginRestricted()
@@ -172,7 +172,7 @@ describe('MfaEnrollmentPage', () => {
   it('affiche une erreur lisible si /auth/mfa/setup échoue', async () => {
     postMock.mockImplementation((url: string) => {
       if (url === '/auth/mfa/setup') {
-        return Promise.reject({ response: { status: 500, data: { error: 'Setup indisponible' } } })
+        return Promise.reject(Object.assign(new Error('500'), { response: { status: 500, data: { error: 'Setup indisponible' } } }))
       }
       return Promise.reject(new Error('unexpected ' + url))
     })

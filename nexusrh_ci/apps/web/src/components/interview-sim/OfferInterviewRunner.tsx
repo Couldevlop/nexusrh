@@ -67,13 +67,16 @@ export function OfferInterviewRunner({ jobId, onBack }: {
 
   // Prononce la question courante dès qu'elle apparaît/change (montage + navigation),
   // qu'elle vienne du premier chargement ou d'un passage à la question suivante.
+  // Membres déstructurés : `speak`/`stopSpeaking` sont stables (useCallback dans
+  // useSpeech), l'objet `speech` ne l'est pas — les dépendances restent exactes.
+  const { supported: speechSupported, speak, stopSpeaking } = speech
   useEffect(() => {
-    if (speech.supported && currentQuestion) speech.speak(currentQuestion, session?.langue === 'en' ? 'en-US' : 'fr-FR')
-  }, [currentQuestion, session?.langue, speech.supported, speech.speak])
+    if (speechSupported && currentQuestion) speak(currentQuestion, session?.langue === 'en' ? 'en-US' : 'fr-FR')
+  }, [currentQuestion, session?.langue, speechSupported, speak])
 
   // Coupe toute lecture vocale en cours au démontage (fermeture de la modale
   // ou clic « Retour à l'offre », qui démonte ce composant dans le parent).
-  useEffect(() => () => { speech.stopSpeaking() }, [speech.stopSpeaking])
+  useEffect(() => () => { stopSpeaking() }, [stopSpeaking])
 
   function nextQuestion() {
     if (!session || !sessionId) return
@@ -99,7 +102,7 @@ export function OfferInterviewRunner({ jobId, onBack }: {
     setAnswers([])
     setDraft('')
     setCurrent(0)
-    start.refetch()
+    void start.refetch()
   }
 
   const backBtn = (

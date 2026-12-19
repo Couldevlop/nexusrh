@@ -41,7 +41,7 @@ export default function AgencyClients() {
       setResult(res); setError(null)
       setForm({ name: '', slug: '', adminEmail: '', city: 'Abidjan', sector: 'services', logoUrl: null })
       setSlugEdited(false)
-      qc.invalidateQueries({ queryKey: ['agency-my-tenants'] })
+      void qc.invalidateQueries({ queryKey: ['agency-my-tenants'] })
     },
     onError: (err: unknown) => {
       const ax = err as { response?: { data?: { error?: string } } }

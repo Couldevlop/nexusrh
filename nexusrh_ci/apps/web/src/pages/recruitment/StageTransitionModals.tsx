@@ -45,6 +45,8 @@ export interface HireEmployeeValues {
   hireDate?: string
   departmentId?: string | null
   legalEntityId?: string | null
+  /** Responsable hiérarchique — obligatoire sauf pour le sommet (règle API). */
+  managerId?: string | null
   baseSalary?: number
   contractType?: ContractType
   jobTitle?: string
@@ -183,13 +185,17 @@ export function HireEmployeeModal({ candidate, busy, error, onCancel, onConfirm 
     queryKey: ['recruitment-departments'],
     queryFn: () => api.get('/employees/departments').then(r => r.data).catch(() => ({ data: [] })),
   })
+  const { data: managerData } = useQuery<{ data: Array<{ id: string; first_name: string; last_name: string; job_title: string | null }> }>({
+    queryKey: ['employee-manager-options'],
+    queryFn: () => api.get('/employees/manager-options').then(r => r.data).catch(() => ({ data: [] })),
+  })
   const { data: entityData } = useQuery<{ data: Option[] }>({
     queryKey: ['recruitment-legal-entities'],
     queryFn: () => api.get('/settings/legal-entities').then(r => r.data).catch(() => ({ data: [] })),
   })
 
   const [form, setForm] = useState({
-    hireDate: '', departmentId: '', legalEntityId: '', baseSalary: '',
+    hireDate: '', departmentId: '', legalEntityId: '', managerId: '', baseSalary: '',
     contractType: 'cdi' as ContractType, jobTitle: '', professionalCategory: '',
   })
   // Mode de paiement facultatif : '' = non renseigné (comportement historique).
@@ -204,6 +210,7 @@ export function HireEmployeeModal({ candidate, busy, error, onCancel, onConfirm 
       hireDate: p.hireDate,
       departmentId: p.departmentId ?? '',
       legalEntityId: p.legalEntityId ?? '',
+      managerId: '',
       baseSalary: p.baseSalary !== null ? String(p.baseSalary) : '',
       contractType: p.contractType,
       jobTitle: p.jobTitle ?? '',
@@ -225,6 +232,7 @@ export function HireEmployeeModal({ candidate, busy, error, onCancel, onConfirm 
       ...(form.hireDate ? { hireDate: form.hireDate } : {}),
       departmentId: form.departmentId || null,
       legalEntityId: form.legalEntityId || null,
+      ...(form.managerId ? { managerId: form.managerId } : {}),
       ...(form.baseSalary !== '' ? { baseSalary: Math.max(0, Math.round(Number(form.baseSalary))) } : {}),
       contractType: form.contractType,
       ...(form.jobTitle.trim() ? { jobTitle: form.jobTitle.trim() } : {}),
@@ -238,6 +246,7 @@ export function HireEmployeeModal({ candidate, busy, error, onCancel, onConfirm 
   }
 
   const departments = deptData?.data ?? []
+  const managers = managerData?.data ?? []
   const entities = entityData?.data ?? []
   const prefillError = prefill.isError ? (errorOf(prefill.error) ?? t('transition.prefillError')) : null
 
@@ -292,6 +301,18 @@ export function HireEmployeeModal({ candidate, busy, error, onCancel, onConfirm 
                   <option value="">{t('transition.none')}</option>
                   {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </select>
+              </label>
+              <label className="text-sm">
+                <span className="text-muted-foreground">{t('transition.manager')}{managers.length > 0 ? ' *' : ''}</span>
+                <select value={form.managerId} onChange={e => set({ managerId: e.target.value })}
+                  aria-required={managers.length > 0}
+                  className="mt-1 w-full rounded-md border bg-background px-3 py-2">
+                  <option value="">{t('transition.chooseManager')}</option>
+                  {managers.map(m => (
+                    <option key={m.id} value={m.id}>{m.last_name} {m.first_name}{m.job_title ? ` — ${m.job_title}` : ''}</option>
+                  ))}
+                </select>
+                <span className="mt-1 block text-[11px] text-muted-foreground">{t('transition.managerHelp')}</span>
               </label>
               <label className="text-sm">
                 <span className="text-muted-foreground">{t('transition.legalEntity')}</span>

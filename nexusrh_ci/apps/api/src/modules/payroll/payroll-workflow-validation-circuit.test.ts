@@ -14,6 +14,7 @@
  *
  * Base simulée : routeur SQL en mémoire (BEGIN / ROLLBACK restaurent l'état).
  */
+import { scalarText } from '../../utils/scalar-text.js'
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 
@@ -123,7 +124,7 @@ function route() {
       db.snapshot = null; db.log.push(t); return { rows: [] }
     }
     if (q.includes('.audit_log')) {
-      db.audits.push({ action: String(p[1]), changes: JSON.parse(String(p[4] ?? '{}')) as Record<string, unknown> })
+      db.audits.push({ action: String(p[1]), changes: JSON.parse(scalarText(p[4] ?? '{}')) as Record<string, unknown> })
       db.log.push(`audit:${String(p[1])}`)
       return { rows: [] }
     }

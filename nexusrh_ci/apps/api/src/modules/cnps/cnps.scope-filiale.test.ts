@@ -39,6 +39,8 @@ vi.mock('../../config.js', () => ({
 import authPlugin from '../../plugins/auth.js'
 import cnpsRoutes from './cnps.routes.js'
 
+// Mois portant des bulletins de périodes clôturées (validateur : clôture de la période).
+const CLOSED_MONTHS = ['2024-01', '2024-02', '2024-03', '2025-04', '2025-05', '2025-06', '2026-01', '2026-02', '2026-03']
 const TENANT = 'tenant_sotra'
 const ABJ = '11111111-1111-1111-1111-111111111111'
 const BFA = '22222222-2222-2222-2222-222222222222'
@@ -93,7 +95,7 @@ describe('GET /cnps/validate — périodicité mensuelle + filiale', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [MULTI_TENANT] })     // tenant
       .mockResolvedValueOnce({ rows: [ENTITY_ABJ] })       // filiale
-      .mockResolvedValueOnce({ rows: [{ cnt: '12' }] })    // slipCount
+      .mockResolvedValueOnce({ rows: [{ cnt: '12', closed_months: CLOSED_MONTHS }] })    // slipCount
       .mockResolvedValueOnce({ rows: [] })                 // sans CNPS
       .mockResolvedValueOnce({ rows: [] })                 // sans NNI
       .mockResolvedValueOnce({ rows: [] })                 // sous SMIG
@@ -112,7 +114,7 @@ describe('GET /cnps/validate — périodicité mensuelle + filiale', () => {
     expect(body.totalPayslips).toBe(12)
 
     const calls = sqlCalls()
-    const slipCount = calls.find(([sql]) => sql.includes('COUNT(*)::text AS cnt'))!
+    const slipCount = calls.find(([sql]) => sql.includes('AS cnt,'))!
     expect(slipCount[0]).toContain('ps.legal_entity_id = $2')
     expect(slipCount[1]).toEqual([['2025-05'], ABJ])
     // Les 4 requêtes bulletins sont toutes scopées filiale
@@ -134,7 +136,7 @@ describe('GET /cnps/validate — périodicité mensuelle + filiale', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [MULTI_TENANT] })
       .mockResolvedValueOnce({ rows: [{ ...ENTITY_ABJ, cnps_number: null }] })
-      .mockResolvedValueOnce({ rows: [{ cnt: '3' }] })
+      .mockResolvedValueOnce({ rows: [{ cnt: '3', closed_months: CLOSED_MONTHS }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
@@ -188,7 +190,7 @@ describe('GET /cnps/validate — périodicité mensuelle + filiale', () => {
   it('mono-entité : bulletins restreints au périmètre CI, n° CNPS du tenant', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ name: 'Cabinet', cnps_number: 'CI-CAB', has_subsidiaries: false, default_country_code: 'CIV' }] })
-      .mockResolvedValueOnce({ rows: [{ cnt: '4' }] })
+      .mockResolvedValueOnce({ rows: [{ cnt: '4', closed_months: CLOSED_MONTHS }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
@@ -200,7 +202,7 @@ describe('GET /cnps/validate — périodicité mensuelle + filiale', () => {
     const body = JSON.parse(res.body)
     expect(body.employerCnps).toBe('CI-CAB')
     expect(body.months).toEqual(['2025-07', '2025-08', '2025-09'])
-    const slipCount = sqlCalls().find(([sql]) => sql.includes('COUNT(*)::text AS cnt'))!
+    const slipCount = sqlCalls().find(([sql]) => sql.includes('AS cnt,'))!
     expect(slipCount[0]).toContain("LIKE 'CIV-%'")
     expect(slipCount[1]).toEqual([['2025-07', '2025-08', '2025-09']])
   })
@@ -211,7 +213,7 @@ describe('GET /cnps/validate — contrôle SMIG du pack', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [MULTI_TENANT] })
       .mockResolvedValueOnce({ rows: [ENTITY_ABJ] })
-      .mockResolvedValueOnce({ rows: [{ cnt: '2' }] })
+      .mockResolvedValueOnce({ rows: [{ cnt: '2', closed_months: CLOSED_MONTHS }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [
@@ -240,7 +242,7 @@ describe('GET /cnps/validate — contrôle SMIG du pack', () => {
   it('le SMIG suit le pack du pays du tenant (plus de 75 000 en dur)', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ name: 'Dakar SA', cnps_number: 'SN-1', has_subsidiaries: false, default_country_code: 'SEN' }] })
-      .mockResolvedValueOnce({ rows: [{ cnt: '1' }] })
+      .mockResolvedValueOnce({ rows: [{ cnt: '1', closed_months: CLOSED_MONTHS }] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
@@ -292,7 +294,11 @@ describe('POST /cnps/declarations/generate & /cnps/disa/generate — filiale hor
       .mockResolvedValueOnce({ rows: [{ has_subsidiaries: true }] })
       .mockResolvedValueOnce({ rows: [{ ...ENTITY_ABJ, name: 'SOTRA Bouaké', city: 'Bouaké' }] })
       .mockResolvedValueOnce({ rows: [] })                // existing
-      .mockResolvedValueOnce({ rows: [] })                // slips
+      .mockResolvedValueOnce({ rows: [{                   // slips (mois clôturé)
+        employee_id: 'e1', first_name: 'A', last_name: 'B', cnps_number: 'C1', nni: '',
+        total_cnps_sal: '1', total_cnps_pat: '1', gross_salary: '1', net_payable: '1',
+        closed_slips: '1', closed_months: ['2025-05'], unclosed_months: null, unclosed_periods: null,
+      }] })
       .mockResolvedValueOnce({ rows: [{ id: 'decl-1' }] }) // INSERT
     const res = await app.inject({
       method: 'POST', url: '/cnps/declarations/generate',

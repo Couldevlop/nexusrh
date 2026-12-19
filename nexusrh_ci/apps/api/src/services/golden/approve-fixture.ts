@@ -1,4 +1,5 @@
 #!/usr/bin/env tsx
+import { scalarText } from '../../utils/scalar-text.js'
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -72,7 +73,7 @@ const fields: Array<keyof typeof fixture.expected> = [
 for (const f of fields) {
   const expected = fixture.expected[f]
   const actual = (result as unknown as Record<string, unknown>)[f]
-  if (expected !== actual) deltas.push(`${f} ${expected} → ${actual}`)
+  if (expected !== actual) deltas.push(`${f} ${scalarText(expected)} → ${scalarText(actual)}`)
 }
 if (result.lines.length !== fixture.expected.lines.length) {
   deltas.push(`lines count ${fixture.expected.lines.length} → ${result.lines.length}`)

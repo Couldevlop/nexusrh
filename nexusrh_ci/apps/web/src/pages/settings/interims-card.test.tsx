@@ -21,7 +21,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     // Les libellés sont vérifiés ailleurs : ici on teste le comportement.
     t: (k: string, o?: Record<string, unknown>) =>
-      (o && 'defaultValue' in o ? String(o.defaultValue) : k) + (o?.count !== undefined ? ` ${o.count}` : ''),
+      (typeof o?.defaultValue === 'string' ? o.defaultValue : k) + (typeof o?.count === 'number' ? ` ${o.count}` : ''),
     i18n: { language: 'fr' },
   }),
 }))

@@ -21,7 +21,7 @@ const SERVER_COLUMNS: Record<string, readonly string[]> = {
   employees: [
     'prenom', 'nom', 'email', 'date_naissance', 'telephone', 'poste', 'departement',
     'date_embauche', 'salaire_brut', 'type_contrat', 'statut', 'sexe', 'numero_cnps',
-    'ville', 'matricule', 'heures_hebdo', 'categorie', 'iban', 'banque',
+    'ville', 'matricule', 'heures_hebdo', 'categorie', 'iban', 'banque', 'email_responsable',
   ],
   departments: ['nom', 'code', 'responsable_email'],
   absences: ['email_employe', 'type_absence', 'date_debut', 'date_fin', 'statut', 'motif'],

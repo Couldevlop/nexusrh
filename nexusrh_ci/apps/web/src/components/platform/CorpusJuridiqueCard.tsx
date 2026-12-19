@@ -41,7 +41,7 @@ export default function CorpusJuridiqueCard() {
     onMutate: () => { setErreur(null); setResultat(null) },
     onSuccess: d => {
       setResultat(d); setConfirme(false)
-      qc.invalidateQueries({ queryKey: ['referentiel-stats'] })
+      void qc.invalidateQueries({ queryKey: ['referentiel-stats'] })
     },
     onError: e => { setConfirme(false); echec(e) },
   })
@@ -51,7 +51,7 @@ export default function CorpusJuridiqueCard() {
     onMutate: () => { setErreur(null); setResultat(null) },
     onSuccess: d => {
       setResultat({ success: true, persisted: 0, indexed: d.indexed, desactives: 0 })
-      qc.invalidateQueries({ queryKey: ['referentiel-stats'] })
+      void qc.invalidateQueries({ queryKey: ['referentiel-stats'] })
     },
     onError: echec,
   })

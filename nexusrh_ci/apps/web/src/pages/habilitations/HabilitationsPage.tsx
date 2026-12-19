@@ -125,7 +125,8 @@ export default function HabilitationsPage() {
   })
 
   const structure = structureQ.data
-  const fiches = fichesQ.data ?? []
+  // Tableau mémoïsé : un `?? []` neuf à chaque rendu relançait les useMemo qui en dépendent.
+  const fiches = useMemo(() => fichesQ.data ?? [], [fichesQ.data])
 
   // ── Onglet Structure : plafonds ───────────────────────────────────────────
   const [ceilingEdit, setCeilingEdit] = useState<{ id: string; ceiling: string[] } | null>(null)

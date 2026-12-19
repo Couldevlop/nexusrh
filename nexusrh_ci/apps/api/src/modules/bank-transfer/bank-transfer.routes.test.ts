@@ -28,6 +28,17 @@ vi.mock('../../config.js', () => ({
   },
 }))
 
+// Libération des paiements (période clôturée + second acteur) : testée dans
+// payment-release.*.test.ts. Ici, période clôturée et initiateur distinct de
+// l'acteur, pour exercer le reste de la route ; la décision reste la vraie.
+vi.mock('../../services/payment-release.service.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/payment-release.service.js')>()
+  return {
+    ...actual,
+    loadPaymentPeriodRows: vi.fn().mockResolvedValue([{ status: 'closed', initiatedBy: '99999999-9999-4999-8999-999999999999' }]),
+    loadPaymentDualApproval: vi.fn().mockResolvedValue(true),
+  }
+})
 vi.mock('../../utils/schema-migrations.js', () => ({ ensureTenantSchema: vi.fn().mockResolvedValue(undefined) }))
 vi.mock('@nexusrhci/shared/crypto', () => ({
   decryptIfPresent: (v: string | null) => (v ? v.replace('enc:', '') : null),

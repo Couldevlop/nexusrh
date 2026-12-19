@@ -94,7 +94,7 @@ export default function MesNotesDesFrais() {
       setLines([{ description: '', category: 'transport', date: new Date().toISOString().slice(0, 10), amount: '' }])
       setDraftRestored(false)
       try { localStorage.removeItem(DRAFT_KEY) } catch { /* ignoré */ }
-      queryClient.invalidateQueries({ queryKey: ['my-expenses'] })
+      void queryClient.invalidateQueries({ queryKey: ['my-expenses'] })
     },
   })
 

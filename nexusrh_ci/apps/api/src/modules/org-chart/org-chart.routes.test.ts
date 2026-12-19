@@ -133,6 +133,50 @@ describe('GET /org-chart/reporting', () => {
   })
 })
 
+describe('GET /org-chart/pyramid', () => {
+  it('renvoie la pyramide avec un sommet unique et les données à compléter (200)', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: DEPT_ROWS })
+      .mockResolvedValueOnce({ rows: EMP_ROWS })
+      .mockResolvedValueOnce({ rows: [{ name: 'SOTRA' }] })
+    const res = await app.inject({
+      method: 'GET',
+      url: '/org-chart/pyramid',
+      headers: { authorization: `Bearer ${tokenFor(app, 'hr_manager')}` },
+    })
+    expect(res.statusCode).toBe(200)
+    const body = JSON.parse(res.body) as {
+      data: { root: { kind: string; name: string; children: Array<{ id: string }> }; gaps: { employeesWithoutManager: unknown[] } }
+    }
+    expect(body.data.root.kind).toBe('company')
+    expect(body.data.root.name).toBe('SOTRA')
+    expect(body.data.root.children.map((c) => c.id)).toEqual(['d:dir'])
+    expect(body.data.gaps.employeesWithoutManager).toEqual([])
+  })
+
+  it('OWASP A01 — refuse le rôle employee (403)', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/org-chart/pyramid',
+      headers: { authorization: `Bearer ${tokenFor(app, 'employee')}` },
+    })
+    expect(res.statusCode).toBe(403)
+  })
+
+  it('export SVG pyramidal par défaut', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: DEPT_ROWS })
+      .mockResolvedValueOnce({ rows: EMP_ROWS })
+    const res = await app.inject({
+      method: 'GET',
+      url: '/org-chart/export.svg',
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+    })
+    expect(res.statusCode).toBe(200)
+    expect(res.body).toContain('Organigramme pyramidal')
+  })
+})
+
 describe('GET /org-chart/export.svg', () => {
   it('renvoie un SVG téléchargeable (200, image/svg+xml)', async () => {
     queryMock

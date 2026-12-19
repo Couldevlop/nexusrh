@@ -19,7 +19,10 @@ vi.mock('react-i18next', () => ({
     t: (_k: string, d?: unknown, v?: Record<string, unknown>) => {
       const base = typeof d === 'string' ? d : ''
       return v === undefined ? base
-        : base.replace(/{{(\w+)}}/g, (_m, c: string) => String(v[c] ?? ''))
+        : base.replace(/{{(\w+)}}/g, (_m, c: string) => {
+          const val = v[c]
+          return typeof val === 'string' || typeof val === 'number' ? String(val) : ''
+        })
     },
   }),
 }))

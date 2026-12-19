@@ -10,21 +10,22 @@ import { useTranslation } from 'react-i18next'
 import { Link, Navigate, useParams } from 'react-router-dom'
 
 /** Liste fermée : identifiant d'URL → sections publiées, dans l'ordre. */
-const DOCS = {
+export const LEGAL_DOCS = {
   'mentions-legales':   { key: 'notice',  sections: ['s1', 's2', 's3', 's4', 's5', 's6'] },
-  'confidentialite':    { key: 'privacy', sections: ['s1', 's2', 's3', 's4', 's5', 's6', 's7'] },
+  // s8 (hébergement et transferts hors CEDEAO) suit la sécurité : il est publié avant les droits.
+  'confidentialite':    { key: 'privacy', sections: ['s1', 's2', 's3', 's4', 's5', 's8', 's6', 's7'] },
   'conditions':         { key: 'terms',   sections: ['s1', 's2', 's3', 's4', 's5', 's6', 's7'] },
   'cookies':            { key: 'cookies', sections: ['s1', 's2', 's3', 's4'] },
 } as const
 
-export type LegalSlug = keyof typeof DOCS
-export const LEGAL_SLUGS = Object.keys(DOCS) as LegalSlug[]
+export type LegalSlug = keyof typeof LEGAL_DOCS
+export const LEGAL_SLUGS = Object.keys(LEGAL_DOCS) as LegalSlug[]
 
 export default function LegalPage() {
   const { t } = useTranslation('legal')
   const { doc } = useParams<{ doc: string }>()
 
-  const entry = doc && doc in DOCS ? DOCS[doc as LegalSlug] : null
+  const entry = doc && doc in LEGAL_DOCS ? LEGAL_DOCS[doc as LegalSlug] : null
   if (!entry) return <Navigate to="/" replace />
 
   const base = `docs.${entry.key}`

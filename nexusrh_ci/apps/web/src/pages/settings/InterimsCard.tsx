@@ -66,8 +66,8 @@ export default function InterimsCard() {
   const uncovered = coverage.filter(c => !c.covered)
 
   function refresh() {
-    qc.invalidateQueries({ queryKey: ['settings-interims'] })
-    qc.invalidateQueries({ queryKey: ['settings-interims-coverage'] })
+    void qc.invalidateQueries({ queryKey: ['settings-interims'] })
+    void qc.invalidateQueries({ queryKey: ['settings-interims-coverage'] })
   }
 
   const declare = useMutation({

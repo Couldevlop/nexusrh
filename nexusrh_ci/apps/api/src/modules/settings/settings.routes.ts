@@ -45,6 +45,8 @@ import {
 import { effectiveLeavePolicy, leavePolicySchema, parseLeavePolicy } from '../../services/paid-leave.service.js'
 import { loadEmployeeTenantContext } from '../../services/employee-tenant-context.service.js'
 import { MIN_RESPONSES_CEIL, MIN_RESPONSES_FLOOR, resolveMinResponses } from '../climate/climate.service.js'
+import { activeSubordinates, checkNewEmployeeManager, describeSubordinates, findApex, planImportHierarchy } from '../../services/employee-hierarchy.guard.js'
+import { createsCycle } from '../../services/hierarchy.service.js'
 
 // OWASP A03 — patterns de validation stricts
 const UUID_RE        = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -114,6 +116,12 @@ async function checkEmployeeLinkable(
   return null
 }
 
+// Date d'affiliation CNPS (RNS) : AAAA-MM-JJ, passée ; '' = effacer (NULL).
+const cnpsAffiliationDateSchema = z.union([
+  z.iso.date().refine((d) => d >= '1950-01-01' && d <= new Date().toISOString().slice(0, 10), 'Date d\'affiliation invalide'),
+  z.literal('').transform(() => null),
+]).optional().nullable()
+
 // OWASP A03 — schémas Zod stricts
 const patchTenantSchema = z.object({
   name:            z.string().min(1).max(200).optional(),
@@ -129,6 +137,7 @@ const patchTenantSchema = z.object({
   logo_url:        z.string().regex(URL_OR_DATA_RE, 'URL http(s) ou data:image requise').max(1_500_000).optional().nullable(),
   city:            z.string().min(1).max(100).optional(),
   cnps_number:     z.string().regex(CNPS_NUMBER_RE).optional().nullable(),
+  cnps_affiliation_date: cnpsAffiliationDateSchema,
   dgi_number:      z.string().regex(DGI_NUMBER_RE).optional().nullable(),
   rccm:            z.string().regex(RCCM_RE).optional().nullable(),
   // coerce : le formulaire « Général » envoie le taux AT en chaîne ("0.03").
@@ -158,6 +167,7 @@ const createLegalEntitySchema = z.object({
   name:                  z.string().min(1).max(200),
   rccm:                  z.string().regex(RCCM_RE).optional().nullable(),
   cnps_number:           z.string().regex(CNPS_NUMBER_RE).optional().nullable(),
+  cnps_affiliation_date: cnpsAffiliationDateSchema,
   dgi_number:            z.string().regex(DGI_NUMBER_RE).optional().nullable(),
   address:               z.string().max(500).optional().nullable(),
   city:                  z.string().max(100).optional(),
@@ -306,6 +316,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       try {
         const res = await pool.query(
           `SELECT id, slug, name, plan_type, status, sector, city, cnps_number,
+                  TO_CHAR(cnps_affiliation_date, 'YYYY-MM-DD') AS cnps_affiliation_date,
                   dgi_number, rccm, at_rate, max_users, max_employees,
                   primary_color, secondary_color, logo_url, trial_ends_at,
                   COALESCE(mfa_required, false) AS mfa_required,
@@ -343,7 +354,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(400).send({ error: 'Validation', issues: parsed.error.flatten() })
       }
       const body = parsed.data as Record<string, unknown>
-      const allowed = ['name','sector','primary_color','secondary_color','logo_url','city','cnps_number','dgi_number','rccm','at_rate','mfa_required','manager_scope','employee_contract_access','manager_contract_upload','contract_generation_enabled','sender_email','sender_name','climate_min_responses']
+      const allowed = ['name','sector','primary_color','secondary_color','logo_url','city','cnps_number','cnps_affiliation_date','dgi_number','rccm','at_rate','mfa_required','manager_scope','employee_contract_access','manager_contract_upload','contract_generation_enabled','sender_email','sender_name','climate_min_responses']
       const updates: string[] = []
       const values: unknown[] = []
       const changedFields: Record<string, unknown> = {}
@@ -1513,6 +1524,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         last_name:     z.string().min(1).max(100).trim(),
         role:          z.enum(['admin', 'hr_manager', 'hr_officer', 'manager', 'employee', 'readonly', 'raf_site', 'dg']).optional(),
         department_id: z.guid().optional(),
+        // Responsable hiérarchique de la fiche squelette éventuellement créée.
+        manager_id:    z.guid().optional(),
         // Lien EXPLICITE vers une fiche employé du même tenant (1 compte ↔ 1 fiche).
         employee_id:   z.guid().optional(),
         is_active:     z.boolean().optional(),
@@ -1561,12 +1574,15 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             // Squelette d'employé aligné sur le plancher SMIG contrôlé par
             // POST/PATCH /employees (SMIG du pack du pays du tenant) — un salaire
             // sous ce plancher créait un dossier impossible à re-sauvegarder.
+            // Pas de salarié sans hiérarchie (sauf sommet) : même règle que POST /employees.
+            const hierarchy = await checkNewEmployeeManager(pool, schema, body.manager_id ?? null)
+            if (!hierarchy.ok) return reply.status(hierarchy.status).send({ error: hierarchy.error, code: hierarchy.code })
             const smig = await tenantDefaultSmig(schema)
             const emp = await pool.query(`
               INSERT INTO "${schema}".employees
-                (first_name, last_name, email, hire_date, is_active, job_title, base_salary, contract_type, department_id)
-              VALUES ($1,$2,$3,NOW(),$4,'Employé',$6,'cdi',$5) RETURNING id
-            `, [body.first_name, body.last_name, body.email, isActive, body.department_id, smig])
+                (first_name, last_name, email, hire_date, is_active, job_title, base_salary, contract_type, department_id, manager_id)
+              VALUES ($1,$2,$3,NOW(),$4,'Employé',$6,'cdi',$5,$7) RETURNING id
+            `, [body.first_name, body.last_name, body.email, isActive, body.department_id, smig, body.manager_id ?? null])
             employeeId = emp.rows[0].id as string
           }
         }
@@ -2043,7 +2059,12 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       await ensureMigrated(schema)
       try {
         const res = await pool.query(`
-          SELECT le.*, COUNT(e.id)::int AS employees_count
+          SELECT le.*,
+                 -- Chaîne AAAA-MM-JJ (le dernier champ homonyme l'emporte sur le.*) :
+                 -- un objet Date serait sérialisé en UTC et reculerait d'un jour
+                 -- hors fuseau UTC à chaque enregistrement du formulaire.
+                 TO_CHAR(le.cnps_affiliation_date, 'YYYY-MM-DD') AS cnps_affiliation_date,
+                 COUNT(e.id)::int AS employees_count
           FROM "${schema}".legal_entities le
           LEFT JOIN "${schema}".employees e ON e.legal_entity_id = le.id AND e.is_active = true AND e.deleted_at IS NULL
           GROUP BY le.id ORDER BY le.name
@@ -2084,8 +2105,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             INSERT INTO "${schema}".legal_entities
               (name, rccm, cnps_number, dgi_number, address, city, legal_form,
                collective_agreement, at_rate, country_code, legislation_pack_code, raf_user_id,
-               is_head_office)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *
+               is_head_office, cnps_affiliation_date)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$16) RETURNING *
           ), sg AS (
             INSERT INTO "${schema}".hab_subgroups (group_id, name, kind, legal_entity_id)
             SELECT g.id, left($15 || ins.name, 150), 'entity', ins.id
@@ -2099,7 +2120,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             body.address ?? null, body.city ?? 'Abidjan', body.legal_form ?? 'SARL',
             body.collective_agreement ?? null, body.at_rate ?? 0.02,
             body.country_code ?? 'CIV', body.legislation_pack_code ?? null, body.raf_user_id ?? null,
-            body.isHeadOffice ?? false, HAB_GROUP_NAME, HAB_FILIALE_PREFIX])
+            body.isHeadOffice ?? false, HAB_GROUP_NAME, HAB_FILIALE_PREFIX, body.cnps_affiliation_date ?? null])
         const { _hab_group_ok: habGroupOk, ...created } = res.rows[0] ?? ({} as { id?: string; _hab_group_ok?: boolean })
         if (habGroupOk === false) {
           // Groupe racine absent ou renommé : la filiale est créée SANS sous-groupe
@@ -2156,7 +2177,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       const body = parsed.data as Record<string, unknown>
       // isHeadOffice (camelCase API) -> colonne is_head_office.
       if ('isHeadOffice' in body) { body.is_head_office = body.isHeadOffice; delete body.isHeadOffice }
-      const allowed = ['name','rccm','cnps_number','dgi_number','address','city',
+      const allowed = ['name','rccm','cnps_number','cnps_affiliation_date','dgi_number','address','city',
         'legal_form','collective_agreement','at_rate','country_code','legislation_pack_code','is_active',
         'raf_user_id','is_head_office']
       const updates: string[] = []
@@ -2841,10 +2862,49 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             if (!defaultSalaryPromise) defaultSalaryPromise = tenantDefaultSmig(schema)
             return defaultSalaryPromise
           }
+          // Pas de salarié sans hiérarchie : colonne « email_responsable »
+          // (email d'un salarié déjà en base OU d'une ligne PRÉCÉDENTE du
+          // fichier). Seul le sommet (aucun salarié sans responsable en base)
+          // peut être importé sans responsable. Une fiche existante déjà
+          // rattachée garde son responsable si la colonne est vide.
+          const managerCol = idx('email_responsable') >= 0 ? 'email_responsable' : 'responsable_email'
+          const existingRes = await pool.query<{ email: string; id: string; manager_id: string | null }>(
+            `SELECT lower(email) AS email, id, manager_id FROM "${schema}".employees
+              WHERE email IS NOT NULL AND deleted_at IS NULL AND is_active = true`,
+          )
+          const existing = new Map(existingRes.rows.map((r) => [r.email, { id: r.id, hasManager: r.manager_id !== null }]))
+          const plan = planImportHierarchy(
+            rows.map((row, i) => ({ line: i + 2, email: get(row, 'email'), managerEmail: get(row, managerCol) || null }))
+              .filter((r) => r.email),
+            existing,
+            (await findApex(pool, schema)) !== null,
+          )
+          const idByEmail = new Map(existingRes.rows.map((r) => [r.email, r.id]))
+          // Carte salarié → responsable, tenue à jour ligne après ligne : une
+          // réimportation ne doit pas créer de boucle (A responsable de B puis
+          // B déclaré responsable de A).
+          const managerOf = new Map<string, string | null>(existingRes.rows.map((r) => [r.id, r.manager_id]))
           for (let i = 0; i < rows.length; i++) {
             const row = rows[i]!
             const email = get(row, 'email')
             if (!email) { errors.push(`Ligne ${i + 2}: email manquant`); skipped++; continue }
+            const planError = plan.errors.get(i + 2)
+            if (planError) { errors.push(planError); skipped++; continue }
+            const managerEmail = get(row, managerCol).toLowerCase()
+            const managerId = managerEmail ? idByEmail.get(managerEmail) ?? null : null
+            if (managerEmail && !managerId) {
+              errors.push(`Ligne ${i + 2} : responsable ${managerEmail} non importé (sa ligne a été refusée).`); skipped++; continue
+            }
+            const existingId = idByEmail.get(email.toLowerCase())
+            if (existingId && managerId && createsCycle(existingId, managerId, managerOf)) {
+              errors.push(`Ligne ${i + 2} : ${managerEmail} ne peut pas être le responsable de ${email} (il dépend déjà de lui : boucle hiérarchique).`); skipped++; continue
+            }
+            if (existingId && get(row, 'statut') === 'inactive') {
+              const team = await activeSubordinates(pool, schema, existingId, await requestHrScope(request, 'e'))
+              if (team.length > 0) {
+                errors.push(`Ligne ${i + 2} : ${email} ne peut pas être désactivé, ${team.length} subordonné(s) actif(s) à réaffecter d'abord (${describeSubordinates(team, 5)}).`); skipped++; continue
+              }
+            }
             const deptName = get(row, 'departement')
             let deptId: string | null = null
             if (deptName) {
@@ -2853,12 +2913,12 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             }
             try {
               const baseSalary = await salaryOrSmig(get(row, 'salaire_brut'))
-              await pool.query(`
+              const ins = await pool.query(`
                 INSERT INTO "${schema}".employees
                   (first_name, last_name, email, birth_date, phone, job_title, department_id,
                    hire_date, base_salary, contract_type, is_active, gender, cnps_number, city,
-                   weekly_hours, professional_category, iban, bank_name, employee_number)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NULLIF($19, ''))
+                   weekly_hours, professional_category, iban, bank_name, employee_number, manager_id)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NULLIF($19, ''),$20)
                 ON CONFLICT (email) DO UPDATE SET
                   first_name=EXCLUDED.first_name, last_name=EXCLUDED.last_name,
                   birth_date=EXCLUDED.birth_date, phone=EXCLUDED.phone,
@@ -2872,7 +2932,9 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
                   iban=COALESCE(EXCLUDED.iban, "${schema}".employees.iban),
                   bank_name=COALESCE(EXCLUDED.bank_name, "${schema}".employees.bank_name),
                   employee_number=COALESCE(NULLIF($19, ''), "${schema}".employees.employee_number),
+                  manager_id=COALESCE(EXCLUDED.manager_id, "${schema}".employees.manager_id),
                   updated_at=now()
+                RETURNING id
               `, [
                 get(row, 'prenom'), get(row, 'nom'), email,
                 toDate(get(row, 'date_naissance')), get(row, 'telephone') || null,
@@ -2892,7 +2954,14 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
                 get(row, 'banque') || null,
                 // Matricule facultatif (colonne « matricule ») : vide → généré par la base.
                 get(row, 'matricule').slice(0, 50),
+                managerId,
               ])
+              const newId = (ins.rows[0] as { id?: string } | undefined)?.id
+              if (newId) {
+                idByEmail.set(email.toLowerCase(), newId)
+                if (managerId) managerOf.set(newId, managerId)
+                else if (!managerOf.has(newId)) managerOf.set(newId, null)
+              }
               inserted++
             } catch (e) { errors.push(`Ligne ${i + 2} (${email}): ${(e as Error).message}`); skipped++ }
           }
@@ -2908,7 +2977,10 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             let managerId: string | null = null
             const responsableEmail = get(row, 'responsable_email')
             if (responsableEmail) {
-              const u = await pool.query(`SELECT id FROM "${schema}".users WHERE email = $1 LIMIT 1`, [responsableEmail])
+              const u = await pool.query(
+                `SELECT id FROM "${schema}".employees WHERE lower(email) = lower($1) AND deleted_at IS NULL LIMIT 1`,
+                [responsableEmail],
+              )
               managerId = u.rows[0]?.id ?? null
               if (!managerId) {
                 errors.push(`Ligne ${i + 2}: responsable ${responsableEmail} introuvable (département créé sans manager)`)

@@ -37,6 +37,8 @@ import {
 } from './seed-demo-data.js'
 import { seedTalentLifecycleBulk } from './seed-talent-lifecycle.js'
 import { seedRecruitmentJourney } from './seed-recruitment-journey.js'
+import { SOTRA_LEADERS, SOTRA_TEAMS, SOTRA_DEPT_HEADS } from './seed-hierarchy-data.js'
+import { applySeedHierarchy } from './seed-hierarchy.js'
 
 // ── Identifiants de démo (paramétrables — jamais imprimés/versionnés en clair) ─
 // Les valeurs par défaut restent fonctionnelles pour le dev local (et les tests
@@ -109,36 +111,34 @@ function cnpsNum(): string {
   return `CI${randInt(10000000, 99999999)}A`
 }
 
-// ── SOTRA départements & postes ───────────────────────────────────────────────
+// ── SOTRA départements (effectifs et postes : seed-hierarchy-data.ts) ──────────
 const SOTRA_DEPTS = [
-  { name: 'Direction Générale',      code: 'DG',  size: 5,  baseSalaryRange: [300_000, 600_000] as [number, number] },
-  { name: 'Exploitation',            code: 'EXP', size: 30, baseSalaryRange: [80_000, 180_000]  as [number, number] },
-  { name: 'Maintenance',             code: 'MTN', size: 15, baseSalaryRange: [90_000, 200_000]  as [number, number] },
-  { name: 'Finance & Comptabilité',  code: 'FIN', size: 8,  baseSalaryRange: [120_000, 280_000] as [number, number] },
-  { name: 'Ressources Humaines',     code: 'RH',  size: 5,  baseSalaryRange: [120_000, 250_000] as [number, number] },
-  { name: 'Commercial & Marketing',  code: 'COM', size: 6,  baseSalaryRange: [100_000, 220_000] as [number, number] },
-  { name: 'Informatique',            code: 'IT',  size: 6,  baseSalaryRange: [150_000, 350_000] as [number, number] },
-  { name: 'Sécurité',               code: 'SEC', size: 5,  baseSalaryRange: [75_000, 130_000]  as [number, number] },
+  { name: 'Direction Générale',      code: 'DG',  baseSalaryRange: [300_000, 600_000] as [number, number] },
+  { name: 'Exploitation',            code: 'EXP', baseSalaryRange: [80_000, 180_000]  as [number, number] },
+  { name: 'Maintenance',             code: 'MTN', baseSalaryRange: [90_000, 200_000]  as [number, number] },
+  { name: 'Finance & Comptabilité',  code: 'FIN', baseSalaryRange: [120_000, 280_000] as [number, number] },
+  { name: 'Ressources Humaines',     code: 'RH',  baseSalaryRange: [120_000, 250_000] as [number, number] },
+  { name: 'Commercial & Marketing',  code: 'COM', baseSalaryRange: [100_000, 220_000] as [number, number] },
+  { name: 'Informatique',            code: 'IT',  baseSalaryRange: [150_000, 350_000] as [number, number] },
+  { name: 'Sécurité',               code: 'SEC', baseSalaryRange: [75_000, 130_000]  as [number, number] },
 ]
 
-const SOTRA_JOBS = {
-  DG:  ['Directeur Général', 'DGA', 'Secrétaire de Direction', 'Conseiller Juridique', 'Assistante DG'],
-  EXP: ['Conducteur de bus', 'Receveur', 'Chef de dépôt', 'Contrôleur', 'Régulateur', 'Dispatcher'],
-  MTN: ['Mécanicien', 'Chef atelier', 'Carrossier', 'Électricien auto', 'Magasinier', 'Technicien'],
-  FIN: ['Comptable', 'Contrôleur de gestion', 'Trésorier', 'DAF', 'Analyste financier', 'Auditeur interne'],
-  RH:  ['Chargé RH', 'Gestionnaire paie', 'Responsable formation', 'DRH', 'Chargé recrutement'],
-  COM: ['Commercial', 'Chef produit', 'Responsable marketing', 'Community manager', 'Chargé communication'],
-  IT:  ['Développeur', 'Administrateur système', 'Chef de projet IT', 'DSI', 'Analyste', 'Technicien support'],
-  SEC: ['Agent de sécurité', 'Chef sécurité', 'Rondier', 'Superviseur sécurité'],
-}
 
 // ── Cabinet Expertise CI départements ────────────────────────────────────────
+// Hiérarchie : le 1er de chaque service en est le responsable (titles[0]) ;
+// celui de la Direction est le sommet (DG), inséré en premier. Les autres
+// collaborateurs relèvent du responsable de leur service.
 const CABINET_DEPTS = [
-  { name: 'Direction',        size: 3,  baseSalaryRange: [400_000, 800_000] as [number, number] },
-  { name: 'Audit & Conseil',  size: 10, baseSalaryRange: [180_000, 450_000] as [number, number] },
-  { name: 'Juridique',        size: 5,  baseSalaryRange: [200_000, 500_000] as [number, number] },
-  { name: 'Administration',   size: 4,  baseSalaryRange: [100_000, 200_000] as [number, number] },
-  { name: 'Finance',          size: 3,  baseSalaryRange: [150_000, 300_000] as [number, number] },
+  { name: 'Direction',        size: 3,  baseSalaryRange: [400_000, 800_000] as [number, number],
+    titles: ['Directeur Général', 'Associé', 'Assistante de direction'] },
+  { name: 'Audit & Conseil',  size: 10, baseSalaryRange: [180_000, 450_000] as [number, number],
+    titles: ['Responsable Audit & Conseil', 'Auditeur senior', 'Auditeur', 'Consultant'] },
+  { name: 'Juridique',        size: 5,  baseSalaryRange: [200_000, 500_000] as [number, number],
+    titles: ['Responsable juridique', 'Juriste', 'Juriste fiscaliste'] },
+  { name: 'Administration',   size: 4,  baseSalaryRange: [100_000, 200_000] as [number, number],
+    titles: ['Responsable administratif', 'Assistante administrative', 'Agent administratif'] },
+  { name: 'Finance',          size: 3,  baseSalaryRange: [150_000, 300_000] as [number, number],
+    titles: ['Responsable financier', 'Comptable'] },
 ]
 
 // ── Parcours d'intégration : modèles + parcours de démo ──────────────────────
@@ -322,8 +322,8 @@ async function runSeed(): Promise<void> {
     const { seedReferentiel } = await import('../modules/referentiels/referentiels.service.js')
     const { persisted, indexed } = await seedReferentiel()
     console.log(`[1b] Référentiel juridique : ${persisted} articles PG, ${indexed} indexés ES`)
-  } catch (e: any) {
-    console.warn('[1b] Référentiel ES indisponible (non bloquant):', e.message)
+  } catch (e: unknown) {
+    console.warn('[1b] Référentiel ES indisponible (non bloquant):', e instanceof Error ? e.message : String(e))
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -505,6 +505,11 @@ async function runSeed(): Promise<void> {
     [sotraSlug],
   )
 
+  // Périmètre manager « branche » : le chef de dépôt (manager@sotra.ci) encadre
+  // 3 régulateurs qui encadrent 27 agents — sans cela son tableau de bord
+  // n'afficherait que ses 3 subordonnés directs. Tenant de démo uniquement.
+  await pool.query(`UPDATE platform.tenants SET manager_scope = 'hierarchy' WHERE slug = $1`, [sotraSlug])
+
   const sotraTenantId = sotraTenantRes.rows[0]?.id ?? ''
   console.log('[3/10] Tenant SOTRA créé')
 
@@ -609,66 +614,156 @@ async function runSeed(): Promise<void> {
   }
   console.log('[5/10] Départements SOTRA créés')
 
-  // Employés SOTRA (80 employés)
+  // Employés SOTRA — hiérarchie COMPLÈTE, alignée sur la production :
+  //   Nadège Coulibaly (DG, Abidjan) au sommet ; sous elle le DG de Bouaké, le
+  //   DGA, le conseil juridique, le secrétariat de direction, le DAF, le DSI,
+  //   la DRH et le chef de dépôt ; l'atelier, la sécurité et le commercial
+  //   sous le DGA ; les développeurs sous le chef de projet IT.
+  // Les sommets sont insérés EN PREMIER (règle « pas de salarié sans
+  // hiérarchie ») et aucun intitulé de direction n'est tiré au hasard : seuls
+  // les postes non encadrants restent aléatoires. Au plus 12 subordonnés
+  // directs (l'Exploitation passe par 3 régulateurs). Test d'invariant :
+  // seed-hierarchy.test.ts.
   const sotraEmployees: Array<{
     id: string; baseSalary: number; maritalStatus: string; childrenCount: number
     provider: string; phone: string
   }> = []
+  const sotraLeaderEntries: typeof sotraEmployees = []
+  const sotraLeaderIds = new Map<string, string>()
 
+  async function insertSotraEmployee(e: {
+    firstName: string; lastName: string; email: string; gender: 'M' | 'F'
+    deptCode: string; jobTitle: string; jobLevel: string; baseSalary: number
+    hireDate: string; city: string; managerId: string | null
+    maritalStatus?: string; childrenCount?: number
+  }): Promise<(typeof sotraEmployees)[number] | null> {
+    const provider      = randItem(MOBILE_PROVIDERS)
+    const phone         = ciPhone(provider)
+    const maritalStatus = e.maritalStatus ?? randItem(MARITAL_STATUSES)
+    const childrenCount = e.childrenCount ?? (maritalStatus === 'single' ? 0 : randInt(0, 4))
+    const contractType  = e.baseSalary < 100_000 ? 'cdd' : 'cdi'
+    const res = await pool.query<{ id: string }>(`
+      INSERT INTO "${sotraSchema}".employees
+        (first_name, last_name, email, gender, nni, cnps_number,
+         mobile_money_provider, mobile_money_phone,
+         department_id, job_title, job_level, contract_type,
+         hire_date, base_salary, city, marital_status, children_count, is_active, manager_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,true,$18)
+      ON CONFLICT (email) DO NOTHING
+      RETURNING id
+    `, [
+      e.firstName, e.lastName, e.email, e.gender,
+      nni(), cnpsNum(), provider, phone,
+      sotraDeptIds[e.deptCode] ?? null, e.jobTitle, e.jobLevel, contractType,
+      e.hireDate, e.baseSalary, e.city, maritalStatus, childrenCount, e.managerId,
+    ])
+    const id = res.rows[0]?.id
+    return id ? { id, baseSalary: e.baseSalary, maritalStatus, childrenCount, provider, phone } : null
+  }
+
+  // 1) Sommets et encadrement, dans l'ordre hiérarchique (responsable avant subordonné).
+  for (const l of SOTRA_LEADERS) {
+    const row = await insertSotraEmployee({
+      firstName: l.firstName, lastName: l.lastName,
+      email: `${asciiEmailPart(l.firstName)}.${asciiEmailPart(l.lastName)}@sotra.ci`,
+      gender: l.gender, deptCode: l.dept, jobTitle: l.title, jobLevel: l.level,
+      baseSalary: l.salary, hireDate: pastDate(l.seniorityMonths), city: l.city,
+      managerId: l.manager ? sotraLeaderIds.get(l.manager) ?? null : null,
+      maritalStatus: 'married', childrenCount: 2,
+    })
+    if (row) { sotraLeaderIds.set(l.key, row.id); sotraLeaderEntries.push(row) }
+  }
+  const leader = (key: string): string | null => sotraLeaderIds.get(key) ?? null
+
+  // 2) Chef de dépôt : le compte manager@sotra.ci devient un employé réel
+  //    (dashboard manager jamais vide). job_level forcé à 'agent_maitrise'
+  //    (et non déduit des 380 000 FCFA, qui donneraient 'cadre') : un chef de
+  //    dépôt est un agent de maîtrise, et cela rend le compte destinataire des
+  //    offres de mobilité interne Exploitation.
+  const managerPhone = ciPhone('wave')
+  const managerEmpRes = await pool.query<{ id: string }>(`
+    INSERT INTO "${sotraSchema}".employees
+      (first_name, last_name, email, gender, nni, cnps_number,
+       mobile_money_provider, mobile_money_phone,
+       department_id, job_title, job_level, contract_type,
+       hire_date, base_salary, city, marital_status, children_count, is_active, manager_id)
+    VALUES ('Chef','Dépôt','manager@sotra.ci','M',$1,$2,'wave',$3,$4,
+            'Chef de dépôt','agent_maitrise','cdi',$5,380000,'Abidjan','married',2,true,$6)
+    ON CONFLICT (email) DO NOTHING
+    RETURNING id
+  `, [nni(), cnpsNum(), managerPhone, sotraDeptIds['EXP'] ?? null, pastDate(60), leader('dg')])
+  const managerEmpId = managerEmpRes.rows[0]?.id
+  if (managerEmpId) {
+    sotraLeaderIds.set('depot', managerEmpId)
+    sotraLeaderEntries.push({
+      id: managerEmpId, baseSalary: 380_000, maritalStatus: 'married',
+      childrenCount: 2, provider: 'wave', phone: managerPhone,
+    })
+    await pool.query(
+      `UPDATE "${sotraSchema}".users SET employee_id = $1 WHERE email = 'manager@sotra.ci'`,
+      [managerEmpId],
+    )
+  }
+
+  // 3) Collaborateurs (postes non encadrants), rattachés à leur responsable.
+  //    Kouassi (employe@sotra.ci) reste le PREMIER de sotraEmployees : absences,
+  //    frais, formations et onboarding de démo s'y rattachent. Il reste à la
+  //    Direction Générale, cadre, 48 mois d'ancienneté (offres internes cadre).
   let empIdx = 0
-  for (const dept of SOTRA_DEPTS) {
-    const jobs = SOTRA_JOBS[dept.code as keyof typeof SOTRA_JOBS] ?? ['Employé']
-    const deptId = sotraDeptIds[dept.code] ?? ''
-
-    for (let i = 0; i < dept.size; i++) {
-      const isFemale     = Math.random() > 0.65
-      const firstName    = randItem(isFemale ? PRENOMS_F : PRENOMS_H)
-      const lastName     = randItem(NOMS)
-      const email        = `${asciiEmailPart(firstName)}.${asciiEmailPart(lastName)}${empIdx}@sotra.ci`
-      const provider     = randItem(MOBILE_PROVIDERS)
-      const phone        = ciPhone(provider)
-      const maritalStatus = randItem(MARITAL_STATUSES)
-      const childrenCount = maritalStatus === 'single' ? 0 : randInt(0, 4)
-      const baseSalary   = roundFCFA(randInt(dept.baseSalaryRange[0], dept.baseSalaryRange[1]))
-      const jobTitle     = randItem(jobs)
-      const contractType = baseSalary < 100_000 ? 'cdd' : 'cdi'
-      // Niveau de poste : indispensable au ciblage des offres internes
-      // (target_job_levels) — sans lui, « Mes offres internes » est vide.
-      const jobLevel     = jobLevelForSalary(baseSalary)
-
-      const isKouassi = empIdx === 0 // Lier le premier employé au compte employe@sotra.ci
-      const empEmail  = isKouassi ? 'employe@sotra.ci' : email
+  for (const team of SOTRA_TEAMS) {
+    const dept = SOTRA_DEPTS.find((d) => d.code === team.dept)!
+    const managers = team.managers.map(leader).filter((m): m is string => m !== null)
+    for (let i = 0; i < team.size; i++) {
+      const isKouassi     = empIdx === 0
+      const isFemale      = isKouassi ? false : Math.random() > 0.65
+      const firstName     = isKouassi ? 'Kouassi' : randItem(isFemale ? PRENOMS_F : PRENOMS_H)
+      const lastName      = isKouassi ? 'Coulibaly' : randItem(NOMS)
+      const baseSalary    = team.salaryRange
+        ? roundFCFA(randInt(team.salaryRange[0], team.salaryRange[1]))
+        : roundFCFA(randInt(dept.baseSalaryRange[0], dept.baseSalaryRange[1]))
       // Ancienneté FIXE pour le compte de démo : les offres internes exigent
-      // jusqu'à 36 mois d'ancienneté. Avec un tirage aléatoire 6–84, l'écran
-      // « Mes offres internes » de employe@sotra.ci serait vide une fois sur
-      // trois (règle projet : zéro écran vide au premier lancement).
-      const hireDate     = isKouassi ? pastDate(48) : pastDate(randInt(6, 84))
-
-      const res = await pool.query<{ id: string }>(`
-        INSERT INTO "${sotraSchema}".employees
-          (first_name, last_name, email, gender, nni, cnps_number,
-           mobile_money_provider, mobile_money_phone,
-           department_id, job_title, job_level, contract_type,
-           hire_date, base_salary, city, marital_status, children_count, is_active)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,true)
-        ON CONFLICT (email) DO NOTHING
-        RETURNING id
-      `, [
-        firstName, lastName, empEmail, isFemale ? 'F' : 'M',
-        nni(), cnpsNum(), provider, phone,
-        deptId, jobTitle, jobLevel, contractType,
-        hireDate, baseSalary, 'Abidjan', maritalStatus, childrenCount,
-      ])
-
-      if (res.rows[0]) {
-        sotraEmployees.push({
-          id: res.rows[0].id, baseSalary, maritalStatus, childrenCount, provider, phone,
-        })
+      // jusqu'à 36 mois d'ancienneté (zéro écran vide au premier lancement).
+      const row = await insertSotraEmployee({
+        firstName, lastName,
+        email: isKouassi ? 'employe@sotra.ci' : `${asciiEmailPart(firstName)}.${asciiEmailPart(lastName)}${empIdx}@sotra.ci`,
+        gender: isFemale ? 'F' : 'M', deptCode: team.dept,
+        jobTitle: randItem(team.titles),
+        // Niveau de poste : indispensable au ciblage des offres internes.
+        jobLevel: team.level ?? jobLevelForSalary(baseSalary),
+        baseSalary, hireDate: isKouassi ? pastDate(48) : pastDate(randInt(6, 84)),
+        city: 'Abidjan',
+        managerId: managers.length > 0 ? managers[i % managers.length]! : leader('dg'),
+      })
+      if (row) {
+        sotraEmployees.push(row)
+        if (team.leadKey) sotraLeaderIds.set(`${team.leadKey}${i}`, row.id)
       }
       empIdx++
     }
   }
-  console.log(`[6/10] ${sotraEmployees.length} employés SOTRA créés`)
+  // Exploitation : les 27 agents se répartissent sous les 3 régulateurs.
+  const regulateurs = [0, 1, 2].map((i) => sotraLeaderIds.get(`regul${i}`)).filter((x): x is string => !!x)
+  if (regulateurs.length > 0) {
+    const agents = await pool.query<{ id: string }>(
+      `SELECT id FROM "${sotraSchema}".employees
+        WHERE department_id = $1 AND manager_id = $2 AND id <> ALL($3::uuid[]) ORDER BY created_at, id`,
+      [sotraDeptIds['EXP'] ?? null, managerEmpId ?? null, regulateurs],
+    )
+    for (const [i, a] of agents.rows.entries()) {
+      await pool.query(`UPDATE "${sotraSchema}".employees SET manager_id = $1 WHERE id = $2`,
+        [regulateurs[i % regulateurs.length], a.id])
+    }
+  }
+  sotraEmployees.push(...sotraLeaderEntries)
+
+  // Responsables des services + rattachement à la Direction Générale.
+  for (const [code, key] of Object.entries(SOTRA_DEPT_HEADS)) {
+    await pool.query(
+      `UPDATE "${sotraSchema}".departments SET manager_id = $1, parent_id = $2 WHERE code = $3`,
+      [leader(key), code === 'DG' ? null : sotraDeptIds['DG'] ?? null, code],
+    )
+  }
+  console.log(`[6/10] ${sotraEmployees.length} employés SOTRA créés (hiérarchie complète, sommet : Nadège Coulibaly)`)
 
   // Lier employe@sotra.ci à l'employé Kouassi
   if (sotraEmployees[0]) {
@@ -677,45 +772,7 @@ async function runSeed(): Promise<void> {
       [sotraEmployees[0].id]
     )
   }
-
-  // ── Manager d'équipe : le compte manager@sotra.ci devient un employé réel ──
-  // (chef de dépôt Exploitation) et TOUTE l'Exploitation devient son équipe :
-  // le dashboard manager (équipe, demandes à valider) n'est jamais vide.
-  // Le scoping API passe par employees.manager_id + users.email (cf. absences.routes).
-  // job_level forcé à 'agent_maitrise' (et non déduit des 380 000 FCFA, qui
-  // donneraient 'cadre') : un chef de dépôt est un agent de maîtrise, et cela
-  // rend le compte manager@sotra.ci destinataire des offres de mobilité interne
-  // Exploitation — le parcours « offre interne → entraînement » est ainsi
-  // démontrable depuis un compte manager comme depuis un compte employé.
-  const managerPhone = ciPhone('wave')
-  const managerEmpRes = await pool.query<{ id: string }>(`
-    INSERT INTO "${sotraSchema}".employees
-      (first_name, last_name, email, gender, nni, cnps_number,
-       mobile_money_provider, mobile_money_phone,
-       department_id, job_title, job_level, contract_type,
-       hire_date, base_salary, city, marital_status, children_count, is_active)
-    VALUES ('Chef','Dépôt','manager@sotra.ci','M',$1,$2,'wave',$3,$4,
-            'Chef de dépôt','agent_maitrise','cdi',$5,380000,'Abidjan','married',2,true)
-    ON CONFLICT (email) DO NOTHING
-    RETURNING id
-  `, [nni(), cnpsNum(), managerPhone, sotraDeptIds['EXP'] ?? null, pastDate(60)])
-  const managerEmpId = managerEmpRes.rows[0]?.id
-  if (managerEmpId) {
-    sotraEmployees.push({
-      id: managerEmpId, baseSalary: 380_000, maritalStatus: 'married',
-      childrenCount: 2, provider: 'wave', phone: managerPhone,
-    })
-    await pool.query(
-      `UPDATE "${sotraSchema}".users SET employee_id = $1 WHERE email = 'manager@sotra.ci'`,
-      [managerEmpId],
-    )
-    await pool.query(
-      `UPDATE "${sotraSchema}".employees SET manager_id = $1
-        WHERE department_id = $2 AND id <> $1`,
-      [managerEmpId, sotraDeptIds['EXP'] ?? null],
-    )
-    console.log('[6a] manager@sotra.ci lié à un employé — équipe Exploitation rattachée')
-  }
+  if (managerEmpId) console.log('[6a] manager@sotra.ci lié au chef de dépôt (3 régulateurs, 27 agents)')
 
   // Répartir les employés sur les filiales (alternance) pour que la paie par
   // filiale produise des bulletins réels lors du workflow centralisé.
@@ -727,6 +784,15 @@ async function runSeed(): Promise<void> {
         [entityId, sotraEmployees[i]!.id],
       )
     }
+  }
+
+  if (sotraLeaderIds.get('dgBke')) {
+    await pool.query(
+      `UPDATE "${sotraSchema}".employees
+          SET legal_entity_id = (SELECT id FROM "${sotraSchema}".legal_entities WHERE name = 'SOTRA Bouaké' LIMIT 1)
+        WHERE id = $1`,
+      [sotraLeaderIds.get('dgBke')],
+    )
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -1407,6 +1473,9 @@ async function runSeed(): Promise<void> {
     'admin@sotra.ci', sotraEmployees[0] ? [sotraEmployees[0].id] : [])
   await seedHrEventsBulk(pool, sotraSchema)
   await seedTalentLifecycleBulk(pool, sotraSchema, sotraIds)
+  // Hiérarchie : complète les rattachements (fiches ajoutées par les comptes de
+  // démo, sorties de la démo talents) — un sommet, plafond de 12 directs.
+  await applySeedHierarchy(pool, sotraSchema)
   await seedNotificationsBulk(pool, sotraSchema)
   const lastClosed = sotraPeriods[sotraPeriods.length - 1]!
   const nbMm = await seedMobileMoneyCampaign(pool, sotraSchema, lastClosed)
@@ -1479,10 +1548,13 @@ async function runSeed(): Promise<void> {
   // Employés Cabinet (25)
   const cabinetEmployees: Array<{ id: string; baseSalary: number; maritalStatus: string; childrenCount: number }> = []
   let cabEmpIdx = 0
+  let cabApexId = null as string | null
+  let cabAmenan: (typeof cabinetEmployees)[number] | null = null
 
   for (let di = 0; di < CABINET_DEPTS.length; di++) {
     const dept    = CABINET_DEPTS[di]!
     const deptId  = cabDeptIds[di] ?? ''
+    let cabHeadId = null as string | null
 
     for (let i = 0; i < dept.size; i++) {
       const isFemale     = Math.random() > 0.5
@@ -1494,33 +1566,53 @@ async function runSeed(): Promise<void> {
       const childrenCount = maritalStatus === 'single' ? 0 : randInt(0, 3)
       const baseSalary   = roundFCFA(randInt(dept.baseSalaryRange[0], dept.baseSalaryRange[1]))
 
-      const isAmenan = cabEmpIdx === 0
+      // Amenan Traoré (employe2@cabinet-expertise.ci) : assistante administrative,
+      // et non plus le premier salarié inséré (le sommet doit l'être).
+      const isAmenan = dept.name === 'Administration' && i === 1
       const email    = isAmenan
         ? 'employe2@cabinet-expertise.ci'
         : `${asciiEmailPart(firstName)}.${asciiEmailPart(lastName)}${cabEmpIdx}@cabinet-expertise.ci`
+      const jobTitle = i === 0
+        ? (di === 0 && isFemale ? 'Directrice Générale' : dept.titles[0]!)
+        : dept.titles[1 + ((i - 1) % (dept.titles.length - 1))]!
+      // Sommet : aucun responsable ; responsable de service : le sommet ; sinon le responsable du service.
+      const managerId: string | null = i === 0 ? cabApexId : cabHeadId
 
       const res = await pool.query<{ id: string }>(`
         INSERT INTO "${cabinetSchema}".employees
           (first_name, last_name, email, gender, nni, cnps_number,
            mobile_money_provider, mobile_money_phone,
            department_id, job_level, contract_type, hire_date, base_salary,
-           city, marital_status, children_count, is_active)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'cdi',$11,$12,'Abidjan',$13,$14,true)
+           city, marital_status, children_count, is_active, job_title, manager_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'cdi',$11,$12,'Abidjan',$13,$14,true,$15,$16)
         ON CONFLICT (email) DO NOTHING
         RETURNING id
       `, [
-        firstName, lastName, email, isFemale ? 'F' : 'M',
+        isAmenan ? 'Amenan' : firstName, isAmenan ? 'Traoré' : lastName, email, isAmenan || isFemale ? 'F' : 'M',
         nni(), cnpsNum(), provider, phone, deptId,
         jobLevelForSalary(baseSalary),
         pastDate(randInt(6, 48)), baseSalary, maritalStatus, childrenCount,
+        jobTitle, managerId,
       ])
 
       if (res.rows[0]) {
-        cabinetEmployees.push({ id: res.rows[0].id, baseSalary, maritalStatus, childrenCount })
+        const entry: (typeof cabinetEmployees)[number] = { id: res.rows[0].id, baseSalary, maritalStatus, childrenCount }
+        if (isAmenan) cabAmenan = entry
+        else cabinetEmployees.push(entry)
+        if (i === 0) {
+          cabHeadId = entry.id
+          if (di === 0) cabApexId = entry.id
+          await pool.query(
+            `UPDATE "${cabinetSchema}".departments SET manager_id = $1, parent_id = $2 WHERE id = $3`,
+            [entry.id, di === 0 ? null : cabDeptIds[0] ?? null, deptId],
+          )
+        }
       }
       cabEmpIdx++
     }
   }
+  // Amenan reste la PREMIÈRE entrée (compte employe2, onboarding de démo).
+  if (cabAmenan) cabinetEmployees.unshift(cabAmenan)
 
   // Lier employe2 à Amenan
   if (cabinetEmployees[0]) {
@@ -1733,6 +1825,7 @@ async function runSeed(): Promise<void> {
     'admin@cabinet-expertise.ci', cabinetEmployees[0] ? [cabinetEmployees[0].id] : [])
   await seedHrEventsBulk(pool, cabinetSchema)
   await seedTalentLifecycleBulk(pool, cabinetSchema, cabIds)
+  await applySeedHierarchy(pool, cabinetSchema)
   await seedNotificationsBulk(pool, cabinetSchema)
   const cabLastClosed = cabinetPeriods[cabinetPeriods.length - 1]!
   await seedMobileMoneyCampaign(pool, cabinetSchema, cabLastClosed)
@@ -1808,10 +1901,18 @@ async function runSeed(): Promise<void> {
     ON CONFLICT DO NOTHING
   `)
 
+  // Hiérarchie : la Direction Générale (sommet) d'abord, puis un responsable
+  // (titles[0]) par service, rattaché au DG ; les collaborateurs relèvent du
+  // responsable de leur service.
   const OPENLAB_DEPTS = [
-    { name: 'Conseil & Transformation', size: 6, baseSalaryRange: [250_000, 900_000] as [number, number] },
-    { name: 'Technologie & Data',       size: 4, baseSalaryRange: [300_000, 1_200_000] as [number, number] },
-    { name: 'Administration',           size: 2, baseSalaryRange: [150_000, 300_000] as [number, number] },
+    { name: 'Direction Générale',       size: 1, baseSalaryRange: [1_200_000, 1_500_000] as [number, number],
+      titles: ['Directeur Général'] },
+    { name: 'Conseil & Transformation', size: 6, baseSalaryRange: [250_000, 900_000] as [number, number],
+      titles: ['Responsable Conseil & Transformation', 'Consultant'] },
+    { name: 'Technologie & Data',       size: 4, baseSalaryRange: [300_000, 1_200_000] as [number, number],
+      titles: ['Responsable Technologie & Data', 'Ingénieur'] },
+    { name: 'Administration',           size: 2, baseSalaryRange: [150_000, 300_000] as [number, number],
+      titles: ['Responsable administratif', 'Assistant administratif'] },
   ]
   const openlabDeptIds: string[] = []
   for (const dept of OPENLAB_DEPTS) {
@@ -1824,8 +1925,10 @@ async function runSeed(): Promise<void> {
 
   const openlabEmployees: Array<{ id: string; baseSalary: number; maritalStatus: string; childrenCount: number }> = []
   let olEmpIdx = 0
+  let olApexId = null as string | null
   for (let di = 0; di < OPENLAB_DEPTS.length; di++) {
     const dept = OPENLAB_DEPTS[di]!
+    let olHeadId = null as string | null
     for (let i = 0; i < dept.size; i++) {
       const isFemale = Math.random() > 0.5
       const firstName = randItem(isFemale ? PRENOMS_F : PRENOMS_H)
@@ -1839,20 +1942,29 @@ async function runSeed(): Promise<void> {
           (first_name, last_name, email, gender, nni, cnps_number,
            mobile_money_provider, mobile_money_phone,
            department_id, job_title, job_level, contract_type, hire_date, base_salary,
-           city, marital_status, children_count, is_active)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'cdi',$12,$13,'Abidjan',$14,$15,true)
+           city, marital_status, children_count, is_active, manager_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'cdi',$12,$13,'Abidjan',$14,$15,true,$16)
         ON CONFLICT (email) DO NOTHING RETURNING id
       `, [
         firstName, lastName,
         `${asciiEmailPart(firstName)}.${asciiEmailPart(lastName)}${olEmpIdx}@openlabconsulting.com`,
         isFemale ? 'F' : 'M', nni(), cnpsNum(), provider, ciPhone(provider),
         openlabDeptIds[di] ?? null,
-        di === 0 ? 'Consultant' : di === 1 ? 'Ingénieur' : 'Assistant administratif',
+        i === 0 ? dept.titles[0]! : dept.titles[dept.titles.length - 1]!,
         jobLevelForSalary(baseSalary),
         pastDate(randInt(4, 36)), baseSalary, maritalStatus, childrenCount,
+        (i === 0 ? olApexId : olHeadId) as string | null,
       ])
       if (res.rows[0]) {
         openlabEmployees.push({ id: res.rows[0].id, baseSalary, maritalStatus, childrenCount })
+        if (i === 0) {
+          olHeadId = res.rows[0].id
+          if (di === 0) olApexId = res.rows[0].id
+          await pool.query(
+            `UPDATE "${openlabSchema}".departments SET manager_id = $1, parent_id = $2 WHERE id = $3`,
+            [res.rows[0].id, di === 0 ? null : openlabDeptIds[0] ?? null, openlabDeptIds[di] ?? null],
+          )
+        }
       }
       olEmpIdx++
     }
@@ -2005,8 +2117,11 @@ async function runSeed(): Promise<void> {
   await seedSkillsEvaluationsBulk(pool, openlabSchema, olIds, olSkillIds, 'coulwao@gmail.com')
   await seedHrEventsBulk(pool, openlabSchema)
   await seedTalentLifecycleBulk(pool, openlabSchema, olIds)
+  // Avant les embauches de démo : elles exigent un responsable (service de l'offre).
+  await applySeedHierarchy(pool, openlabSchema)
   // Parcours complet offre → pré-tri → contrat → embauche → onboarding (~280 candidatures)
   await seedRecruitmentJourney(pool, openlabSchema, { log: (m) => console.log(`  [OpenLab] ${m}`) })
+  await applySeedHierarchy(pool, openlabSchema)
   await seedNotificationsBulk(pool, openlabSchema)
   const olLastClosed = openlabPeriods[openlabPeriods.length - 1]!
   await seedMobileMoneyCampaign(pool, openlabSchema, olLastClosed)

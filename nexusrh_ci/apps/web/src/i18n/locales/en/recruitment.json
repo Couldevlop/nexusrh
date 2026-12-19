@@ -524,7 +524,10 @@
       "stage": "Internship",
       "mise_a_disposition": "Secondment"
     },
-    "contractFiled": "The generated contract was filed in the employee record."
+    "contractFiled": "The generated contract was filed in the employee record.",
+    "manager": "Line manager",
+    "chooseManager": "— Choose the line manager —",
+    "managerHelp": "Required: create the top of the hierarchy first (CEO, directors)."
   },
   "rejectionReason": {
     "declined_by_candidate_salary": "Declined by candidate — compensation",

@@ -8,9 +8,10 @@ import { calculatePayrollCI } from '../services/payroll-engine-ci.js'
 import { seedTalentLifecycleBulk } from './seed-talent-lifecycle.js'
 import { jobLevelForSalary } from './job-level.js'
 import { seedRecruitmentJourney } from './seed-recruitment-journey.js'
+import { applySeedHierarchy } from './seed-hierarchy.js'
 
 const EMPLOYEES = [
-  { firstName: 'Kouassi',  lastName: 'Coulibaly', gender: 'M', job: 'Directeur',       dept: 'Direction',    salary: 450_000 },
+  { firstName: 'Kouassi',  lastName: 'Coulibaly', gender: 'M', job: 'Directeur Général', dept: 'Direction',    salary: 450_000 },
   { firstName: 'Adjoua',   lastName: 'Traoré',    gender: 'F', job: 'Responsable RH',  dept: 'RH',           salary: 280_000 },
   { firstName: 'Mamadou',  lastName: 'Koné',      gender: 'M', job: 'Comptable',        dept: 'Finance',      salary: 180_000 },
   { firstName: 'Akissi',   lastName: 'N\'Goran',  gender: 'F', job: 'Assistante',       dept: 'Direction',    salary: 120_000 },
@@ -63,8 +64,8 @@ export async function seedDemoTenant(
       `INSERT INTO "${s}".employees
          (first_name, last_name, gender, job_title, job_level, department_id,
           base_salary, hire_date, is_active, marital_status, children_count,
-          mobile_money_provider, mobile_money_phone, cnps_number, nni)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,$9,$10,$11,$12,$13,$14) RETURNING id`,
+          mobile_money_provider, mobile_money_phone, cnps_number, nni, manager_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
       [
         e.firstName, e.lastName, e.gender, e.job,
         // Sans niveau de poste, toute offre interne ciblée par niveau serait
@@ -77,6 +78,9 @@ export async function seedDemoTenant(
         `+225 07 ${randInt(10,99)} ${randInt(10,99)} ${randInt(10,99)} ${randInt(10,99)}`,
         `CI${randInt(10000000, 99999999)}A`,
         `CI${randInt(100000000, 999999999)}`,
+        // Le sommet (DG, 1re ligne) est créé en premier ; les autres lui sont
+        // rattachés, puis applySeedHierarchy affine (responsables de service).
+        employeeIds[0] ?? null,
       ]
     )
     employeeIds.push(r.rows[0].id)
@@ -194,12 +198,18 @@ export async function seedDemoTenant(
   // (disciplinaire, sortie, climat, succession, compétences/Bloom, calibrage)
   await seedTalentLifecycleBulk(pool, schemaName, employeeIds).catch(() => {})
 
+  // ── Hiérarchie : un sommet (DG), chaque service avec son responsable,
+  // aucun salarié sans responsable, au plus 12 subordonnés directs. AVANT les
+  // embauches de démo, qui exigent un responsable (règle de création).
+  await applySeedHierarchy(pool, schemaName)
+
   // ── Parcours de recrutement complet ──
   // Offres, ~280 candidatures pré-triées, propositions de contrat (PDF réels),
   // embauches, signatures et parcours d'intégration. En dernier et SANS catch
   // muet : un échec remonte au journal du provisioning (« Seed démo non terminé »)
   // au lieu de laisser un module vide sans explication.
   await seedRecruitmentJourney(pool, schemaName)
+  await applySeedHierarchy(pool, schemaName)
 }
 
 function randInt(min: number, max: number): number {

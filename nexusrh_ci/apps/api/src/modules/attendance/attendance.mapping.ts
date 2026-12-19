@@ -1,3 +1,4 @@
+import { scalarText } from '../../utils/scalar-text.js'
 import type { FieldMapping, NormalizedPunch, PunchDirection } from './attendance.types.js'
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
@@ -52,7 +53,7 @@ function resolveDirection(record: unknown, mapping: FieldMapping): PunchDirectio
   if (!mapping.directionPath) return 'unknown'
   const raw = getByPath(record, mapping.directionPath)
   if (raw === undefined || raw === null) return 'unknown'
-  const value = String(raw)
+  const value = scalarText(raw)
   if (mapping.directionInValue !== undefined && value === mapping.directionInValue) return 'in'
   if (mapping.directionOutValue !== undefined && value === mapping.directionOutValue) return 'out'
   return 'unknown'
@@ -76,7 +77,7 @@ export function mapDeviceResponse(body: unknown, mapping: FieldMapping): Normali
 
         const rawEmployeeRefValue = getByPath(record, mapping.employeePath)
         if (rawEmployeeRefValue === undefined || rawEmployeeRefValue === null) continue
-        const rawEmployeeRef = String(rawEmployeeRefValue)
+        const rawEmployeeRef = scalarText(rawEmployeeRefValue)
 
         const rawTimestamp = getByPath(record, mapping.timestampPath)
         const punchedAt = parseTimestamp(rawTimestamp, mapping.timestampFormat)

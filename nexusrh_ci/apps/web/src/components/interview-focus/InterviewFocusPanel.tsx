@@ -50,7 +50,7 @@ export function InterviewFocusPanel({ endpoint, queryKeyId }: InterviewFocusPane
     mutationFn: (payload: InterviewFocus) => api.put(endpoint, { focus: payload }),
     onSuccess: () => {
       setSaved(true)
-      queryClient.invalidateQueries({ queryKey: ['interview-focus', queryKeyId] })
+      void queryClient.invalidateQueries({ queryKey: ['interview-focus', queryKeyId] })
       setTimeout(() => setSaved(false), 2500)
     },
   })

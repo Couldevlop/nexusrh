@@ -160,8 +160,18 @@ export async function getRequestHab(request: FastifyRequest): Promise<HabContext
   const hab = isTenantUserToken(request.user)
     ? await loadHabContext(request.user.schemaName, request.user.sub)
     : null
-  request.hab = hab
+  memoizeHab(request, hab)
   return hab
+}
+
+/**
+ * Mémorise le contexte d'habilitation sur la requête. Deux appels concurrents
+ * pour une MÊME requête chargent le même utilisateur du même schéma : la
+ * dernière écriture vaut la première, il n'y a pas de valeur périmée à
+ * craindre (ce que `require-atomic-updates` ne peut pas savoir).
+ */
+function memoizeHab(request: FastifyRequest, hab: HabContext | null): void {
+  request.hab = hab
 }
 
 export default fp(async (fastify) => {

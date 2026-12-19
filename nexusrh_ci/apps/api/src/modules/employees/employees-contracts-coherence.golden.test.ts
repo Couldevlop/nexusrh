@@ -16,6 +16,17 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vites
 import Fastify, { type FastifyInstance } from 'fastify'
 
 const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }))
+// Règle « pas de salarié sans hiérarchie » : neutralisée ici (testée dans
+// services/employee-hierarchy.guard.test.ts) pour ne pas décaler les mocks SQL.
+vi.mock('../../services/employee-hierarchy.guard.js', async (orig) => ({
+  ...(await orig<typeof import('../../services/employee-hierarchy.guard.js')>()),
+  checkNewEmployeeManager: vi.fn().mockResolvedValue({ ok: true }),
+  checkManagerChange: vi.fn().mockResolvedValue({ ok: true }),
+  checkCanDeactivate: vi.fn().mockResolvedValue({ ok: true }),
+  activeSubordinates: vi.fn().mockResolvedValue([]),
+  findApex: vi.fn().mockResolvedValue(null),
+}))
+
 vi.mock('pg', () => ({ Pool: vi.fn(function () { return { query: queryMock, end: vi.fn() } }) }))
 vi.mock('../../services/redis.js', () => ({
   blacklistToken: vi.fn().mockResolvedValue(undefined),
