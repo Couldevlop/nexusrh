@@ -14,6 +14,13 @@ import {
   type FamilyTaxReduction,
   type LegislationPack,
 } from './legislation-packs.js'
+import {
+  computeAutomaticSeniority,
+  type SeniorityPayrollInput,
+  type SeniorityPayrollOutcome,
+} from './seniority.js'
+
+export type { SeniorityPayrollInput, SeniorityPayrollOutcome } from './seniority.js'
 
 /** Informations d'absence à appliquer sur le bulletin du mois */
 export interface AbsencePayrollInfo {
@@ -151,6 +158,15 @@ export interface PayrollContext {
    * PAS une suspension : le contrat court, la CMU reste due.
    */
   cmu?: { spouseCovered?: boolean | null; childrenCovered?: number | null; suspended?: boolean }
+  /**
+   * Prime d'ancienneté automatique (rubrique 1100) selon `pack.seniorityBonus`.
+   * Absent, ou pack sans règle d'ancienneté : comportement historique — la
+   * ligne 1100 n'existe que si l'élément variable PRIME_ANCIENNETE est saisi.
+   * Présent : le moteur calcule la prime (assiette, taux, prorata des jours) ;
+   * un PRIME_ANCIENNETE saisi (> 0) prime toujours, et la dérogation est
+   * rendue dans `PayrollResult.seniority`.
+   */
+  seniority?: SeniorityPayrollInput
 }
 
 export interface PayrollLine {
@@ -203,6 +219,8 @@ export interface PayrollResult {
   settlementTotal?:  number      // indemnités du solde de tout compte portées au bulletin
   reimbursementTotal?: number    // notes de frais remboursées (hors brut, ajoutées au net)
   bordereauCnps?:    BordereauCnps  // bordereau remboursement CNPS (maternité / AT)
+  /** Prime d'ancienneté automatique : détail du calcul (absent si non demandée ou pack sans règle). */
+  seniority?:        SeniorityPayrollOutcome
 }
 
 /**
@@ -561,6 +579,24 @@ export function calculatePayrollCI(ctx: PayrollContext): PayrollResult {
     for (const prime of PRIMES_PRESENCE) delete variableElements[prime]
   }
 
+  // Prime d'ancienneté automatique (rubrique 1100) : injectée dans les éléments
+  // variables pour suivre exactement le même chemin (assujettissement CNPS /
+  // ITS, surcharge tenant, position de la ligne) qu'une saisie manuelle.
+  let seniority: SeniorityPayrollOutcome | undefined
+  if (ctx.seniority && pack.seniorityBonus) {
+    const manual = variableElements['PRIME_ANCIENNETE']
+    seniority = computeAutomaticSeniority({
+      rule: pack.seniorityBonus,
+      seniority: ctx.seniority,
+      baseSalary,
+      smig: pack.smigMensuel,
+      workedDays,
+      workingDaysMonth,
+      manualAmount: manual,
+    })
+    if (seniority.source === 'rule') variableElements['PRIME_ANCIENNETE'] = seniority.amount
+  }
+
   // ── ÉTAPE 1 : Variables de base ─────────────────────────────────────────────
   // brutProrata = salaire des jours de PRÉSENCE RÉELLE (hors jours d'absence)
   // Les retenues pointage (absences injustifiées, retards) viennent en
@@ -801,5 +837,6 @@ export function calculatePayrollCI(ctx: PayrollContext): PayrollResult {
     settlementTotal: settlement.length > 0 ? settlement.reduce((t, s) => t + s.amount, 0) : undefined,
     reimbursementTotal: reimbursement > 0 ? reimbursement : undefined,
     bordereauCnps,
+    ...(seniority ? { seniority } : {}),
   }
 }

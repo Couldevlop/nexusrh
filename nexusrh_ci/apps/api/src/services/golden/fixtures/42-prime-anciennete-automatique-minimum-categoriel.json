@@ -1,0 +1,96 @@
+{
+  "id": "42-prime-anciennete-automatique-minimum-categoriel",
+  "description": "Célibataire, base 200 000, embauche 15/03/2020, paie 11/2026 (6 ans révolus → 2 % + 4 × 1 % = 6 %), minimum catégoriel 100 000 → prime d'ancienneté automatique 6 000 (CCI 1977 art. 55, assiette = minimum de la catégorie)",
+  "metadata": {
+    "pack": "CIV-2024",
+    "category": "non-cadre",
+    "period": "2026-11",
+    "createdAt": "2026-12-19",
+    "validatedBy": "Calcul manuel du 19/12/2026 : prime = 6 % × 100 000 = 6 000 ; brut 206 000 ; CNPS retraite sal. 206 000 × 6,3 % = 12 978 ; ITS (206 000 − 75 000) × 16 % = 20 960, RICF 1 part = 0 ; CMU 500 ; net 206 000 − 12 978 − 20 960 − 500 = 171 562 ; retraite pat. 206 000 × 7,7 % = 15 862 ; PF 75 000 × 5 % = 3 750 ; maternité 75 000 × 0,75 % = 562 ; AT 75 000 × 2 % = 1 500 ; coût 206 000 + 21 674 + 500 = 228 174.",
+    "changelog": []
+  },
+  "input": {
+    "baseSalary": 200000,
+    "workedDays": 26,
+    "workingDaysMonth": 26,
+    "atRate": 0.02,
+    "maritalStatus": "single",
+    "childrenCount": 0,
+    "variableElements": {},
+    "seniority": {
+      "hireDate": "2020-03-15",
+      "payMonth": "2026-11",
+      "categoryMinimum": 100000
+    }
+  },
+  "expected": {
+    "baseSalary": 200000,
+    "brutProrata": 200000,
+    "grossSalary": 206000,
+    "cnpsRetraiteSal": 12978,
+    "cnpsRetraitePat": 15862,
+    "cnpsPfPat": 4312,
+    "cnpsAtPat": 1500,
+    "totalCnpsSal": 12978,
+    "totalCnpsPat": 21674,
+    "baseImposable": 206000,
+    "its": 20960,
+    "totalDeductions": 34438,
+    "netPayable": 171562,
+    "employerCost": 228174,
+    "workingDays": 26,
+    "smigCompliant": true,
+    "lines": [
+      {
+        "code": "1000",
+        "type": "earning",
+        "amount": 200000
+      },
+      {
+        "code": "1100",
+        "type": "earning",
+        "amount": 6000
+      },
+      {
+        "code": "2000",
+        "type": "employee_contribution",
+        "amount": 12978
+      },
+      {
+        "code": "2100",
+        "type": "employee_contribution",
+        "amount": 20960
+      },
+      {
+        "code": "2200",
+        "type": "employee_contribution",
+        "amount": 500
+      },
+      {
+        "code": "3000",
+        "type": "employer_contribution",
+        "amount": 15862
+      },
+      {
+        "code": "3100",
+        "type": "employer_contribution",
+        "amount": 3750
+      },
+      {
+        "code": "3200",
+        "type": "employer_contribution",
+        "amount": 562
+      },
+      {
+        "code": "3300",
+        "type": "employer_contribution",
+        "amount": 1500
+      },
+      {
+        "code": "3400",
+        "type": "employer_contribution",
+        "amount": 500
+      }
+    ]
+  }
+}
