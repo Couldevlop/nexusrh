@@ -18,14 +18,14 @@ import { AlertTriangle, CheckCircle2, Loader2, Save, Send, CircleSlash, ListChec
  * (l'API refuse de toute façon la soumission — contrôle serveur identique).
  */
 
-type MissingCode = 'marital_status' | 'children_count' | 'cnps_number' | 'payment_method' | 'mobile_money_phone' | 'iban' | 'below_smig'
+type MissingCode = 'marital_status' | 'children_count' | 'cnps_number' | 'payment_method' | 'mobile_money_phone' | 'iban' | 'below_smig' | 'below_category_minimum'
 
 interface SheetRow {
   id: string
   name: string
   missing: MissingCode[]
   /** Avertissements non bloquants (CMU : conjoint à vérifier) */
-  warnings?: Array<'cmu_spouse_to_verify'>
+  warnings?: Array<'cmu_spouse_to_verify' | 'below_category_minimum' | 'category_minimum_missing'>
   values: Record<string, number>
   validation: { mode: 'entered' | 'none'; validatedAt: string | null; valid: boolean } | null
   variablesValidated: boolean
@@ -43,6 +43,8 @@ interface SheetData {
     dataComplete: boolean; variablesValidated: boolean; ready: boolean
     /** Salariés mariés dont la situation du conjoint (CMU) est à renseigner — non bloquant */
     cmuSpouseToVerify?: Array<{ id: string; name: string }>
+    /** Salariés payés sous le minimum de leur catégorie (bloquant seulement si le tenant l'a activé) */
+    belowCategoryMinimum?: Array<{ id: string; name: string }>
   }
 }
 
@@ -190,6 +192,27 @@ export default function RafVariablesSheet({ periodId, onSubmitted }: { periodId:
             ))}
           </ul>
         </div>
+      )}
+
+      {/* Minimum catégoriel : salaire de base < minimum de la catégorie (anomalie) */}
+      {(readiness.belowCategoryMinimum?.length ?? 0) > 0 && (
+        <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <p className="font-semibold">{t('sheet.belowCategoryMinimumTitle', { count: readiness.belowCategoryMinimum?.length ?? 0 })}</p>
+          <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+            {(readiness.belowCategoryMinimum ?? []).map(r => (
+              <li key={r.id}>
+                {canOpenEmployee
+                  ? <Link to={`/employees/${r.id}`} className="font-medium underline underline-offset-2 hover:opacity-80">{r.name}</Link>
+                  : <span className="font-medium">{r.name}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {(sheet?.rows ?? []).some(r => r.warnings?.includes('category_minimum_missing')) && (
+        <p role="status" className="rounded-lg border border-sky-200 bg-sky-50 px-4 py-2 text-xs text-sky-900">
+          {t('sheet.categoryMinimumMissing', { count: (sheet?.rows ?? []).filter(r => r.warnings?.includes('category_minimum_missing')).length })}
+        </p>
       )}
 
       {/* Feuille de variables */}

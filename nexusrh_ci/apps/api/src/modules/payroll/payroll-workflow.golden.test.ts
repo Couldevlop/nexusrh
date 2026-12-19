@@ -139,6 +139,7 @@ describe('Workflow paie multi-pays end-to-end (Palier 3)', () => {
       .mockResolvedValueOnce({ rows: [{ id: EMP_CI, base_salary: '500000',
         marital_status: 'married', children_count: 2, hire_date: null,
         cnps_number: 'CNPS-CI-01', payment_method: 'mobile_money', mobile_money_phone: '+2250701020304' }] }) // SELECT employees
+      .mockResolvedValueOnce({ rows: [] })                              // grille des catégories du tenant (aucune)
       .mockResolvedValueOnce({ rows: [] })                              // contrôle RAF : variable_elements de la période
       .mockResolvedValueOnce({ rows: [{ employee_id: EMP_CI, mode: 'none',
         variables_hash: variablesFingerprint({}), validated_at: null, validated_by: RAF_CI }] }) // contrôle RAF : ligne validée

@@ -92,6 +92,7 @@ describe('GET /payroll-workflow/periods/:id/readiness', () => {
         employee({ id: 'e-3', payment_method: 'bank_transfer', has_iban: false, base_salary: '40000' }),
         employee({ id: 'e-0', base_salary: '0', cnps_number: null }),               // hors paie
       ] })                                                                         // population
+      .mockResolvedValueOnce({ rows: [] })                                          // grille des catégories (aucune)
       .mockResolvedValueOnce({ rows: [] })                                          // variable_elements
       .mockResolvedValueOnce({ rows: [] })                                          // validations
     const res = await app.inject({
@@ -153,6 +154,7 @@ describe('POST /payroll-workflow/periods/:id/submit-by-raf — contrôle obligat
       .mockResolvedValueOnce({ rows: [child()] })                                  // période
       .mockResolvedValueOnce({ rows: [le] })                                        // filiale
       .mockResolvedValueOnce({ rows: [employee({ cnps_number: null })] })           // population
+      .mockResolvedValueOnce({ rows: [] })                                          // grille des catégories (aucune)
       .mockResolvedValueOnce({ rows: [] })                                          // variable_elements
       .mockResolvedValueOnce({ rows: [{ employee_id: EMP, mode: 'none', variables_hash: variablesFingerprint({}), validated_at: null, validated_by: RAF }] })
     const res = await app.inject({
@@ -171,6 +173,7 @@ describe('POST /payroll-workflow/periods/:id/submit-by-raf — contrôle obligat
       .mockResolvedValueOnce({ rows: [child()] })
       .mockResolvedValueOnce({ rows: [le] })
       .mockResolvedValueOnce({ rows: [employee()] })
+      .mockResolvedValueOnce({ rows: [] })                                          // grille des catégories (aucune)
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })                                          // aucune validation
     const res = await app.inject({
@@ -189,6 +192,7 @@ describe('POST /payroll-workflow/periods/:id/submit-by-raf — contrôle obligat
       .mockResolvedValueOnce({ rows: [child()] })
       .mockResolvedValueOnce({ rows: [le] })
       .mockResolvedValueOnce({ rows: [employee()] })
+      .mockResolvedValueOnce({ rows: [] })                                          // grille des catégories (aucune)
       .mockResolvedValueOnce({ rows: [{ employee_id: EMP, rule_code: 'PRIME_RENDEMENT', amount: '15000' }] })
       .mockResolvedValueOnce({ rows: [{ employee_id: EMP, mode: 'entered', variables_hash: variablesFingerprint({ PRIME_RENDEMENT: 10000 }), validated_at: null, validated_by: RAF }] })
     const res = await app.inject({
@@ -257,6 +261,7 @@ describe('Feuille de variables RAF', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [child()] })
       .mockResolvedValueOnce({ rows: [employee()] })
+      .mockResolvedValueOnce({ rows: [] })                                          // grille des catégories (aucune)
       .mockResolvedValueOnce({ rows: [{ employee_id: EMP, rule_code: 'PRIME_PANIER', amount: '5000' }] })
       .mockResolvedValueOnce({ rows: [] })
     const res = await app.inject({

@@ -43,6 +43,10 @@ export interface PayrollEmployeeRow {
   nni: string
   hire_date: string | null
   legal_entity_id: string | null
+  /** Catégorie (clé de la grille du tenant, ou texte libre historique) */
+  professional_category?: string | null
+  /** Horaire hebdomadaire (minimum catégoriel au prorata du temps partiel) */
+  weekly_hours?: string | number | null
   /** RIB / IBAN renseigné (valeur chiffrée jamais lue ici) — contrôle avant soumission RAF */
   has_iban?: boolean | null
   exit_date: string | null
@@ -159,6 +163,7 @@ const EMPLOYEE_COLUMNS = `e.id, e.base_salary, e.marital_status, e.children_coun
   e.mobile_money_provider, e.mobile_money_phone, e.payment_method,
   e.first_name, e.last_name, e.cnps_number, e.nni,
   e.hire_date::text AS hire_date, e.legal_entity_id,
+  e.professional_category, e.weekly_hours,
   (e.iban IS NOT NULL AND e.iban <> '') AS has_iban`
 
 /**

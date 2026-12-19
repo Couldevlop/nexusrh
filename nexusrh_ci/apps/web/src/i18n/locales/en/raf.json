@@ -53,7 +53,9 @@
     "loadError": "Unable to load the variables sheet. Please try again.",
     "submitDisabledHint": "Submit becomes available once every record is complete and every employee is validated.",
     "cmuSpouseToVerifyTitle": "{{count}} married employee(s): spouse situation to be completed (CMU)",
-    "cmuSpouseToVerifyHint": "Not blocking: until the record states whether the spouse is without employment, the spouse is not counted in the payslip CMU. Complete the employee record."
+    "cmuSpouseToVerifyHint": "Not blocking: until the record states whether the spouse is without employment, the spouse is not counted in the payslip CMU. Complete the employee record.",
+    "belowCategoryMinimumTitle": "{{count}} employee(s) paid below their category minimum",
+    "categoryMinimumMissing": "{{count}} employee(s) with no category minimum (no category, not in grid or no amount): the seniority bonus is computed on the minimum wage."
   },
   "codes": {
     "HEURES_SUPP_NORM": "OT hours 41–46 +15%",
@@ -74,6 +76,7 @@
     "payment_method": "payment method",
     "mobile_money_phone": "Mobile Money number",
     "iban": "bank account (RIB / IBAN)",
-    "below_smig": "base salary below minimum wage ({{smig}})"
+    "below_smig": "base salary below minimum wage ({{smig}})",
+    "below_category_minimum": "base salary below the category minimum"
   }
 }

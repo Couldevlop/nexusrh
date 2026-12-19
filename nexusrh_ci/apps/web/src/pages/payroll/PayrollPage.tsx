@@ -47,6 +47,7 @@ export default function PayrollPage() {
   const [closingResult, setClosingResult] = useState<{
     status?: string; message?: string; employeesCount?: number; bulletinsDeSolde?: number
     totals?: Record<string, number>; pendingWith?: PendingWith | null; month?: string
+    anomalies?: Array<{ employeeId: string; name: string; code: string; message: string }>
   } | null>(null)
   const [livreYear, setLivreYear] = useState(new Date().getFullYear().toString())
   const [livreLoading, setLivreLoading] = useState(false)
@@ -90,6 +91,7 @@ export default function PayrollPage() {
         ...(res.data as {
           status?: string; message?: string; employeesCount?: number; bulletinsDeSolde?: number
           totals?: Record<string, number>; pendingWith?: PendingWith | null
+          anomalies?: Array<{ employeeId: string; name: string; code: string; message: string }>
         }),
         month,
       })
@@ -241,6 +243,16 @@ export default function PayrollPage() {
               <p className="mb-2 text-sm text-amber-800">
                 {t('close.resultFinalPayslips', { count: closingResult.bulletinsDeSolde })}
               </p>
+            )}
+            {(closingResult.anomalies?.length ?? 0) > 0 && (
+              <details className="mb-2 text-sm text-amber-900" open={(closingResult.anomalies?.length ?? 0) <= 5}>
+                <summary className="cursor-pointer font-medium">{t('close.anomaliesTitle', { count: closingResult.anomalies?.length ?? 0 })}</summary>
+                <ul className="mt-1 list-disc pl-5 space-y-0.5 text-xs">
+                  {(closingResult.anomalies ?? []).map((a, i) => (
+                    <li key={`${a.employeeId}-${a.code}-${i}`}><span className="font-medium">{a.name}</span> — {a.message}</li>
+                  ))}
+                </ul>
+              </details>
             )}
             {closingResult.totals && (
               <div className="grid grid-cols-2 gap-2 text-sm text-amber-800">

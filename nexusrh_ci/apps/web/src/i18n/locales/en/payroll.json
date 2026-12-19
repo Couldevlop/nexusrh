@@ -35,7 +35,8 @@
     "pendingWithNamed": "Period {{month}} awaiting validation by {{name}} ({{fn}})",
     "pendingWithTeam": "Period {{month}} awaiting validation by an administrator or HR manager other than the initiator",
     "generated_one": "{{count}} payslip generated.",
-    "generated_other": "{{count}} payslips generated."
+    "generated_other": "{{count}} payslips generated.",
+    "anomaliesTitle": "{{count}} issue(s) to check (category minimum, seniority bonus)"
   },
   "livre": {
     "title": "Digital payroll register",

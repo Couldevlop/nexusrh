@@ -153,7 +153,8 @@ describe('Workflow — RAF soumet sa période', () => {
 
   it('un raf_site peut soumettre sa propre période (génère bulletins)', async () => {
     // Le handler génère désormais les bulletins via calculatePayrollCI :
-    // SELECT period → SELECT legal_entity → SELECT employees → boucle
+    // SELECT period → SELECT legal_entity → SELECT employees → grille des
+    // catégories → boucle
     // (SELECT variable_elements + INSERT pay_slips) → UPDATE period → audit.
     queryMock
       .mockResolvedValueOnce({ rows: [{
@@ -163,6 +164,7 @@ describe('Workflow — RAF soumet sa période', () => {
       }] })
       .mockResolvedValueOnce({ rows: [{ at_rate: '0.020', name: 'Filiale Test' }] })
       .mockResolvedValueOnce({ rows: [] })  // employees vide
+      .mockResolvedValueOnce({ rows: [] })  // grille des catégories du tenant (aucune)
       .mockResolvedValueOnce({ rows: [] })  // attendance_config.payroll_link → lien paie désactivé
       .mockResolvedValueOnce({ rows: [{ id: 'child-1', status: 'completed_by_site' }] })
       .mockResolvedValueOnce({ rows: [] })  // audit_log

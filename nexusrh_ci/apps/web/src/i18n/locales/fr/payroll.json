@@ -35,7 +35,8 @@
     "pendingWithNamed": "Période {{month}} en attente de validation par {{name}} ({{fn}})",
     "pendingWithTeam": "Période {{month}} en attente de validation par un administrateur ou responsable RH autre que l'initiateur",
     "generated_one": "{{count}} bulletin généré.",
-    "generated_other": "{{count}} bulletins générés."
+    "generated_other": "{{count}} bulletins générés.",
+    "anomaliesTitle": "{{count}} anomalie(s) à vérifier (minimum catégoriel, prime d'ancienneté)"
   },
   "livre": {
     "title": "Livre de paie numérique",

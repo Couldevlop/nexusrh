@@ -21,6 +21,8 @@ import { createHash } from 'node:crypto'
 import { pool } from '../db/pool.js'
 import { DEFAULT_LEGISLATION_PACK, type LegislationPack } from './legislation-packs.js'
 import { isCmuSpouseToVerify, overtimeLabels, type AttendancePayrollDeductions } from './payroll-engine-ci.js'
+import { checkCategoryMinimum } from './category-minimum.service.js'
+import type { ProfessionalCategory } from './professional-categories.service.js'
 
 /** Variables usuelles saisissables par le RAF (clés du moteur de paie). */
 export const RAF_VARIABLE_CODES = [
@@ -57,6 +59,8 @@ export const RAF_VARIABLE_LABELS: Record<RafVariableCode, string> = {
 export type ReadinessMissingCode =
   | 'marital_status' | 'children_count' | 'cnps_number'
   | 'payment_method' | 'mobile_money_phone' | 'iban' | 'below_smig'
+  /** Salaire de base < minimum de la catégorie — bloquant seulement si le tenant l'a activé. */
+  | 'below_category_minimum'
 
 export interface ReadinessEmployeeInput {
   id: string
@@ -71,10 +75,27 @@ export interface ReadinessEmployeeInput {
   has_iban?: boolean | null
   /** CMU : conjoint sans emploi (NULL = non renseigné) */
   cmu_spouse_covered?: boolean | null
+  /** Catégorie (clé de la grille) et horaire hebdomadaire : contrôle du minimum catégoriel */
+  professional_category?: string | null
+  weekly_hours?: string | number | null
 }
 
+/** Grille des catégories du tenant et réglage « minimum catégoriel bloquant ». */
+export interface ReadinessCategoryContext {
+  grid: readonly ProfessionalCategory[]
+  blocking: boolean
+}
+
+type ReadinessPack = Pick<LegislationPack, 'code' | 'smigMensuel'>
+  & Partial<Pick<LegislationPack, 'cmu' | 'leaveRules' | 'countryCode' | 'seniorityBonus'>>
+
 /** Avertissements NON bloquants (n'entrent pas dans `ready`). */
-export type ReadinessWarningCode = 'cmu_spouse_to_verify'
+export type ReadinessWarningCode =
+  | 'cmu_spouse_to_verify'
+  /** Salaire sous le minimum de la catégorie (mode non bloquant). */
+  | 'below_category_minimum'
+  /** Catégorie sans minimum, hors grille ou absente : prime d'ancienneté calculée sur le SMIG. */
+  | 'category_minimum_missing'
 
 export interface VariableElementInput {
   employee_id: string
@@ -111,6 +132,8 @@ export interface RafReadiness {
   incompleteCount: number
   /** Salariés mariés dont la situation du conjoint (CMU) est à renseigner */
   cmuSpouseToVerify: Array<{ id: string; name: string }>
+  /** Salariés payés sous le minimum de leur catégorie */
+  belowCategoryMinimum: Array<{ id: string; name: string }>
   dataComplete: boolean
   variablesValidated: boolean
   ready: boolean
@@ -157,6 +180,27 @@ export function employeeWarnings(
 }
 
 /**
+ * Minimum catégoriel d'un salarié : `below` (salaire sous le minimum de sa
+ * catégorie) ou `missing` (minimum inconnu alors que la prime d'ancienneté du
+ * pack se calcule sur ce minimum → repli SMIG). Rien sans grille paramétrée.
+ */
+export function categoryMinimumFinding(
+  emp: Pick<ReadinessEmployeeInput, 'base_salary' | 'professional_category' | 'weekly_hours'>,
+  pack: ReadinessPack,
+  categories: ReadinessCategoryContext | undefined,
+): 'below' | 'missing' | null {
+  if (!categories || categories.grid.length === 0) return null
+  const check = checkCategoryMinimum({
+    baseSalary: toInt(emp.base_salary), weeklyHours: emp.weekly_hours ?? null,
+    category: emp.professional_category ?? null, grid: categories.grid,
+    pack: { leaveRules: pack.leaveRules, countryCode: pack.countryCode ?? 'CIV' },
+  })
+  if (check.status === 'below') return 'below'
+  if (check.status !== 'ok' && pack.seniorityBonus?.base === 'category_minimum') return 'missing'
+  return null
+}
+
+/**
  * Empreinte des éléments variables d'un salarié pour la période : codes triés,
  * montants non nuls. Deux saisies identiques donnent la même empreinte.
  */
@@ -184,7 +228,8 @@ export function computeRafReadiness(input: {
   employees: readonly ReadinessEmployeeInput[]
   variables: readonly VariableElementInput[]
   validations: readonly VariableValidationRow[]
-  pack: Pick<LegislationPack, 'code' | 'smigMensuel'> & Partial<Pick<LegislationPack, 'cmu'>>
+  pack: ReadinessPack
+  categories?: ReadinessCategoryContext
 }): RafReadiness {
   const smig = input.pack.smigMensuel
   const valuesByEmp = groupVariables(input.variables)
@@ -195,11 +240,20 @@ export function computeRafReadiness(input: {
       const values = valuesByEmp.get(emp.id) ?? {}
       const v = validationByEmp.get(emp.id)
       const valid = !!v && v.variables_hash === variablesFingerprint(values)
+      const finding = categoryMinimumFinding(emp, input.pack, input.categories)
+      const missing = employeeMissing(emp, smig)
+      const warnings = employeeWarnings(emp, input.pack)
+      if (finding === 'below') {
+        if (input.categories?.blocking) missing.push('below_category_minimum')
+        else warnings.push('below_category_minimum')
+      } else if (finding === 'missing') {
+        warnings.push('category_minimum_missing')
+      }
       return {
         id: emp.id,
         name: [emp.first_name, emp.last_name].filter(Boolean).join(' ').trim() || emp.id,
-        missing: employeeMissing(emp, smig),
-        warnings: employeeWarnings(emp, input.pack),
+        missing,
+        warnings,
         values,
         validation: v ? { mode: v.mode, validatedAt: v.validated_at, valid } : null,
         variablesValidated: valid,
@@ -217,6 +271,9 @@ export function computeRafReadiness(input: {
     validatedCount,
     incompleteCount,
     cmuSpouseToVerify: employees.filter(e => e.warnings.includes('cmu_spouse_to_verify')).map(e => ({ id: e.id, name: e.name })),
+    belowCategoryMinimum: employees
+      .filter(e => e.warnings.includes('below_category_minimum') || e.missing.includes('below_category_minimum'))
+      .map(e => ({ id: e.id, name: e.name })),
     dataComplete,
     variablesValidated,
     ready: dataComplete && variablesValidated,
@@ -227,7 +284,7 @@ export function computeRafReadiness(input: {
 export function readinessRefusalMessage(r: RafReadiness): string {
   const parts: string[] = []
   if (r.incompleteCount > 0) {
-    parts.push(`${r.incompleteCount} salarié(s) ont un dossier incomplet ou non conforme (situation familiale, enfants, n° de sécurité sociale, mode de paiement, salaire ≥ SMIG ${r.smig})`)
+    parts.push(`${r.incompleteCount} salarié(s) ont un dossier incomplet ou non conforme (situation familiale, enfants, n° de sécurité sociale, mode de paiement, salaire ≥ SMIG ${r.smig}${r.employees.some(e => e.missing.includes('below_category_minimum')) ? ', salaire ≥ minimum catégoriel' : ''})`)
   }
   const pending = r.totalEmployees - r.validatedCount
   if (pending > 0) parts.push(`${pending} salarié(s) n'ont pas leurs variables du mois validées`)
@@ -242,12 +299,13 @@ export function readinessRefusalMessage(r: RafReadiness): string {
 export async function loadRafReadiness(
   schema: string,
   periodId: string,
-  pack: Pick<LegislationPack, 'code' | 'smigMensuel'> & Partial<Pick<LegislationPack, 'cmu'>>,
+  pack: ReadinessPack,
   population: readonly ReadinessEmployeeInput[],
+  categories?: ReadinessCategoryContext,
 ): Promise<RafReadiness> {
   const eligible = population.filter(isPayrollEligible)
   if (eligible.length === 0) {
-    return computeRafReadiness({ employees: [], variables: [], validations: [], pack })
+    return computeRafReadiness({ employees: [], variables: [], validations: [], pack, categories })
   }
   const ids = eligible.map(e => e.id)
   const vars = await pool.query<VariableElementInput>(
@@ -268,6 +326,7 @@ export async function loadRafReadiness(
     variables: vars?.rows ?? [],
     validations: validations?.rows ?? [],
     pack,
+    categories,
   })
 }
 
