@@ -218,3 +218,31 @@ describe('decidePaymentRelease — cas purs', () => {
     expect(decidePaymentRelease(closedBy(ADMIN_A), { userId: ADMIN_B, role: 'hr_officer' }, true)).toMatchObject({ allowed: false, reason: 'role' })
   })
 })
+
+describe('loadPaymentPeriodRows / loadPaymentDualApproval — requêtes réelles', () => {
+  it('relie le bulletin à SA période (ps.period_id), statut de la parente, clôtureur en repli', async () => {
+    const { loadPaymentPeriodRows } = await vi.importActual<typeof import('../services/payment-release.service.js')>('../services/payment-release.service.js')
+    const query = vi.fn().mockResolvedValue({ rows: [{ status: 'closed', initiated_by: ADMIN_A }, { status: null, initiated_by: null }] })
+    const rows = await loadPaymentPeriodRows({ query } as never, TENANT, 'ps.id = ANY($1::uuid[])', [[SLIP]])
+    expect(rows).toEqual([{ status: 'closed', initiatedBy: ADMIN_A }, { status: null, initiatedBy: null }])
+    const sql = String(query.mock.calls[0]?.[0])
+    // Pas de jointure mois + filiale : le seed SOTRA rattache des bulletins AVEC
+    // filiale à la période globale du mois (sans filiale) — vérifié sur PostgreSQL 16.
+    expect(sql).toMatch(/ON pp\.id = ps\.period_id/)
+    expect(sql).not.toMatch(/pp\.month = ps\.month/)
+    expect(sql).toMatch(/COALESCE\(parent\.status, pp\.status\)/)
+    expect(sql).toMatch(/pp\.closed_by::text, parent\.closed_by::text/)
+    expect(sql).toContain(`"${TENANT}".pay_slips`)
+    expect(query.mock.calls[0]?.[1]).toEqual([[SLIP]])
+  })
+
+  it('réglage du tenant : seul false désactive ; absent, NULL ou erreur = double validation', async () => {
+    const { loadPaymentDualApproval } = await vi.importActual<typeof import('../services/payment-release.service.js')>('../services/payment-release.service.js')
+    const q = (r: Promise<unknown>) => ({ query: vi.fn().mockReturnValue(r) }) as never
+    expect(await loadPaymentDualApproval(q(Promise.resolve({ rows: [{ payment_dual_approval: false }] })), TENANT)).toBe(false)
+    expect(await loadPaymentDualApproval(q(Promise.resolve({ rows: [{ payment_dual_approval: true }] })), TENANT)).toBe(true)
+    expect(await loadPaymentDualApproval(q(Promise.resolve({ rows: [{ payment_dual_approval: null }] })), TENANT)).toBe(true)
+    expect(await loadPaymentDualApproval(q(Promise.resolve({ rows: [] })), TENANT)).toBe(true)
+    expect(await loadPaymentDualApproval(q(Promise.reject(new Error('colonne absente'))), TENANT)).toBe(true)
+  })
+})

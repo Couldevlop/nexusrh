@@ -95,10 +95,16 @@ export async function loadPaymentDualApproval(db: Queryable, schemaName: string)
 }
 
 /**
- * Période (statut + initiateur) de chaque bulletin désigné. La période d'un
- * bulletin est celle de son mois ET de sa filiale (`legal_entity_id`, NULL
- * pour un tenant sans filiale) ; l'initiateur est celui de la période, sinon
- * celui de la parente (workflow multi-filiales).
+ * Période (statut + initiateur) de chaque bulletin désigné, par `ps.period_id`
+ * (même jointure que la DISA, services/disa-export.ts) : les bulletins du seed
+ * SOTRA portent une filiale mais appartiennent à la période globale du mois.
+ * Statut : celui de la parente si la période en a une (le dernier niveau de
+ * validation clôture parente ET filles), sinon le sien.
+ * Référence de la double validation : l'initiateur de la paie (période, sinon
+ * parente) ; à défaut, la personne qui a clôturé. Les périodes reprises par
+ * l'import historique (settings.routes.ts) ou le seed n'ont pas d'initiateur :
+ * payer reste alors l'affaire d'une personne distincte de celle qui a clôturé.
+ * Ni initiateur ni clôtureur : refus (initiator_unknown).
  *
  * `slipFilter` est un fragment SQL construit par l'appelant avec SES
  * paramètres (`$1`…), sur l'alias `ps` (et `e` pour l'employé).
@@ -107,11 +113,13 @@ export async function loadPaymentPeriodRows(
   db: Queryable, schemaName: string, slipFilter: string, params: unknown[],
 ): Promise<PaymentPeriodRow[]> {
   const r = await db.query<{ status: string | null; initiated_by: string | null }>(
-    `SELECT pp.status, COALESCE(pp.initiated_by, parent.initiated_by)::text AS initiated_by
+    `SELECT COALESCE(parent.status, pp.status) AS status,
+            COALESCE(pp.initiated_by::text, parent.initiated_by::text,
+                     pp.closed_by::text, parent.closed_by::text) AS initiated_by
        FROM "${schemaName}".pay_slips ps
        JOIN "${schemaName}".employees e ON e.id = ps.employee_id
        LEFT JOIN "${schemaName}".pay_periods pp
-              ON pp.month = ps.month AND pp.legal_entity_id IS NOT DISTINCT FROM ps.legal_entity_id
+              ON pp.id = ps.period_id
        LEFT JOIN "${schemaName}".pay_periods parent ON parent.id = pp.parent_period_id
       WHERE ${slipFilter}`,
     params,
