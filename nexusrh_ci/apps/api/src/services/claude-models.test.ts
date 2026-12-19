@@ -98,6 +98,7 @@ describe('resolveClaudeModel', () => {
   })
   it('laisse un modèle actif inchangé, et rend le défaut pour une valeur vide', () => {
     expect(resolveClaudeModel('claude-haiku-4-5-20251001')).toBe('claude-haiku-4-5-20251001')
+    expect(resolveClaudeModel('constructor')).toBe('constructor')
     expect(resolveClaudeModel(null)).toBe(DEFAULT_CLAUDE_MODEL)
     expect(resolveClaudeModel('')).toBe(DEFAULT_CLAUDE_MODEL)
   })

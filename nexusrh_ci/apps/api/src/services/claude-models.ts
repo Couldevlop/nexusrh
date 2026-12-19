@@ -58,5 +58,7 @@ export function isRetiredClaudeModel(modelId: string): boolean {
  */
 export function resolveClaudeModel(modelId: string | null | undefined): string {
   if (!modelId) return DEFAULT_CLAUDE_MODEL
-  return RETIRED_CLAUDE_MODELS[modelId] ?? modelId
+  // Test de propriété PROPRE : un identifiant comme « constructor » ne doit pas
+  // ressortir une fonction du prototype d'Object.
+  return isRetiredClaudeModel(modelId) ? RETIRED_CLAUDE_MODELS[modelId]! : modelId
 }
