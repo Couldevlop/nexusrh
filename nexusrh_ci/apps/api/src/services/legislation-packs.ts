@@ -75,6 +75,37 @@ export interface CmuRule {
   maxSharedChildren: number
 }
 
+/**
+ * Grille de RÉFÉRENCE des salaires minima catégoriels d'un pays, par secteur.
+ *
+ * Ce n'est PAS une grille par défaut : la grille du tenant reste vide tant que
+ * l'admin ne l'a pas pré-remplie (bouton « Pré-remplir avec la grille
+ * officielle »), puis elle est modifiable. Un montant n'y figure que s'il est
+ * sourcé ; une catégorie sans montant sourcé a `minimum: null`.
+ */
+export interface ReferenceCategoryMinimum {
+  /** Clé de la catégorie (PROFESSIONAL_CATEGORY_KEY_RE). */
+  key: string
+  label: string
+  /** Minimum mensuel en entier de devise ; NULL = non sourcé. */
+  minimum: number | null
+  /** confirmed = texte officiel ou publication recoupée ; probable = une source secondaire sérieuse. */
+  confidence: 'confirmed' | 'probable' | 'to_verify'
+}
+
+export interface ReferenceCategoryGrid {
+  /** Identifiant du secteur (commerce, btp…). */
+  sector: string
+  sectorLabel: string
+  scope: 'interprofessional' | 'sectoral'
+  /** Date d'effet AAAA-MM-JJ. */
+  effectiveDate: string
+  /** Texte applicable. */
+  text: string
+  sources: ReadonlyArray<{ label: string; url: string; consultedAt: string }>
+  categories: readonly ReferenceCategoryMinimum[]
+}
+
 export interface LegislationPack {
   /** Identifiant : ISO-3 pays + année (ex: CIV-2024, BFA-2024) */
   code: string
@@ -234,6 +265,12 @@ export interface LegislationPack {
   seniorityBonus?: SeniorityBonusRule
 
   /**
+   * Grilles de référence des minima catégoriels (par secteur). Absent = aucune
+   * grille sourcée pour ce pays : le bouton de pré-remplissage n'est pas proposé.
+   */
+  referenceCategoryGrids?: readonly ReferenceCategoryGrid[]
+
+  /**
    * Couverture maladie universelle (absent = pas de CMU dans le pays). Le
    * moteur ajoute une retenue salariale (2200) et une charge patronale (3400),
    * hors assiettes des cotisations sociales et de l'impôt.
@@ -377,10 +414,94 @@ export interface LeaveRules {
   }
 }
 
+// ─── Minima catégoriels CI en vigueur au 01/01/2023 ───────────────────────────
+// Il n'existe pas de grille interprofessionnelle unique : la CCI du 20/07/1977
+// (art. 44 et 47) renvoie aux barèmes sectoriels, revalorisés au 01/01/2023 par
+// l'arrêté n° 0050/MEPS/CAB (2023), avec un taux propre à chaque secteur appliqué
+// au barème du 01/01/2015 (arrêté n° 2015-855). Le texte de l'arrêté 0050 n'a pas
+// pu être lu (AfricanLII inaccessible) : seuls les montants PUBLIÉS sont repris,
+// aucun n'est recalculé ici.
+const CONSULTE = '2026-12-19'
+const CIV_ARRETE_2023 = 'Arrêté n° 0050/MEPS/CAB (2023) portant application du barème des salaires minima catégoriels conventionnels — effet au 01/01/2023'
+
+const CIV_GRID_COMMERCE: ReferenceCategoryGrid = {
+  sector: 'commerce',
+  sectorLabel: 'Commerce, distribution, négoce et professions libérales (+11 %)',
+  scope: 'sectoral',
+  effectiveDate: '2023-01-01',
+  text: CIV_ARRETE_2023,
+  sources: [
+    { label: 'Weplanify — grille détaillée (18 catégories)', url: 'https://weplanify.io/blog/convention-collective-categorie-cote-divoire', consultedAt: CONSULTE },
+    { label: 'Compta360 — 18 catégories, minimum 75 000, maximum 230 918', url: 'https://compta360.net/grilles-salariales', consultedAt: CONSULTE },
+  ],
+  // Une seule source détaillée (nombre de catégories, minimum et maximum
+  // recoupés par compta360) : « probable », sauf le maximum « confirmé ».
+  categories: [
+    { key: 'com_1a', label: '1re catégorie A', minimum: 75_000, confidence: 'probable' },
+    { key: 'com_1b', label: '1re catégorie B', minimum: 83_344, confidence: 'probable' },
+    { key: 'com_2', label: '2e catégorie', minimum: 89_375, confidence: 'probable' },
+    { key: 'com_3', label: '3e catégorie', minimum: 92_084, confidence: 'probable' },
+    { key: 'com_4', label: '4e catégorie', minimum: 99_506, confidence: 'probable' },
+    { key: 'com_5', label: '5e catégorie', minimum: 118_737, confidence: 'probable' },
+    { key: 'com_6_m1', label: '6e catégorie (M1, agent de maîtrise)', minimum: 128_907, confidence: 'probable' },
+    { key: 'com_7a_m2', label: '7e catégorie A (M2, agent de maîtrise)', minimum: 129_313, confidence: 'probable' },
+    { key: 'com_7b_m3', label: '7e catégorie B (M3, agent de maîtrise)', minimum: 135_942, confidence: 'probable' },
+    { key: 'com_8a_m4', label: '8e catégorie A (M4, agent de maîtrise)', minimum: 135_942, confidence: 'probable' },
+    { key: 'com_8b_m5', label: '8e catégorie B (M5, agent de maîtrise)', minimum: 137_955, confidence: 'probable' },
+    { key: 'com_8c', label: '8e catégorie C (cadre)', minimum: 137_955, confidence: 'probable' },
+    { key: 'com_9a', label: '9e catégorie A (cadre)', minimum: 139_660, confidence: 'probable' },
+    { key: 'com_9b', label: '9e catégorie B (cadre)', minimum: 157_121, confidence: 'probable' },
+    { key: 'com_10a', label: '10e catégorie A (cadre)', minimum: 164_938, confidence: 'probable' },
+    { key: 'com_10b', label: '10e catégorie B (cadre)', minimum: 184_733, confidence: 'probable' },
+    { key: 'com_10c', label: '10e catégorie C (cadre)', minimum: 207_824, confidence: 'probable' },
+    { key: 'com_11', label: '11e catégorie (cadre)', minimum: 230_918, confidence: 'confirmed' },
+  ],
+}
+
+const CIV_GRID_BTP: ReferenceCategoryGrid = {
+  sector: 'btp',
+  sectorLabel: 'Bâtiment, travaux publics et activités connexes (+15 %) — employés, maîtrise, cadres',
+  scope: 'sectoral',
+  effectiveDate: '2023-01-01',
+  text: CIV_ARRETE_2023,
+  sources: [
+    { label: 'Weplanify — 1re et 5e catégories employés, M1, cadre 1A', url: 'https://weplanify.io/blog/convention-collective-categorie-cote-divoire', consultedAt: CONSULTE },
+    { label: 'Compta360 — maximum BTP 395 746', url: 'https://compta360.net/grilles-salariales', consultedAt: CONSULTE },
+    { label: 'Barème officiel BTP au 01/01/2015 (contrôle : montant publié = barème 2015 × 1,15)', url: 'https://cotedivoirepaie.ci/wp-content/uploads/2022/07/BTP-et-activites-connexes.pdf', consultedAt: CONSULTE },
+  ],
+  // Montant repris seulement s'il est PUBLIÉ pour 2023 ; il est alors confirmé
+  // par le barème officiel 2015 × 1,15 (65 400 → 75 210, 97 617 → 112 260,
+  // 120 715 → 138 822, 155 475 → 178 796, 344 127 → 395 746). Les autres
+  // catégories restent sans minimum (non publiées). Ouvriers (barème horaire)
+  // non repris.
+  categories: [
+    { key: 'btp_emp_1', label: '1re catégorie (employé)', minimum: 75_210, confidence: 'confirmed' },
+    { key: 'btp_emp_2', label: '2e catégorie (employé)', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_emp_3', label: '3e catégorie (employé)', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_emp_4', label: '4e catégorie (employé)', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_emp_5', label: '5e catégorie (employé)', minimum: 112_260, confidence: 'confirmed' },
+    { key: 'btp_emp_6', label: '6e catégorie (employé)', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_emp_7a', label: '7e catégorie A (employé)', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_emp_7b', label: '7e catégorie B (employé)', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_m1', label: 'Agent de maîtrise M1', minimum: 138_822, confidence: 'confirmed' },
+    { key: 'btp_m2', label: 'Agent de maîtrise M2', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_m3', label: 'Agent de maîtrise M3', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_m4', label: 'Agent de maîtrise M4', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_m5', label: 'Agent de maîtrise M5', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_cadre_1a', label: 'Ingénieur / cadre 1A', minimum: 178_796, confidence: 'confirmed' },
+    { key: 'btp_cadre_1b', label: 'Ingénieur / cadre 1B', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_cadre_2a', label: 'Ingénieur / cadre 2A', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_cadre_2b', label: 'Ingénieur / cadre 2B', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_cadre_3a', label: 'Ingénieur / cadre 3A', minimum: null, confidence: 'to_verify' },
+    { key: 'btp_cadre_3b', label: 'Ingénieur / cadre 3B', minimum: 395_746, confidence: 'confirmed' },
+  ],
+}
+
 // ─── Pack CI 2024 — référence légale ──────────────────────────────────────────
 // Toute modification doit être sourcée (texte légal) et répercutée dans les
 // fixtures golden, recalculées et vérifiées à la main (services/golden).
 export const CIV_2024: LegislationPack = {
+  referenceCategoryGrids: [CIV_GRID_COMMERCE, CIV_GRID_BTP],
   seniorityBonus: {
     steps: [{ years: 2, rate: 0.02 }],
     incrementPerYear: 0.01,

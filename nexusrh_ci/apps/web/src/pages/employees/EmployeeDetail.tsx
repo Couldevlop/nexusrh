@@ -10,6 +10,7 @@ import { EmployeeAccess } from '@/components/employees/EmployeeAccess'
 import { SignedContractsPanel } from '@/components/contracts/SignedContractsPanel'
 import { ContractProposalsPanel } from '@/components/contracts/ContractProposalsPanel'
 import { paymentMethodLabel } from '@/lib/payment'
+import { useCategoryLabel } from './ProfessionalCategoryField'
 import {
   formatCustomFieldValue, useEmployeeFieldDefinitions, type CustomFieldValues,
 } from '@/components/employees/CustomFields'
@@ -45,6 +46,7 @@ export default function EmployeeDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
   const { t } = useTranslation('employees')
+  const categoryLabel = useCategoryLabel()
   const queryClient = useQueryClient()
   const role = useAuthStore((s) => s.user?.role ?? '')
   const canEditPhoto = ['admin', 'hr_manager', 'hr_officer'].includes(role)
@@ -215,7 +217,7 @@ export default function EmployeeDetail() {
             [t('detail.fields.seniority', 'Ancienneté'), emp.seniority_label ?? '—'],
             [t('detail.fields.baseSalary'), formatFCFA(parseInt(emp.base_salary ?? '0'))],
             [t('detail.fields.weeklyHours'), emp.weekly_hours ? `${parseFloat(emp.weekly_hours)} h` : '40 h'],
-            [t('detail.fields.professionalCategory'), emp.professional_category ?? '—'],
+            [t('detail.fields.professionalCategory'), categoryLabel(emp.professional_category) ?? '—'],
             [t('detail.fields.department'), emp.department_name],
             [t('detail.fields.manager'), emp.manager_first_name ? `${emp.manager_first_name} ${emp.manager_last_name}` : '—'],
           ].map(([k, v]) => (

@@ -17,6 +17,8 @@
  *    site porte parent_period_id + legal_entity_id + raf_user_id + pack.
  */
 import { isSelfAction, SELF_ACTION_ERROR } from '../../services/habilitation.service.js'
+import { loadTenantCategorySettings } from '../../services/category-minimum.service.js'
+import { payrollCategoryAnomalies, payrollSeniorityInput, type PayrollCategoryAnomaly } from '../../services/payroll-category.service.js'
 import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { pool } from '../../db/pool.js'
@@ -568,7 +570,9 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
 
         // Contrôle OBLIGATOIRE avant soumission (même service que GET /readiness) :
         // dossiers salariés complets + variables du mois validées ligne à ligne.
-        const readiness = await loadRafReadiness(schema, id, pack, emps.rows)
+        const categorySettings = await loadTenantCategorySettings(pool, schema, { strict: true })
+        const anomalies: PayrollCategoryAnomaly[] = []
+        const readiness = await loadRafReadiness(schema, id, pack, emps.rows, categorySettings)
         if (!readiness.ready) {
           return reply.status(400).send({ error: readinessRefusalMessage(readiness), code: 'RAF_NOT_READY', readiness })
         }
@@ -605,6 +609,7 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
 
           const result = calculatePayrollCI({
             baseSalary,
+            seniority:        payrollSeniorityInput(emp, month, categorySettings.grid, pack),
             workedDays:       monthInputs.workedDays,
             workingDaysMonth,
             atRate,
@@ -624,6 +629,7 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
           totalNet   += result.netPayable
           totalCnps  += result.totalCnpsSal + result.totalCnpsPat
           totalIts   += result.its
+          anomalies.push(...payrollCategoryAnomalies(emp, result, categorySettings.grid, pack))
 
           const slip = await pool.query<{ id: string }>(`
             INSERT INTO "${schema}".pay_slips
@@ -662,12 +668,18 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
         await auditWorkflow({
           schema, userId: request.user.sub,
           action: 'workflow.submit_by_raf', entity: 'pay_period', entityId: id,
-          changes: { inserted, totalGross, totalNet, legalEntityName: le.name },
+          // Prime d'ancienneté saisie à la main (dérogation à la règle) : salariés
+          // tracés, sans montant (audit sans valeur personnelle).
+          changes: {
+            inserted, totalGross, totalNet, legalEntityName: le.name,
+            seniorityOverrideEmployeeIds: anomalies.filter(a => a.code === 'seniority_manual_override').map(a => a.employeeId),
+          },
           ipAddress: request.ip,
         })
         return reply.send({
           data: upd.rows[0],
           summary: { inserted, totalGross, totalNet, totalCnps, totalIts },
+          anomalies,
         })
       } catch (err) {
         fastify.log.error({ err }, 'payroll-workflow operation failed')
@@ -691,7 +703,7 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
         const { period } = loaded
         const pack = getLegislationPack(period.legislation_pack_code)
         const population = await loadPayrollPopulation(schema, period.month, { legalEntityId: period.legal_entity_id })
-        const readiness = await loadRafReadiness(schema, period.id, pack, population)
+        const readiness = await loadRafReadiness(schema, period.id, pack, population, await loadTenantCategorySettings(pool, schema))
         return reply.send({ data: readiness })
       } catch (err) {
         fastify.log.error({ err }, 'payroll-workflow readiness failed')
@@ -715,7 +727,7 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
         const { period } = loaded
         const pack = getLegislationPack(period.legislation_pack_code)
         const population = await loadPayrollPopulation(schema, period.month, { legalEntityId: period.legal_entity_id })
-        const readiness = await loadRafReadiness(schema, period.id, pack, population)
+        const readiness = await loadRafReadiness(schema, period.id, pack, population, await loadTenantCategorySettings(pool, schema))
         return reply.send({
           data: {
             period: { id: period.id, month: period.month, status: period.status, legislationPackCode: pack.code },

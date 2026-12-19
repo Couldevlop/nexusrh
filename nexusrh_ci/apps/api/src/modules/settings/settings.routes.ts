@@ -39,6 +39,7 @@ import {
   professionalCategoriesSchema, parseProfessionalCategories, categoriesForCountry,
   PROFESSIONAL_CATEGORIES_MAX,
 } from '../../services/professional-categories.service.js'
+import { legalWeeklyHours, loadTenantCategorySettings, migrateFreeTextCategories, normalizeCategoryValue } from '../../services/category-minimum.service.js'
 import {
   effectiveTerminationRules, parseTerminationRules, terminationRulesSchema,
 } from '../../services/termination-rules.service.js'
@@ -601,17 +602,34 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         pays = asked.toUpperCase()
       }
       try {
-        const res = await pool.query<{ professional_categories: unknown }>(
-          `SELECT professional_categories FROM platform.tenants WHERE schema_name = $1 LIMIT 1`,
+        const res = await pool.query<{
+          professional_categories: unknown; category_minimum_blocking?: boolean | null; default_country_code?: string | null
+        }>(
+          `SELECT professional_categories, category_minimum_blocking, default_country_code
+             FROM platform.tenants WHERE schema_name = $1 LIMIT 1`,
           [request.user.schemaName],
         )
         if (!res.rows[0]) return reply.status(404).send({ error: 'Tenant introuvable' })
         const raw = res.rows[0].professional_categories
         const toutes = parseProfessionalCategories(raw)
+        // Grille de RÉFÉRENCE du pays (pack législatif) : proposée au
+        // pré-remplissage, jamais appliquée d'office (la grille du tenant reste
+        // vide tant que l'admin ne l'a pas copiée).
+        const refCountry = pays ?? (res.rows[0].default_country_code ?? 'CIV').toUpperCase()
+        const refPack = getPackByCountry(refCountry)
+        const formPack = refPack ?? DEFAULT_LEGISLATION_PACK
         return reply.send({
           data: pays === null ? toutes : categoriesForCountry(toutes, pays),
           configured: toutes.length > 0,
           max: PROFESSIONAL_CATEGORIES_MAX,
+          blocking: res.rows[0].category_minimum_blocking === true,
+          // Pour l'indication immédiate du formulaire salarié (le contrôle qui
+          // fait foi reste celui de l'API, au pays de la filiale du salarié).
+          legalWeeklyHours: legalWeeklyHours(formPack),
+          currency: formPack.currency,
+          reference: refPack?.referenceCategoryGrids?.length
+            ? { countryCode: refPack.countryCode, packCode: refPack.code, grids: refPack.referenceCategoryGrids }
+            : null,
         })
       } catch (err) {
         fastify.log.error(err)
@@ -632,12 +650,31 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       const parsed = z.union([
         z.object({ categories: professionalCategoriesSchema }).strict(),
         z.object({ reset: z.literal(true) }).strict(),
+        // Réglage seul : minimum catégoriel bloquant (défaut : avertissement).
+        z.object({ blocking: z.boolean() }).strict(),
       ]).safeParse(request.body)
       if (!parsed.success) {
         return reply.status(400).send({
           error: 'Grille de catégories invalide',
           details: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
         })
+      }
+      const schema = request.user.schemaName
+      if ('blocking' in parsed.data) {
+        try {
+          const upd = await pool.query(
+            `UPDATE platform.tenants SET category_minimum_blocking = $1, updated_at = now() WHERE schema_name = $2 RETURNING id`,
+            [parsed.data.blocking, schema],
+          )
+          if (!upd.rows[0]) return reply.status(404).send({ error: 'Tenant introuvable' })
+          auditLogSettings(schema, request.user.sub, 'settings.category_minimum_blocking_updated', request.user.tenantId ?? null, {
+            blocking: parsed.data.blocking,
+          }, request.ip ?? null)
+          return reply.send({ blocking: parsed.data.blocking })
+        } catch (err) {
+          fastify.log.error(err)
+          return reply.status(500).send({ error: 'Erreur serveur' })
+        }
       }
       const next = 'categories' in parsed.data ? parsed.data.categories : null
       // Un pays inconnu du catalogue rendrait la catégorie INVISIBLE partout :
@@ -646,7 +683,6 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       if (inconnu) {
         return reply.status(400).send({ error: `Pays non pris en charge : ${inconnu.countryCode}` })
       }
-      const schema = request.user.schemaName
       try {
         const before = await pool.query<{ professional_categories: unknown }>(
           `SELECT professional_categories FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema],
@@ -663,7 +699,16 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             .map((c) => ({ key: c.key, minimum: c.minimum, countryCode: c.countryCode })),
           after: (next ?? []).map((c) => ({ key: c.key, minimum: c.minimum, countryCode: c.countryCode })),
         }, request.ip ?? null)
-        return reply.send({ data: next ?? [], configured: next !== null })
+        // Fiches existantes : une valeur libre égale à un libellé de la grille
+        // est rattachée à sa clé (idempotent, une valeur inconnue n'est jamais
+        // touchée). Échec non bloquant : la grille est enregistrée.
+        let migrated = 0
+        if (next !== null) {
+          try { migrated = await migrateFreeTextCategories(pool, schema, next) } catch (err) {
+            request.log.error({ err, schema }, 'Migration des catégories libres vers la grille en échec')
+          }
+        }
+        return reply.send({ data: next ?? [], configured: next !== null, migratedEmployees: migrated })
       } catch (err) {
         fastify.log.error(err)
         return reply.status(500).send({ error: 'Erreur serveur' })
@@ -2862,6 +2907,10 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             if (!defaultSalaryPromise) defaultSalaryPromise = tenantDefaultSmig(schema)
             return defaultSalaryPromise
           }
+          // Catégorie : un libellé exact de la grille est rattaché à sa clé
+          // (grille lue une fois, seulement si le fichier porte des catégories).
+          const categoryGrid = rows.some(r => get(r, 'categorie') !== '')
+            ? (await loadTenantCategorySettings(pool, schema)).grid : []
           // Pas de salarié sans hiérarchie : colonne « email_responsable »
           // (email d'un salarié déjà en base OU d'une ligne PRÉCÉDENTE du
           // fichier). Seul le sommet (aucun salarié sans responsable en base)
@@ -2948,7 +2997,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
                 get(row, 'ville') || 'Abidjan',
                 // Temps de travail hebdo (base CI 40h) + catégorie conventionnelle
                 parseFloat(get(row, 'heures_hebdo')) || 40,
-                get(row, 'categorie') || null,
+                normalizeCategoryValue(get(row, 'categorie'), categoryGrid),
                 // RGPD — RIB chiffré AES-256 (même traitement que le NNI)
                 encryptIfPresent(get(row, 'iban') || undefined),
                 get(row, 'banque') || null,

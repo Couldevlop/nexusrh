@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery, useMutation, type QueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Plus, Save, Trash2, RotateCcw, AlertCircle, ArrowUp, ArrowDown } from 'lucide-react'
+import { Plus, Save, Trash2, RotateCcw, AlertCircle, ArrowUp, ArrowDown, BookOpen } from 'lucide-react'
 import { api } from '@/lib/api'
 
 // Grille de classification professionnelle du tenant : les catégories de sa
@@ -18,10 +18,62 @@ export interface ProfessionalCategory {
   minimum: number | null
   countryCode: string | null
 }
+// Grille de RÉFÉRENCE du pays (pack législatif) : montants publiés et sourcés,
+// proposés au pré-remplissage. Jamais appliquée d'office.
+export interface ReferenceCategory {
+  key: string
+  label: string
+  minimum: number | null
+  confidence: 'confirmed' | 'probable' | 'to_verify'
+}
+export interface ReferenceGrid {
+  sector: string
+  sectorLabel: string
+  scope: 'interprofessional' | 'sectoral'
+  effectiveDate: string
+  text: string
+  sources: Array<{ label: string; url: string; consultedAt: string }>
+  categories: ReferenceCategory[]
+}
 interface ProfessionalCategoriesView {
   data: ProfessionalCategory[]
   configured: boolean
   max: number
+  blocking?: boolean
+  reference?: { countryCode: string; packCode: string; grids: ReferenceGrid[] } | null
+}
+
+/**
+ * Fusion de la grille de référence dans la grille du tenant. Une catégorie
+ * existante (même clé ou même libellé) garde son libellé ; son minimum vide
+ * est complété. Un minimum DÉJÀ SAISI et différent n'est remplacé que si
+ * `overwrite` est vrai : `conflicts` les liste pour demander confirmation.
+ */
+export function mergeReferenceGrid(
+  current: readonly ProfessionalCategory[], grid: ReferenceGrid, countryCode: string | null,
+  max: number, overwrite: boolean,
+): { next: ProfessionalCategory[]; conflicts: string[]; added: number; skipped: number } {
+  const next = current.map(c => ({ ...c }))
+  const conflicts: string[] = []
+  let added = 0
+  let skipped = 0
+  for (const ref of grid.categories) {
+    const found = next.find(c => c.key === ref.key || c.label.trim() === ref.label)
+    if (found) {
+      if (ref.minimum === null) continue
+      if (found.minimum === null) found.minimum = ref.minimum
+      else if (found.minimum !== ref.minimum) {
+        conflicts.push(found.label)
+        if (overwrite) found.minimum = ref.minimum
+      }
+    } else if (next.length < max) {
+      next.push({ key: ref.key, label: ref.label, minimum: ref.minimum, countryCode })
+      added++
+    } else {
+      skipped++
+    }
+  }
+  return { next, conflicts, added, skipped }
 }
 interface CountryOption { countryCode: string; name: string }
 
@@ -46,11 +98,18 @@ export default function ProfessionalCategoriesCard({
     queryFn: () => api.get('/settings/professional-categories').then(r => r.data as ProfessionalCategoriesView),
   })
   const [draft, setDraft] = useState<ProfessionalCategory[] | null>(null)
+  const [sector, setSector] = useState<string>('')
+  const [prefilled, setPrefilled] = useState<ReferenceGrid | null>(null)
 
   const invalidate = () => {
     setDraft(null)
+    setPrefilled(null)
     void qc.invalidateQueries({ queryKey: ['settings', 'professional-categories'] })
   }
+  const setBlocking = useMutation({
+    mutationFn: (blocking: boolean) => api.put('/settings/professional-categories', { blocking }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['settings', 'professional-categories'] }) },
+  })
   const save = useMutation({
     mutationFn: (categories: ProfessionalCategory[]) => api.put('/settings/professional-categories', { categories }),
     onSuccess: invalidate,
@@ -96,6 +155,26 @@ export default function ProfessionalCategoriesCard({
     return next
   })
   const original = new Set(data.data.map(c => c.key))
+  const grids = data.reference?.grids ?? []
+  const chosen = grids.find(g => g.sector === sector) ?? grids[0] ?? null
+  const prefill = () => {
+    if (!chosen || !data.reference) return
+    const base = draft ?? data.data
+    // Grille mono-pays (aucune catégorie rattachée à un pays) : les catégories
+    // ajoutées valent partout, comme les autres.
+    const countryCode = base.some(c => c.countryCode !== null) ? data.reference.countryCode : null
+    const first = mergeReferenceGrid(base, chosen, countryCode, data.max, false)
+    let result = first
+    if (first.conflicts.length > 0
+        && window.confirm(t('professionalCategories.reference.confirmOverwrite', {
+          count: first.conflicts.length, labels: first.conflicts.join(', '),
+        }))) {
+      result = mergeReferenceGrid(base, chosen, countryCode, data.max, true)
+    }
+    setDraft(result.next)
+    setPrefilled(chosen)
+  }
+  const confidenceOf = (key: string) => prefilled?.categories.find(c => c.key === key)?.confidence
   const money = (n: number) => new Intl.NumberFormat('fr-FR').format(n).replace(/\u202F/g, ' ')
   const paysLabel = (code: string | null) =>
     code === null ? t('professionalCategories.allCountries')
@@ -130,6 +209,49 @@ export default function ProfessionalCategoriesCard({
       </div>
 
       <p className="text-xs text-muted-foreground">{t('professionalCategories.hint')}</p>
+
+      {chosen && (
+        <div className="rounded-lg border border-border bg-muted/30 p-3 space-y-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <BookOpen className="h-3.5 w-3.5 text-primary" />
+            <span className="font-medium">{t('professionalCategories.reference.title')}</span>
+            {grids.length > 1 && (
+              <select className="rounded border border-input bg-background px-2 py-1 text-xs"
+                aria-label={t('professionalCategories.reference.sector')}
+                value={chosen.sector} onChange={e => setSector(e.target.value)}>
+                {grids.map(g => <option key={g.sector} value={g.sector}>{g.sectorLabel}</option>)}
+              </select>
+            )}
+            <button type="button" onClick={prefill}
+              className="ml-auto rounded-lg border border-primary px-3 py-1 text-xs font-medium text-primary hover:bg-primary/10">
+              {t('professionalCategories.reference.prefill')}
+            </button>
+          </div>
+          <p className="text-muted-foreground">
+            {t('professionalCategories.reference.meta', { text: chosen.text, date: chosen.effectiveDate.split('-').reverse().join('/') })}
+          </p>
+          <ul className="list-disc pl-4 text-muted-foreground">
+            {chosen.sources.map(src => (
+              <li key={src.url + src.label}>
+                <a href={src.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-foreground">{src.label}</a>
+                {' '}({t('professionalCategories.reference.consulted', { date: src.consultedAt.split('-').reverse().join('/') })})
+              </li>
+            ))}
+          </ul>
+          <p className="text-muted-foreground">{t('professionalCategories.reference.disclaimer')}</p>
+        </div>
+      )}
+
+      {data.configured && !draft && (
+        <label className="flex items-start gap-2 text-xs">
+          <input type="checkbox" className="mt-0.5" checked={data.blocking === true} disabled={setBlocking.isPending}
+            onChange={e => setBlocking.mutate(e.target.checked)} />
+          <span>
+            <span className="font-medium">{t('professionalCategories.blocking.label')}</span>
+            <span className="block text-muted-foreground">{t('professionalCategories.blocking.hint')}</span>
+          </span>
+        </label>
+      )}
 
       {!draft && data.data.length > 0 && (
         <table className="w-full text-sm">
@@ -178,7 +300,8 @@ export default function ProfessionalCategoriesCard({
               <input value={c.key} maxLength={40} aria-label={t('professionalCategories.key')}
                 onChange={e => update(i, { key: e.target.value.trim() })}
                 className={`${inputCls} font-mono`} />
-              <input type="number" min={0} step={5000} className={`${inputCls} w-28`}
+              <input type="number" min={0} step={5000} title={confidenceOf(c.key) ? t(`professionalCategories.reference.confidence.${confidenceOf(c.key)}`) : undefined}
+                className={`${inputCls} w-28 ${confidenceOf(c.key) === 'probable' ? 'border-amber-400' : ''}`}
                 aria-label={t('professionalCategories.minimum', { currency })}
                 placeholder={t('professionalCategories.minimumUnset')}
                 value={c.minimum ?? ''}
@@ -211,6 +334,9 @@ export default function ProfessionalCategoriesCard({
           )}
           <p className="text-[11px] text-muted-foreground">{t('professionalCategories.keyHint')}</p>
           <p className="text-[11px] text-muted-foreground">{t('professionalCategories.countryHint')}</p>
+          {prefilled && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-400">{t('professionalCategories.reference.prefilledNote')}</p>
+          )}
 
           {(issues.length > 0 || apiError) && (
             <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive space-y-0.5">
@@ -225,7 +351,7 @@ export default function ProfessionalCategoriesCard({
           )}
 
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => { setDraft(null); save.reset() }}
+            <button type="button" onClick={() => { setDraft(null); setPrefilled(null); save.reset() }}
               className="rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-muted">{t('professionalCategories.cancel')}</button>
             <button type="button" disabled={issues.length > 0 || save.isPending}
               onClick={() => save.mutate(draft.map(c => ({

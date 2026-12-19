@@ -2,8 +2,9 @@
  * Simulateur de paie UEMOA — briques de calcul pures : ancienneté (règle du
  * pack) et heures supplémentaires (majorations du pack). Aucun accès DB.
  */
-import type { LegislationPack, SeniorityBonusRule } from './legislation-packs.js'
+import type { LegislationPack } from './legislation-packs.js'
 import { overtimeLabels } from './payroll-engine-ci.js'
+import { completedYears, seniorityRate } from './seniority.js'
 
 export interface SeniorityRuleOutcome {
   rate: number
@@ -53,44 +54,8 @@ export interface OvertimeLine {
   amount: number
 }
 
-const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
-const MONTH_RE = /^(\d{4})-(\d{2})$/
-
-/** Années et mois révolus entre l'embauche et le dernier jour du mois de paie. */
-export function completedYears(hireDate: string, payMonth: string): { years: number; months: number } {
-  const h = DATE_RE.exec(hireDate)
-  const p = MONTH_RE.exec(payMonth)
-  if (!h || !p) throw new RangeError('Format de date invalide (attendu AAAA-MM-JJ / AAAA-MM)')
-  const hy = Number(h[1]), hm = Number(h[2]), hd = Number(h[3])
-  const py = Number(p[1]), pm = Number(p[2])
-  if (pm < 1 || pm > 12 || hm < 1 || hm > 12) throw new RangeError('Mois invalide (attendu 1 à 12)')
-  if (hd < 1 || hd > new Date(Date.UTC(hy, hm, 0)).getUTCDate()) {
-    throw new RangeError("Date d'embauche inexistante")
-  }
-  // Évalué au dernier jour du mois de paie : le jour anniversaire est toujours
-  // atteint (un 29 février en année non bissextile compte le 28), donc seul
-  // l'écart de mois civils compte.
-  const total = (py - hy) * 12 + (pm - hm)
-  if (total < 0) {
-    throw new RangeError("La date d'embauche est postérieure à la fin du mois de paie")
-  }
-  return { years: Math.floor(total / 12), months: total % 12 }
-}
-
-/** Taux d'ancienneté pour un nombre d'années révolues. */
-export function seniorityRate(rule: SeniorityBonusRule, years: number): number {
-  const steps = rule.steps
-  let idx = -1
-  for (let i = 0; i < steps.length; i++) {
-    if (years >= steps[i]!.years) idx = i
-  }
-  if (idx < 0) return 0
-  const step = steps[idx]!
-  let rate = step.rate
-  if (idx === steps.length - 1) rate += rule.incrementPerYear * (years - step.years)
-  if (rule.maxRate !== null) rate = Math.min(rate, rule.maxRate)
-  return Math.round(rate * 10000) / 10000
-}
+// Ancienneté : briques partagées avec le moteur de paie (services/seniority.ts).
+export { completedYears, seniorityRate }
 
 export function computeSeniority(input: {
   pack: LegislationPack

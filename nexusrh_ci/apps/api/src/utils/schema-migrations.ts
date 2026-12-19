@@ -1133,6 +1133,10 @@ export async function ensurePlatformSchema(): Promise<void> {
     // retombent sur la saisie libre. Vient de la convention collective du
     // client : AUCUNE valeur par défaut. Cf. services/professional-categories.service.ts.
     `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS professional_categories jsonb`,
+    // Minimum catégoriel BLOQUANT (409 à la saisie d'un salaire sous le minimum
+    // de la catégorie, dossier non prêt en préparation RAF). Défaut : simple
+    // avertissement. Cf. services/category-minimum.service.ts.
+    `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS category_minimum_blocking boolean NOT NULL DEFAULT false`,
 
     // ── Règles de rupture propres au tenant (convention collective) ──────────
     // NULL = règles du pack législatif du pays de l'employé. Cf. offboarding.

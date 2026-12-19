@@ -9,6 +9,7 @@
  * A09 (audit_log des exports), neutralisation des injections CSV (service).
  */
 import { decryptStoredValue } from '@nexusrhci/shared/crypto'
+import { categoryLabelSql } from '../../services/category-minimum.service.js'
 import type { FastifyPluginAsync, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import { pool as rawPool } from '../../db/pool.js'
@@ -156,7 +157,7 @@ const sageRoutes: FastifyPluginAsync = async (fastify) => {
       if (filter.legalEntityId) { params.push(filter.legalEntityId); where += ` AND e.legal_entity_id = $${params.length}::uuid` }
       const res = await rawPool.query(
         `SELECT ${matricule} AS matricule, e.last_name, e.first_name, e.birth_date, e.gender, e.hire_date,
-                e.job_title, e.professional_category, e.contract_type, e.base_salary, e.currency,
+                e.job_title, ${categoryLabelSql(schema, 'e.professional_category')} AS professional_category, e.contract_type, e.base_salary, e.currency,
                 e.cnps_number, e.nni, e.marital_status, e.children_count,
                 ${PAYMENT_MODE} AS payment_mode, e.bank_name, e.iban, ${ENTITY_FIELDS}
          FROM "${schema}".employees e

@@ -1,4 +1,6 @@
 import { decryptStoredValue } from '@nexusrhci/shared/crypto'
+import { payrollCategoryAnomalies, payrollSeniorityInput, type PayrollCategoryAnomaly } from '../../services/payroll-category.service.js'
+import { loadTenantCategorySettings } from '../../services/category-minimum.service.js'
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { pool as rawPool } from '../../db/pool.js'
@@ -162,6 +164,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         first_name: string; last_name: string; cnps_number: string; nni: string
         mobile_money_provider: string; mobile_money_phone: string; hire_date: string | null
         legal_entity_id: string | null; exit_date?: string | null; settlement?: unknown
+        professional_category?: string | null; weekly_hours?: string | number | null
       }
       // Un salarié archivé reste simulable pour son mois de sortie (bulletin
       // de solde) et le mois suivant (rattrapage du solde).
@@ -170,6 +173,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
                 e.cmu_spouse_covered, e.cmu_children_covered,
                 e.first_name, e.last_name, e.cnps_number, e.nni,
                 e.mobile_money_provider, e.mobile_money_phone, e.hire_date::text AS hire_date, e.legal_entity_id,
+                e.professional_category, e.weekly_hours,
                 COALESCE(e.exit_date, oc.departure_date)::text AS exit_date, oc.settlement
          FROM "${schema}".employees e
          LEFT JOIN LATERAL (
@@ -276,9 +280,12 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
       const monthInputs = await resolveEmployeeMonth(
         schema, emp, month, await loadEffectiveAttendancePayrollSettings(schema))
       const { absenceCtx, attendance } = monthInputs
+      // Prime d'ancienneté automatique : minimum de la catégorie du salarié.
+      const categorySettings = await loadTenantCategorySettings(rawPool, schema)
 
       const result = calculatePayrollCI({
         baseSalary,
+        seniority:        payrollSeniorityInput(emp, month, categorySettings.grid, resolved.legislationPack),
         workedDays:       monthInputs.workedDays,
         workingDaysMonth,
         atRate,
@@ -315,6 +322,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         employment: employmentSummary(monthInputs),
         result,
         currency: result.currency,
+        anomalies: payrollCategoryAnomalies(emp, result, categorySettings.grid, resolved.legislationPack),
       })
       } catch (err) {
         // Le moteur refuse explicitement les packs législatifs non validés
@@ -498,6 +506,10 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
       }> = []
       // Lien badgeuse → paie : chargé une fois pour le lot (null = désactivé)
       const attendanceSettings = await loadEffectiveAttendancePayrollSettings(schema)
+      // Grille des catégories : prime d'ancienneté automatique + anomalies
+      // (lue une fois, jamais d'erreur au milieu du lot non transactionnel).
+      const categorySettings = await loadTenantCategorySettings(rawPool, schema, { strict: true })
+      const anomalies: PayrollCategoryAnomaly[] = []
 
       // Résolution du contexte paie commun (Clean Architecture — pure function)
       const tenantInfo = {
@@ -536,6 +548,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
 
         const result = calculatePayrollCI({
           baseSalary:       parseInt(emp.base_salary),
+          seniority:        payrollSeniorityInput(emp, month, categorySettings.grid, resolved.legislationPack),
           workedDays:       monthInputs.workedDays,
           workingDaysMonth,
           atRate:           resolved.atRate,
@@ -558,6 +571,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         totalCnps  += result.totalCnpsSal + result.totalCnpsPat
         totalIts   += result.its
         currencies.add(result.currency)
+        anomalies.push(...payrollCategoryAnomalies(emp, result, categorySettings.grid, resolved.legislationPack))
 
         // Sérialiser le bordereau CNPS s'il existe
         const bordereauJson = result.bordereauCnps ? JSON.stringify(result.bordereauCnps) : null
@@ -660,7 +674,15 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         [request.user.sub, totalGross, totalNet, totalCnps, totalIts, periodId]
       )
 
-      const absenceCount = paySlips.filter((s) => s.hasAbsence).length
+      // OWASP A09 : dérogations à la prime d'ancienneté calculée (saisie manuelle
+      // qui prime) tracées, sans montant (audit sans valeur personnelle).
+      const overrides = anomalies.filter(a => a.code === 'seniority_manual_override').map(a => a.employeeId)
+      if (overrides.length > 0) {
+        auditTenant(schema, { userId: request.user.sub, action: 'payroll.seniority_override', entity: 'pay_period', entityId: periodId,
+          changes: { month, employeeIds: overrides }, ip: request.ip ?? null })
+      }
+
+            const absenceCount = paySlips.filter((s) => s.hasAbsence).length
       const finalPayslipCount = paySlips.filter((s) => s.finalPayslip).length
       const bordereauCount = paySlips.filter((s) => s.hasBordereauCnps).length
 
@@ -688,6 +710,9 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         absencesIntegrées: absenceCount,
         bordereauCnpsCount: bordereauCount,
         bulletinsDeSolde: finalPayslipCount,
+        // Anomalies non bloquantes : salaire sous le minimum catégoriel, minimum
+        // non renseigné (prime d'ancienneté sur le SMIG), prime saisie à la main…
+        anomalies,
         totals: {
           grossSalary: totalGross, netPayable: totalNet,
           cnps: totalCnps, its: totalIts,

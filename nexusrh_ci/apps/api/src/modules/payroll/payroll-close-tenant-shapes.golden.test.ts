@@ -111,6 +111,12 @@ function oracleSlip(
     childrenCount:    e.children_count,
     variableElements: {},
     legislationPack:  resolved.legislationPack,
+    // Prime d'ancienneté automatique (rubrique 1100), comme la clôture : tenant
+    // sans grille de catégories → base SMIG du pack. Embauche 01/01/2020, paie
+    // 12/2024 = 4 ans révolus → 2 % + 2 × 1 % = 4 % × 75 000 = 3 000 F par
+    // salarié (vérifié à la main : +9 000 de brut pour les 3 salariés mono,
+    // +6 000 pour les 2 salariés de la filiale).
+    seniority:        { hireDate: e.hire_date, payMonth: MONTH, categoryMinimum: null },
   })
 }
 

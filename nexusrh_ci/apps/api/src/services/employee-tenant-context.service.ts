@@ -11,6 +11,7 @@
  */
 import { resolvePayrollContext, type ResolvedPayrollContext } from './payroll-context-resolver.js'
 import { parseFieldDefinitions, type CustomFieldDefinition } from './employee-custom-fields.service.js'
+import { parseProfessionalCategories, type ProfessionalCategory } from './professional-categories.service.js'
 
 interface Queryable {
   query<R = unknown>(sql: string, params?: unknown[]): Promise<{ rows: R[] }>
@@ -21,6 +22,10 @@ export interface EmployeeTenantContext {
   /** Surcharge tenant des règles de rupture (jsonb brut, validé à l'usage). */
   tenantTerminationRules: unknown
   customFields: CustomFieldDefinition[]
+  /** Grille des catégories professionnelles du tenant (vide = saisie libre). */
+  categoryGrid: ProfessionalCategory[]
+  /** Minimum catégoriel bloquant (défaut : avertissement). */
+  categoryMinimumBlocking: boolean
 }
 
 export async function loadEmployeeTenantContext(
@@ -31,8 +36,10 @@ export async function loadEmployeeTenantContext(
   const t = await db.query<{
     id: string; at_rate: string | null; has_subsidiaries: boolean | null
     default_country_code: string | null; termination_rules: unknown; employee_custom_fields: unknown
+    professional_categories?: unknown; category_minimum_blocking?: boolean | null
   }>(
-    `SELECT id, at_rate, has_subsidiaries, default_country_code, termination_rules, employee_custom_fields
+    `SELECT id, at_rate, has_subsidiaries, default_country_code, termination_rules, employee_custom_fields,
+            professional_categories, category_minimum_blocking
      FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema],
   )
   const tenant = t?.rows?.[0]
@@ -71,5 +78,7 @@ export async function loadEmployeeTenantContext(
     legislation,
     tenantTerminationRules: tenant?.termination_rules ?? null,
     customFields: parseFieldDefinitions(tenant?.employee_custom_fields),
+    categoryGrid: parseProfessionalCategories(tenant?.professional_categories),
+    categoryMinimumBlocking: tenant?.category_minimum_blocking === true,
   }
 }

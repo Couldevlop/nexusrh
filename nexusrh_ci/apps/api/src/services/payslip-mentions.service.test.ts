@@ -48,3 +48,15 @@ describe('loadPayslipMentions — mentions obligatoires du bulletin', () => {
     await expect(loadPayslipMentions(db, 'x"; DROP', 'emp-1', '2026-10')).rejects.toThrow()
   })
 })
+
+describe('loadPayslipMentions — catégorie de la grille', () => {
+  it('imprime le libellé de la catégorie stockée sous sa clé', async () => {
+    const db = dbWith((sql) => {
+      if (sql.includes('FROM "tenant_sotra".employees')) return [{ hire_date: '2019-03-15', professional_category: 'com_5', job_level: null, weekly_hours: '40.0' }]
+      if (sql.includes('professional_categories')) return [{ professional_categories: [{ key: 'com_5', label: '5e catégorie', minimum: 118_737, countryCode: null }] }]
+      return []
+    })
+    const m = await loadPayslipMentions(db, 'tenant_sotra', 'emp-1', '2026-10')
+    expect(m.employee.category).toBe('5e catégorie')
+  })
+})

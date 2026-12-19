@@ -53,7 +53,9 @@
     "loadError": "Impossible de charger la feuille de variables. Réessayez.",
     "submitDisabledHint": "Soumettre est disponible quand tous les dossiers sont complets et tous les salariés validés.",
     "cmuSpouseToVerifyTitle": "{{count}} salarié(s) marié(s) : situation du conjoint à renseigner (CMU)",
-    "cmuSpouseToVerifyHint": "Non bloquant : tant que la fiche ne dit pas si le conjoint est sans emploi, il n'est pas compté dans la CMU du bulletin. Renseignez la fiche salarié."
+    "cmuSpouseToVerifyHint": "Non bloquant : tant que la fiche ne dit pas si le conjoint est sans emploi, il n'est pas compté dans la CMU du bulletin. Renseignez la fiche salarié.",
+    "belowCategoryMinimumTitle": "{{count}} salarié(s) payé(s) sous le minimum de leur catégorie",
+    "categoryMinimumMissing": "{{count}} salarié(s) sans minimum catégoriel renseigné (catégorie absente, hors grille ou sans montant) : la prime d'ancienneté est calculée sur le SMIG."
   },
   "codes": {
     "HEURES_SUPP_NORM": "HS 41e–46e h +15 %",
@@ -74,6 +76,7 @@
     "payment_method": "mode de paiement",
     "mobile_money_phone": "numéro Mobile Money",
     "iban": "RIB / IBAN",
-    "below_smig": "salaire de base inférieur au SMIG ({{smig}})"
+    "below_smig": "salaire de base inférieur au SMIG ({{smig}})",
+    "below_category_minimum": "salaire de base inférieur au minimum catégoriel"
   }
 }
