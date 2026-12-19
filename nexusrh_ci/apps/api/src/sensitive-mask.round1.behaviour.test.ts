@@ -34,6 +34,8 @@ vi.mock('./services/employee-tenant-context.service.js', () => ({
   loadEmployeeTenantContext: vi.fn().mockResolvedValue({
     legislation: { legislationPack: { smigMensuel: 75000, currency: 'XOF', code: 'CIV_2024' } },
     customFields: [],
+    categoryGrid: [],
+    categoryMinimumBlocking: false,
   }),
 }))
 vi.mock('./services/employee-archive.service.js', () => ({
