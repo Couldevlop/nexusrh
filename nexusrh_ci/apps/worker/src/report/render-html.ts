@@ -123,7 +123,7 @@ export function renderHtml(data: ReportData, a: Analysis): string {
   <h2 style="font-size:16px">Connexions réussies par jour</h2>
   ${bars(a.loginsByDay)}
 
-  <h2 style="font-size:16px">Points d\'attention</h2>
+  <h2 style="font-size:16px">Points d'attention</h2>
   ${alertes}
 </div>`
 }
