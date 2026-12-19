@@ -119,6 +119,11 @@
       "spouseCoveredUnknown": "À renseigner",
       "childrenCoveredTooltip": "Les enfants de 21 ans ou plus ne sont pas couverts par la CMU du salarié. Laisser vide pour retenir le nombre d’enfants à charge.",
       "spouseToVerify": "Situation du conjoint à renseigner (CMU)"
+    },
+    "category": {
+      "outOfGridOption": "{{value}} (hors grille)",
+      "outOfGrid": "Catégorie hors de la grille du tenant : conservée telle quelle, sans minimum catégoriel ni prime d'ancienneté sur minimum. Choisissez une catégorie de la grille pour la rattacher.",
+      "belowMinimum": "Salaire de base inférieur au minimum de la catégorie ({{minimum}} {{currency}} pour ce temps de travail)."
     }
   },
   "edit": {

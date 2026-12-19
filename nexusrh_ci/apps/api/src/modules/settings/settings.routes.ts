@@ -39,7 +39,7 @@ import {
   professionalCategoriesSchema, parseProfessionalCategories, categoriesForCountry,
   PROFESSIONAL_CATEGORIES_MAX,
 } from '../../services/professional-categories.service.js'
-import { migrateFreeTextCategories } from '../../services/category-minimum.service.js'
+import { legalWeeklyHours, loadTenantCategorySettings, migrateFreeTextCategories, normalizeCategoryValue } from '../../services/category-minimum.service.js'
 import {
   effectiveTerminationRules, parseTerminationRules, terminationRulesSchema,
 } from '../../services/termination-rules.service.js'
@@ -606,11 +606,16 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         // vide tant que l'admin ne l'a pas copiée).
         const refCountry = pays ?? (res.rows[0].default_country_code ?? 'CIV').toUpperCase()
         const refPack = getPackByCountry(refCountry)
+        const formPack = refPack ?? DEFAULT_LEGISLATION_PACK
         return reply.send({
           data: pays === null ? toutes : categoriesForCountry(toutes, pays),
           configured: toutes.length > 0,
           max: PROFESSIONAL_CATEGORIES_MAX,
           blocking: res.rows[0].category_minimum_blocking === true,
+          // Pour l'indication immédiate du formulaire salarié (le contrôle qui
+          // fait foi reste celui de l'API, au pays de la filiale du salarié).
+          legalWeeklyHours: legalWeeklyHours(formPack),
+          currency: formPack.currency,
           reference: refPack?.referenceCategoryGrids?.length
             ? { countryCode: refPack.countryCode, packCode: refPack.code, grids: refPack.referenceCategoryGrids }
             : null,
@@ -2881,6 +2886,10 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             if (!defaultSalaryPromise) defaultSalaryPromise = tenantDefaultSmig(schema)
             return defaultSalaryPromise
           }
+          // Catégorie : un libellé exact de la grille est rattaché à sa clé
+          // (grille lue une fois, seulement si le fichier porte des catégories).
+          const categoryGrid = rows.some(r => get(r, 'categorie') !== '')
+            ? (await loadTenantCategorySettings(pool, schema)).grid : []
           for (let i = 0; i < rows.length; i++) {
             const row = rows[i]!
             const email = get(row, 'email')
@@ -2926,7 +2935,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
                 get(row, 'ville') || 'Abidjan',
                 // Temps de travail hebdo (base CI 40h) + catégorie conventionnelle
                 parseFloat(get(row, 'heures_hebdo')) || 40,
-                get(row, 'categorie') || null,
+                normalizeCategoryValue(get(row, 'categorie'), categoryGrid),
                 // RGPD — RIB chiffré AES-256 (même traitement que le NNI)
                 encryptIfPresent(get(row, 'iban') || undefined),
                 get(row, 'banque') || null,

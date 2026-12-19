@@ -198,3 +198,46 @@ export async function migrateFreeTextCategories(
   )
   return r?.rows?.length ?? 0
 }
+
+export interface CategoryMinimumGate {
+  check: CategoryMinimumCheck
+  /** Avertissement à rendre au client (null = conforme ou non applicable). */
+  warning: string | null
+  /** Refus 409 : salaire sous le minimum ET réglage bloquant activé. */
+  blocked: boolean
+}
+
+/**
+ * Contrôle à la saisie d'une fiche (création / modification) : salaire de base
+ * effectif vs minimum de la catégorie effective, au temps de travail effectif.
+ * Avertissement par défaut, bloquant seulement si le tenant l'a activé.
+ */
+export function categoryMinimumGate(
+  ctx: {
+    categoryGrid: readonly ProfessionalCategory[]
+    categoryMinimumBlocking: boolean
+    legislation: { legislationPack: Pick<LegislationPack, 'leaveRules' | 'countryCode' | 'currency'> }
+  },
+  input: { baseSalary: number; weeklyHours: unknown; category: unknown },
+): CategoryMinimumGate {
+  const pack = ctx.legislation.legislationPack
+  const check = checkCategoryMinimum({ ...input, grid: ctx.categoryGrid, pack })
+  const warning = categoryMinimumMessage(check, pack.currency)
+  return { check, warning, blocked: warning !== null && ctx.categoryMinimumBlocking }
+}
+
+export const BELOW_CATEGORY_MINIMUM_CODE = 'BELOW_CATEGORY_MINIMUM'
+
+/**
+ * Fragment SQL : libellé de la catégorie d'un salarié (clé de la grille →
+ * libellé ; texte libre ou clé inconnue → valeur stockée). Pour les lecteurs
+ * SQL (exports, préavis) qui ne doivent jamais voir la clé technique.
+ * `column` est une référence de colonne écrite par le code (jamais saisie).
+ */
+export function categoryLabelSql(schema: string, column: string): string {
+  assertValidSchemaName(schema)
+  if (!/^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/.test(column)) throw new Error('Colonne invalide')
+  return `COALESCE((SELECT pc->>'label' FROM platform.tenants pt,
+      jsonb_array_elements(CASE WHEN jsonb_typeof(pt.professional_categories) = 'array' THEN pt.professional_categories ELSE '[]'::jsonb END) pc
+     WHERE pt.schema_name = '${schema}' AND pc->>'key' = ${column} LIMIT 1), ${column})`
+}

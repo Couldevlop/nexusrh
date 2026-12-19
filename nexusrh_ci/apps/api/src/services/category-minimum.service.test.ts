@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import {
-  categoryDisplayLabel, categoryMinimumMessage, checkCategoryMinimum, effectiveCategoryMinimum,
+  categoryDisplayLabel, categoryMinimumGate, categoryMinimumMessage, checkCategoryMinimum, effectiveCategoryMinimum,
   legalWeeklyHours, loadTenantCategorySettings, migrateFreeTextCategories, normalizeCategoryValue,
   resolveEmployeeCategory, seniorityCategoryMinimum,
 } from './category-minimum.service.js'
@@ -171,5 +171,25 @@ describe('accès base', () => {
     expect(params).toEqual([['cat_5', 'maitrise', 'ben_b'], ['5e catégorie', 'Agent de maîtrise', 'Catégorie B']])
     await expect(migrateFreeTextCategories(db, 'x"; DROP', GRID)).rejects.toThrow()
     expect(await migrateFreeTextCategories(db, 'tenant_x', [])).toBe(0)
+  })
+})
+
+describe('categoryMinimumGate (création / modification de fiche)', () => {
+  const ctx = (blocking: boolean) => ({ categoryGrid: GRID, categoryMinimumBlocking: blocking, legislation: { legislationPack: CIV_2024 } })
+  it('avertissement par défaut, jamais bloquant', () => {
+    const g = categoryMinimumGate(ctx(false), { baseSalary: 100_000, weeklyHours: 40, category: 'cat_5' })
+    expect(g.blocked).toBe(false)
+    expect(g.warning).toContain('118 737 XOF')
+  })
+  it('bloquant si le tenant l’a activé', () => {
+    expect(categoryMinimumGate(ctx(true), { baseSalary: 100_000, weeklyHours: 40, category: 'cat_5' }).blocked).toBe(true)
+  })
+  it('conforme, hors grille ou sans minimum : ni avertissement ni blocage', () => {
+    for (const category of ['cat_5', 'Inconnue', 'maitrise', null]) {
+      const g = categoryMinimumGate(ctx(true), { baseSalary: 200_000, weeklyHours: 40, category })
+      expect(g.warning).toBeNull()
+      expect(g.blocked).toBe(false)
+    }
+    expect(categoryMinimumGate(ctx(true), { baseSalary: 1, weeklyHours: 40, category: 'Inconnue' }).blocked).toBe(false)
   })
 })

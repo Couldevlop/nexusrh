@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify'
+import { categoryDisplayLabel, loadTenantCategorySettings } from '../../services/category-minimum.service.js'
 import { z } from 'zod'
 import { pool as rawPool } from '../../db/pool.js'
 import { decryptStoredValue } from '@nexusrhci/shared/crypto'
@@ -878,7 +879,8 @@ ${salaries}
       const { rules } = effectiveTerminationRules(ctx.tenantTerminationRules, pack)
       const notice = resolveNotice(rules, {
         seniorityMonths: ancienneteMois,
-        categoryLevel: categoryLevel(emp.professional_category),
+        // Catégorie stockée sous sa clé de grille : le niveau se lit sur le libellé.
+        categoryLevel: categoryLevel(categoryDisplayLabel(emp.professional_category, (await loadTenantCategorySettings(rawPool, schema)).grid)),
         payBasis: 'monthly',
       })
       const preavisMois  = notice ? Math.round(notice.months * 100) / 100 : null

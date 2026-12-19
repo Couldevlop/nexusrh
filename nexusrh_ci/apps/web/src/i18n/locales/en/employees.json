@@ -119,6 +119,11 @@
       "spouseCoveredUnknown": "To be completed",
       "childrenCoveredTooltip": "Children aged 21 or over are not covered by the employee’s CMU. Leave empty to use the number of dependent children.",
       "spouseToVerify": "Spouse situation to be completed (CMU)"
+    },
+    "category": {
+      "outOfGridOption": "{{value}} (not in grid)",
+      "outOfGrid": "Category not in the tenant's grid: kept as is, with no category minimum and no seniority bonus on minimum. Pick a category from the grid to link it.",
+      "belowMinimum": "Base salary below the category minimum ({{minimum}} {{currency}} for these working hours)."
     }
   },
   "edit": {

@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from 'fastify'
+import { BELOW_CATEGORY_MINIMUM_CODE, categoryLabelSql, categoryMinimumGate, normalizeCategoryValue } from '../../services/category-minimum.service.js'
 import { isSelfAction, SELF_ACTION_ERROR } from '../../services/habilitation.service.js'
 import { z } from 'zod'
 import { pool } from '../../db/pool.js'
@@ -514,6 +515,17 @@ const employeesRoutes: FastifyPluginAsync = async (fastify) => {
       const ctx = await loadEmployeeTenantContext(pool, schema, body.legalEntityId)
       const smig = smigError(ctx.legislation.legislationPack, body.baseSalary)
       if (smig) return reply.status(422).send({ error: smig })
+      // Catégorie : clé de la grille (un libellé exact est rattaché à sa clé) ;
+      // salaire < minimum catégoriel → avertissement, 409 si réglage bloquant.
+      if (body.professionalCategory !== undefined) {
+        body.professionalCategory = normalizeCategoryValue(body.professionalCategory, ctx.categoryGrid) ?? undefined
+      }
+      const categoryGate = categoryMinimumGate(ctx, {
+        baseSalary: body.baseSalary, weeklyHours: body.weeklyHours ?? null, category: body.professionalCategory,
+      })
+      if (categoryGate.blocked) {
+        return reply.status(409).send({ error: categoryGate.warning, code: BELOW_CATEGORY_MINIMUM_CODE })
+      }
       const custom = validateCustomFieldValues(ctx.customFields, body.customFields, 'create')
       if (!custom.ok) return reply.status(400).send(customFieldsError(custom.errors))
 
@@ -557,7 +569,7 @@ const employeesRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.status(201).send({ data: presentEmployeeRow(created as Record<string, unknown>, {
         ctx: createCtx, redactCustom: isMasked(createCtx),
         defs: isMasked(createCtx) ? await loadCustomFieldDefinitions(schema) : [], secrets: 'drop',
-      }) })
+      }), ...(categoryGate.warning ? { categoryMinimumWarning: categoryGate.warning } : {}) })
     },
   })
 
@@ -622,11 +634,16 @@ const employeesRoutes: FastifyPluginAsync = async (fastify) => {
       // même lecture donne la filiale (pays du SMIG) et les champs personnalisés
       // existants (fusion).
       let oldSalary: number | null = null
-      if (body.baseSalary != null || body.customFields !== undefined) {
+      let categoryWarning: string | null = null
+      // Minimum catégoriel : contrôlé seulement si l'un de ses termes change
+      // (sinon le mode bloquant figerait toute modification d'une fiche ancienne).
+      const touchesCategory = body.baseSalary != null || body.professionalCategory !== undefined || body.weeklyHours !== undefined
+      if (body.baseSalary != null || body.customFields !== undefined || touchesCategory) {
         const prev = await pool.query<{
           base_salary: string | null; legal_entity_id: string | null; custom_fields: unknown
+          professional_category?: string | null; weekly_hours?: string | number | null
         }>(
-          `SELECT base_salary, legal_entity_id, custom_fields FROM "${schema}".employees WHERE id = $1 LIMIT 1`, [id])
+          `SELECT base_salary, legal_entity_id, custom_fields, professional_category, weekly_hours FROM "${schema}".employees WHERE id = $1 LIMIT 1`, [id])
         const cur = prev.rows[0]
         oldSalary = cur?.base_salary != null ? Number(cur.base_salary) : null
         const legalEntityId = body.legalEntityId !== undefined
@@ -637,6 +654,18 @@ const employeesRoutes: FastifyPluginAsync = async (fastify) => {
         if (body.baseSalary != null) {
           const smig = smigError(ctx.legislation.legislationPack, Number(body.baseSalary))
           if (smig) return reply.status(422).send({ error: smig })
+        }
+        if (typeof body.professionalCategory === 'string') {
+          body.professionalCategory = normalizeCategoryValue(body.professionalCategory, ctx.categoryGrid) ?? ''
+        }
+        if (touchesCategory && cur) {
+          const gate = categoryMinimumGate(ctx, {
+            baseSalary: body.baseSalary != null ? Number(body.baseSalary) : Number(cur.base_salary ?? 0),
+            weeklyHours: body.weeklyHours !== undefined ? body.weeklyHours : cur.weekly_hours ?? null,
+            category: body.professionalCategory !== undefined ? body.professionalCategory : cur.professional_category ?? null,
+          })
+          if (gate.blocked) return reply.status(409).send({ error: gate.warning, code: BELOW_CATEGORY_MINIMUM_CODE })
+          categoryWarning = gate.warning
         }
         if (body.customFields !== undefined) {
           const custom = validateCustomFieldValues(ctx.customFields, body.customFields, 'update', cur?.custom_fields)
@@ -728,7 +757,7 @@ const employeesRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.send({ data: presentEmployeeRow(res.rows[0] as Record<string, unknown>, {
         ctx: patchCtx, redactCustom: isMasked(patchCtx),
         defs: isMasked(patchCtx) ? await loadCustomFieldDefinitions(schema) : [], secrets: 'drop',
-      }) })
+      }), ...(categoryWarning ? { categoryMinimumWarning: categoryWarning } : {}) })
     },
   })
 
@@ -957,7 +986,7 @@ const employeesRoutes: FastifyPluginAsync = async (fastify) => {
       const maskCtx = await requestSensitiveCtx(request)
       const res = await pool.query(
         `SELECT e.employee_number, e.last_name, e.first_name, e.email, e.phone,
-                e.job_title, e.professional_category, d.name AS department,
+                e.job_title, ${categoryLabelSql(schema, 'e.professional_category')} AS professional_category, d.name AS department,
                 e.contract_type, e.hire_date, e.cnps_number,
                 e.base_salary, e.currency, e.is_active
          FROM "${schema}".employees e

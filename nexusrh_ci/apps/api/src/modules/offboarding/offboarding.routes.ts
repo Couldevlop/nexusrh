@@ -10,6 +10,7 @@
  * safeParse + transitions de statut contrôlées), A09 (audit_log).
  */
 import type { FastifyPluginAsync } from 'fastify'
+import { categoryDisplayLabel, loadTenantCategorySettings } from '../../services/category-minimum.service.js'
 import { z } from 'zod'
 import { pool as rawPool } from '../../db/pool.js'
 import { archiveEmployeeCascade } from '../../services/employee-archive.service.js'
@@ -380,7 +381,8 @@ const offboardingRoutes: FastifyPluginAsync = async (fastify) => {
         noticeServed: row.notice_served,
         rules,
         noticeMonthsOverride: parsed.data.noticeMonths,
-        categoryLevel: categoryLevel(row.professional_category),
+        // Catégorie stockée sous sa clé de grille : le niveau se lit sur le libellé.
+        categoryLevel: categoryLevel(categoryDisplayLabel(row.professional_category, (await loadTenantCategorySettings(rawPool, schema)).grid)),
         payBasis: parsed.data.payBasis ?? 'monthly',
         averageMonthlyGross: average?.amount,
         // Convention du tenant : contrôlée contre le minimum légal du pays.

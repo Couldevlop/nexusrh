@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import ProfessionalCategoryField from './ProfessionalCategoryField'
 import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Trans, useTranslation } from 'react-i18next'
@@ -229,11 +230,10 @@ function CreateEmployeeModal({ onClose, onCreated }: {
                   <option value="cadre">{t('form.seniorityOptions.cadre')}</option><option value="direction">{t('form.seniorityOptions.direction')}</option>
                 </select></div>
               <div><label className={labelCls}>{t('form.fields.professionalCategory')}</label>
-                <input className={inputCls} list="categories-ci" value={form.professionalCategory}
-                  onChange={set('professionalCategory')} maxLength={50} placeholder={t('form.placeholders.professionalCategory')} />
-                <datalist id="categories-ci">
-                  {CATEGORIES_CI.map(c => <option key={c} value={c} />)}
-                </datalist></div>
+                <ProfessionalCategoryField className={inputCls} listId="categories-ci" fallbackOptions={CATEGORIES_CI}
+                  value={form.professionalCategory} placeholder={t('form.placeholders.professionalCategory')}
+                  onChange={v => setForm(f => ({ ...f, professionalCategory: v }))}
+                  baseSalary={form.baseSalary} weeklyHours={form.weeklyHours} /></div>
               <div><label className={labelCls}>{t('form.fields.contractType')}</label>
                 <select className={inputCls} value={form.contractType} onChange={set('contractType')}>
                   <option value="cdi">CDI</option><option value="cdd">CDD</option>
@@ -657,9 +657,10 @@ function EditEmployeeModal({ employeeId, onClose, onSaved }: {
                     <option value="cadre">{t('form.seniorityOptions.cadre')}</option><option value="direction">{t('form.seniorityOptions.direction')}</option>
                   </select></div>
                 <div><label className={labelCls}>{t('form.fields.professionalCategory')}</label>
-                  <input className={inputCls} list="categories-ci-edit" value={val('professionalCategory', emp.professional_category)}
-                    onChange={set('professionalCategory')} maxLength={50} />
-                  <datalist id="categories-ci-edit">{CATEGORIES_CI.map(c => <option key={c} value={c} />)}</datalist></div>
+                  <ProfessionalCategoryField className={inputCls} listId="categories-ci-edit" fallbackOptions={CATEGORIES_CI}
+                    value={val('professionalCategory', emp.professional_category)}
+                    onChange={v => setForm(p => ({ ...p, professionalCategory: v }))}
+                    baseSalary={val('baseSalary', emp.base_salary)} weeklyHours={val('weeklyHours', emp.weekly_hours)} /></div>
                 <div><label className={labelCls}>{t('form.fields.contractType')}</label>
                   <select className={inputCls} value={val('contractType', emp.contract_type)} onChange={set('contractType')}>
                     <option value="cdi">CDI</option><option value="cdd">CDD</option>

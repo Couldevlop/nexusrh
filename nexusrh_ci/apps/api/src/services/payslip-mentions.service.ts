@@ -10,6 +10,8 @@
  * maître des montants) : le temps de travail est une base de présentation.
  */
 import { assertValidSchemaName } from '../utils/schema-name.js'
+import { categoryDisplayLabel } from './category-minimum.service.js'
+import { parseProfessionalCategories } from './professional-categories.service.js'
 
 interface Queryable {
   query: <R = Record<string, unknown>>(sql: string, params?: unknown[]) => Promise<{ rows: R[] }>
@@ -122,6 +124,17 @@ export async function loadPayslipMentions(
     out.employer.rccm = str(r.rows[0]?.rccm)
     out.employer.dgiNumber = str(r.rows[0]?.dgi_number)
   } catch { /* mention indisponible */ }
+
+  // 5. Catégorie stockée sous sa clé de grille : le bulletin imprime le
+  //    libellé, jamais la clé technique (texte libre historique inchangé).
+  if (out.employee.category !== null) {
+    try {
+      const r = await db.query<{ professional_categories: unknown }>(
+        `SELECT professional_categories FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema],
+      )
+      out.employee.category = categoryDisplayLabel(out.employee.category, parseProfessionalCategories(r.rows[0]?.professional_categories))
+    } catch { /* libellé brut */ }
+  }
 
   return out
 }
