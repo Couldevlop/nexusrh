@@ -1,9 +1,10 @@
 {
   "title": "Org chart",
-  "subtitle": "Dynamic org chart, automatically updated as staff moves.",
+  "subtitle": "Company pyramid org chart, updated on every staff move or reorganisation.",
   "tabs": {
     "departments": "By department",
-    "reporting": "Reporting line"
+    "reporting": "Actual reporting",
+    "pyramid": "Pyramid"
   },
   "export": {
     "pdf": "Export as PDF",
@@ -15,7 +16,11 @@
     "headcount_one": "{{count}} person",
     "headcount_other": "{{count}} people",
     "noManager": "No head assigned",
-    "noTitle": "No job title"
+    "noTitle": "No job title",
+    "company": "Company",
+    "companyFallback": "Company",
+    "head": "Head",
+    "inferred": "Inferred link"
   },
   "empty": "No org chart data yet. Add departments and assign employees to see the org chart.",
   "loadError": "Unable to load the org chart.",
@@ -31,6 +36,32 @@
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",
     "zoomReset": "Actual size",
-    "hint": "Click a node to expand or collapse its reports."
+    "hint": "Click a card to centre on it; drag the background to move around.",
+    "expand": "Expand",
+    "collapse": "Collapse",
+    "focusNode": "Centre on this node"
+  },
+  "nav": {
+    "breadcrumb": "Path to the top",
+    "up": "Up one level",
+    "down": "Go down"
+  },
+  "search": {
+    "label": "Find an employee",
+    "placeholder": "Find an employee…",
+    "submit": "Find",
+    "notFound": "No employee found."
+  },
+  "legend": {
+    "real": "Recorded link",
+    "inferred": "Inferred link (to complete)"
+  },
+  "gaps": {
+    "none": "Complete hierarchy: every employee and department has a head.",
+    "summary": "{{employees}} employee(s) without a manager · {{departments}} department(s) without a head — to complete",
+    "employeesTitle": "Employees without a manager ({{count}})",
+    "departmentsTitle": "Departments without a head ({{count}})",
+    "managerUnavailable": "manager inactive or out of scope",
+    "inferredHead": "inferred: {{name}}"
   }
 }

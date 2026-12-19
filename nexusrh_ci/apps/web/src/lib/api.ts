@@ -1,6 +1,7 @@
 import axios from 'axios'
 import { useAuthStore } from '@/stores/authStore'
 import i18n from '@/i18n'
+import { affectsOrgChart, notifyOrgChartChanged } from './org-chart-sync'
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '/api'
 
@@ -78,7 +79,12 @@ async function trySilentRefresh(): Promise<string | null> {
 // Intercepteur réponse : 401 → refresh silencieux + rejeu (sinon déconnexion),
 // 503 → bannière maintenance.
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    // Écriture réussie sur un salarié / service / mobilité / sortie… :
+    // l'organigramme ouvert se recharge (lib/org-chart-sync.ts).
+    if (affectsOrgChart(response.config?.method, response.config?.url)) notifyOrgChartChanged()
+    return response
+  },
   async (error) => {
     if (error.response?.status === 503 && error.response?.data?.maintenance) {
       window.dispatchEvent(new CustomEvent('nexusrh:maintenance'))
