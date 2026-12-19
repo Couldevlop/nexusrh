@@ -27,6 +27,7 @@ import { describeDbError } from '../../utils/db-error.js'
 import { auditTenant } from '../../utils/audit-log.js'
 import { CI_MM_PHONE_RE } from '../../services/mobile-money-providers.js'
 import { loadEmployeeTenantContext } from '../../services/employee-tenant-context.service.js'
+import { normalizeCategoryValue } from '../../services/category-minimum.service.js'
 import { validateCustomFieldValues } from '../../services/employee-custom-fields.service.js'
 import {
   EMPLOYEE_CONTRACT_TYPES, afterEmployeeCreated, insertEmployeeRecord,
@@ -361,7 +362,10 @@ export async function hireApplication(
         ...(prefill.departmentId ? { departmentId: prefill.departmentId } : {}),
         ...(prefill.legalEntityId ? { legalEntityId: prefill.legalEntityId } : {}),
         ...(prefill.jobTitle ? { jobTitle: prefill.jobTitle.slice(0, 100) } : {}),
-        ...(prefill.professionalCategory ? { professionalCategory: prefill.professionalCategory.slice(0, 50) } : {}),
+        // Libellé exact d'une catégorie de la grille du tenant → sa clé (comme la fiche salarié).
+        ...(prefill.professionalCategory
+          ? { professionalCategory: (normalizeCategoryValue(prefill.professionalCategory, ctx.categoryGrid ?? []) ?? prefill.professionalCategory).slice(0, 50) }
+          : {}),
         // Niveau de poste de l'offre : pilote les offres internes ciblées et le
         // choix du modèle d'intégration.
         ...(app.job_level?.trim() ? { jobLevel: app.job_level.trim().slice(0, 50) } : {}),

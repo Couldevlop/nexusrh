@@ -76,7 +76,7 @@ export function payrollCategoryAnomalies(
       } else if (a === 'seniority_hire_date_missing') {
         add(a, "Date d'embauche absente ou illisible : prime d'ancienneté non calculée.")
       } else {
-        add(a, `Règle de prime d'ancienneté à confirmer sur texte officiel (${s.legalSource}).`)
+        add(a, `Prime d'ancienneté non versée d'office : règle du pays à confirmer sur texte officiel (${s.legalSource}). Montant calculé ${money(s.computedAmount)} ${pack.currency} : à saisir à la main si elle s'applique.`)
       }
     }
   }

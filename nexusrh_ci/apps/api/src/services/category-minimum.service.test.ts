@@ -163,6 +163,12 @@ describe('accès base', () => {
     const ko = { query: vi.fn().mockRejectedValue(new Error('column does not exist')) }
     expect(await loadTenantCategorySettings(ko, 'tenant_x')).toEqual({ grid: [], blocking: false })
   })
+  it('loadTenantCategorySettings strict : l\'échec remonte (paie, rupture), « aucune grille » reste vide', async () => {
+    const ko = { query: vi.fn().mockRejectedValue(new Error('column does not exist')) }
+    await expect(loadTenantCategorySettings(ko, 'tenant_x', { strict: true })).rejects.toThrow('column does not exist')
+    const none = { query: vi.fn().mockResolvedValue({ rows: [{ professional_categories: null, category_minimum_blocking: false }] }) }
+    expect(await loadTenantCategorySettings(none, 'tenant_x', { strict: true })).toEqual({ grid: [], blocking: false })
+  })
   it('migrateFreeTextCategories : clés et libellés passés en paramètres, schéma validé', async () => {
     const db = { query: vi.fn().mockResolvedValue({ rows: [{ id: 'a' }, { id: 'b' }] }) }
     expect(await migrateFreeTextCategories(db, 'tenant_x', GRID)).toBe(2)

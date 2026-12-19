@@ -382,7 +382,7 @@ const offboardingRoutes: FastifyPluginAsync = async (fastify) => {
         rules,
         noticeMonthsOverride: parsed.data.noticeMonths,
         // Catégorie stockée sous sa clé de grille : le niveau se lit sur le libellé.
-        categoryLevel: categoryLevel(categoryDisplayLabel(row.professional_category, (await loadTenantCategorySettings(rawPool, schema)).grid)),
+        categoryLevel: categoryLevel(categoryDisplayLabel(row.professional_category, (await loadTenantCategorySettings(rawPool, schema, { strict: true })).grid)),
         payBasis: parsed.data.payBasis ?? 'monthly',
         averageMonthlyGross: average?.amount,
         // Convention du tenant : contrôlée contre le minimum légal du pays.

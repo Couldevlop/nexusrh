@@ -880,7 +880,7 @@ ${salaries}
       const notice = resolveNotice(rules, {
         seniorityMonths: ancienneteMois,
         // Catégorie stockée sous sa clé de grille : le niveau se lit sur le libellé.
-        categoryLevel: categoryLevel(categoryDisplayLabel(emp.professional_category, (await loadTenantCategorySettings(rawPool, schema)).grid)),
+        categoryLevel: categoryLevel(categoryDisplayLabel(emp.professional_category, (await loadTenantCategorySettings(rawPool, schema, { strict: true })).grid)),
         payBasis: 'monthly',
       })
       const preavisMois  = notice ? Math.round(notice.months * 100) / 100 : null

@@ -160,11 +160,16 @@ export interface TenantCategorySettings {
 }
 
 /**
- * Grille + réglage « bloquant » du tenant. Colonne absente (plateforme non
- * migrée) ou lecture en échec : grille vide, non bloquant — jamais d'erreur
- * remontée à la clôture de paie.
+ * Grille + réglage « bloquant » du tenant.
+ * - Par défaut (écrans, import) : lecture en échec = grille vide, non bloquant.
+ * - `strict` (clôture de paie, soumission RAF, indemnités de rupture) : l'échec
+ *   est REMONTÉ. « Aucune grille » et « lecture en échec » ne doivent pas se
+ *   confondre : sinon toutes les primes d'ancienneté partiraient en silence sur
+ *   le SMIG et les clés de catégorie seraient lues comme des libellés.
  */
-export async function loadTenantCategorySettings(db: Queryable, schema: string): Promise<TenantCategorySettings> {
+export async function loadTenantCategorySettings(
+  db: Queryable, schema: string, options: { strict?: boolean } = {},
+): Promise<TenantCategorySettings> {
   try {
     const r = await db.query<{ professional_categories: unknown; category_minimum_blocking: boolean | null }>(
       `SELECT professional_categories, category_minimum_blocking FROM platform.tenants WHERE schema_name = $1 LIMIT 1`,
@@ -172,7 +177,8 @@ export async function loadTenantCategorySettings(db: Queryable, schema: string):
     )
     const row = r?.rows?.[0]
     return { grid: parseProfessionalCategories(row?.professional_categories), blocking: row?.category_minimum_blocking === true }
-  } catch {
+  } catch (err) {
+    if (options.strict) throw err
     return { grid: [], blocking: false }
   }
 }

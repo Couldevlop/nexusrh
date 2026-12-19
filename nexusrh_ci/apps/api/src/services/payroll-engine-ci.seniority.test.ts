@@ -128,13 +128,22 @@ describe('Autres pays', () => {
     expect(r.lines.find(l => l.code === '1100')).toBeUndefined()
   })
 
-  it('règle « à confirmer » : la prime est calculée mais signalée', () => {
+  it('règle « à confirmer » : la prime est calculée et signalée, jamais versée d\'office', () => {
     const rule = { ...CIV_2024.seniorityBonus!, confidence: 'to_confirm' as const }
     const out = computeAutomaticSeniority({
       rule, seniority: { hireDate: '2020-03-15', payMonth: '2026-11', categoryMinimum: 100_000 },
       baseSalary: 200_000, smig: 75_000, workedDays: 26, workingDaysMonth: 26, manualAmount: undefined,
     })
-    expect(out.amount).toBe(6_000)
+    expect(out.computedAmount).toBe(6_000)
+    expect(out.amount).toBe(0)
+    expect(out.source).toBe('none')
     expect(out.anomalies).toContain('seniority_rule_to_confirm')
+    // Saisie manuelle : elle prime, comme pour une règle confirmée
+    const manual = computeAutomaticSeniority({
+      rule, seniority: { hireDate: '2020-03-15', payMonth: '2026-11', categoryMinimum: 100_000 },
+      baseSalary: 200_000, smig: 75_000, workedDays: 26, workingDaysMonth: 26, manualAmount: 4_000,
+    })
+    expect(manual.amount).toBe(4_000)
+    expect(manual.source).toBe('manual')
   })
 })

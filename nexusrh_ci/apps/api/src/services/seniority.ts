@@ -152,10 +152,14 @@ export function computeAutomaticSeniority(input: {
 
   const manual = manualAmount !== undefined && manualAmount > 0 ? Math.floor(manualAmount) : null
   if (manual !== null) anomalies.push('seniority_manual_override')
-  const source: SeniorityPayrollOutcome['source'] = manual !== null ? 'manual' : computedAmount > 0 ? 'rule' : 'none'
+  // Règle non confirmée sur texte officiel : la prime est CALCULÉE et signalée,
+  // mais jamais versée d'office (la paie ne verse pas d'argent sur une règle
+  // non vérifiée). Le RH la saisit à la main s'il l'applique.
+  const payable = rule.confidence === 'confirmed'
+  const source: SeniorityPayrollOutcome['source'] = manual !== null ? 'manual' : payable && computedAmount > 0 ? 'rule' : 'none'
   return {
     source, years, rate, base, baseSource, fullAmount, computedAmount,
-    amount: manual ?? computedAmount,
+    amount: manual ?? (payable ? computedAmount : 0),
     legalSource: rule.source, confidence: rule.confidence,
     // Base SMIG signalée seulement si elle sert : sans ancienneté suffisante, rien à signaler.
     anomalies: anomalies.filter(a => a !== 'category_minimum_missing' || computedAmount > 0),

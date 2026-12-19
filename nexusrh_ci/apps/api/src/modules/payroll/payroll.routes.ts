@@ -503,7 +503,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
       const attendanceSettings = await loadEffectiveAttendancePayrollSettings(schema)
       // Grille des catégories : prime d'ancienneté automatique + anomalies
       // (lue une fois, jamais d'erreur au milieu du lot non transactionnel).
-      const categorySettings = await loadTenantCategorySettings(rawPool, schema)
+      const categorySettings = await loadTenantCategorySettings(rawPool, schema, { strict: true })
       const anomalies: PayrollCategoryAnomaly[] = []
 
       // Résolution du contexte paie commun (Clean Architecture — pure function)
