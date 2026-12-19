@@ -106,6 +106,41 @@ describe('archivage / sortie d\'un responsable', () => {
     expect(v.error).toContain('COMPTA X')
   })
 
+  it('appelant à périmètre restreint : seuls ses salariés sont nommés, les autres seulement comptés', async () => {
+    const rows = [row('daf', null), row('a', 'daf'), row('b', 'daf'), row('c', 'daf')]
+    const site = new Map([['a', 'abj'], ['b', 'bke'], ['c', 'bke']])
+    const seen: string[] = []
+    const db: HierarchyQueryable = {
+      query: async <R,>(sql: string, params: unknown[] = []) => {
+        seen.push(sql)
+        return { rows: rows.filter((r) => r.manager_id === params[0])
+          .map((r) => ({ ...r, visible: site.get(r.id) === 'abj' })) as R[] }
+      },
+    }
+    const v = await checkCanDeactivate(db, 't', 'daf', 'e.site = abj')
+    expect(seen[0]).toContain('(e.site = abj) AS visible')
+    expect(v.ok).toBe(false)
+    if (v.ok) return
+    expect(v.status).toBe(409)
+    expect(v.employees).toEqual([{ id: 'a', name: 'A X' }])
+    expect(v.hiddenCount).toBe(2)
+    expect(v.error).toContain('3 salarié(s) actif(s) : A X, et 2 hors de votre périmètre')
+    expect(v.error).not.toContain('B X')
+    expect(v.error).not.toContain('C X')
+  })
+
+  it('tous hors périmètre : aucun nom, seulement le compte', async () => {
+    const db: HierarchyQueryable = {
+      query: async <R,>() => ({ rows: [{ id: 'z', first_name: 'Zoé', last_name: 'K', visible: false }] as R[] }),
+    }
+    const v = await checkCanDeactivate(db, 't', 'daf', 'FALSE')
+    if (v.ok) throw new Error('attendu : refus')
+    expect(v.employees).toEqual([])
+    expect(v.hiddenCount).toBe(1)
+    expect(v.error).toContain(': 1 hors de votre périmètre.')
+    expect(v.error).not.toContain('Zoé')
+  })
+
   it('accepté sans subordonné actif', async () => {
     const db = fakeDb([row('dg', null), row('daf', 'dg')])
     expect(await checkCanDeactivate(db, 't', 'daf')).toEqual({ ok: true })

@@ -272,10 +272,11 @@ const offboardingRoutes: FastifyPluginAsync = async (fastify) => {
       // La clôture archive le salarié : son équipe doit d'abord être réaffectée,
       // sinon elle resterait rattachée à une fiche inactive (organigramme cassé).
       if (b.status === 'closed') {
-        const deactivation = await checkCanDeactivate(rawPool, schema, cur.rows[0].employee_id)
+        const deactivation = await checkCanDeactivate(rawPool, schema, cur.rows[0].employee_id, await requestHrScope(request, 'e'))
         if (!deactivation.ok) {
           return reply.status(deactivation.status).send({
-            error: deactivation.error, code: deactivation.code, employees: deactivation.employees,
+            error: deactivation.error, code: deactivation.code,
+            employees: deactivation.employees, hiddenCount: deactivation.hiddenCount,
           })
         }
       }

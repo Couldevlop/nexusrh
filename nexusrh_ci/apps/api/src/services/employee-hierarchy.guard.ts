@@ -27,7 +27,13 @@ export interface HierarchyQueryable {
 
 export type HierarchyVerdict =
   | { ok: true }
-  | { ok: false; status: 400 | 409 | 422; code: string; error: string; employees?: Array<{ id: string; name: string }> }
+  | {
+    ok: false; status: 400 | 409 | 422; code: string; error: string
+    /** Subordonnés VISIBLES de l'appelant (périmètre RH), nommés. */
+    employees?: Array<{ id: string; name: string }>
+    /** Subordonnés hors du périmètre de l'appelant : comptés, jamais nommés. */
+    hiddenCount?: number
+  }
 
 export const MANAGER_REQUIRED_HELP =
   "Créez d'abord les sommets de la hiérarchie (DG, directeurs), puis rattachez chaque collaborateur à son responsable."
@@ -114,19 +120,34 @@ export async function checkManagerChange(
   return { ok: true }
 }
 
-/** Subordonnés directs encore actifs d'un salarié. */
+/**
+ * Subordonnés directs encore actifs d'un salarié. `scopeSql` = prédicat de
+ * périmètre RH de l'appelant (alias `e`, sans paramètre — requestHrScope) :
+ * TOUS sont renvoyés (la décision de blocage porte sur le compte complet),
+ * chacun marqué visible ou non. Hors périmètre = jamais nommé à l'appelant.
+ */
 export async function activeSubordinates(
   db: HierarchyQueryable,
   schema: string,
   employeeId: string,
-): Promise<Array<{ id: string; name: string }>> {
-  const r = await db.query<{ id: string; first_name: string; last_name: string }>(
-    `SELECT e.id, e.first_name, e.last_name FROM "${schema}".employees e
+  scopeSql = 'TRUE',
+): Promise<Array<{ id: string; name: string; visible: boolean }>> {
+  const r = await db.query<{ id: string; first_name: string; last_name: string; visible: boolean }>(
+    `SELECT e.id, e.first_name, e.last_name, (${scopeSql}) AS visible FROM "${schema}".employees e
       WHERE e.manager_id = $1 AND e.is_active = true AND e.deleted_at IS NULL
       ORDER BY e.last_name, e.first_name`,
     [employeeId],
   )
-  return r.rows.map((x) => ({ id: x.id, name: fullName(x) }))
+  return r.rows.map((x) => ({ id: x.id, name: fullName(x), visible: x.visible !== false }))
+}
+
+/** « 3 salarié(s) actif(s) : A, B, C, et 2 hors de votre périmètre ». */
+export function describeSubordinates(subs: Array<{ name: string; visible: boolean }>, max = 10): string {
+  const shown = subs.filter((s) => s.visible)
+  const hidden = subs.length - shown.length
+  const names = shown.slice(0, max).map((s) => s.name).join(', ') + (shown.length > max ? '…' : '')
+  const outside = hidden > 0 ? `${hidden} hors de votre périmètre` : ''
+  return [names, outside].filter(Boolean).join(names && outside ? ', et ' : '')
 }
 
 /** Archivage / sortie : refusé tant que des subordonnés actifs restent rattachés. */
@@ -134,13 +155,15 @@ export async function checkCanDeactivate(
   db: HierarchyQueryable,
   schema: string,
   employeeId: string,
+  scopeSql = 'TRUE',
 ): Promise<HierarchyVerdict> {
-  const subs = await activeSubordinates(db, schema, employeeId)
+  const subs = await activeSubordinates(db, schema, employeeId, scopeSql)
   if (subs.length === 0) return { ok: true }
-  const preview = subs.slice(0, 10).map((s) => s.name).join(', ')
+  const visible = subs.filter((s) => s.visible).map(({ id, name }) => ({ id, name }))
   return {
-    ok: false, status: 409, code: 'HAS_ACTIVE_SUBORDINATES', employees: subs,
-    error: `Ce salarié est encore le responsable de ${subs.length} salarié(s) actif(s) : ${preview}${subs.length > 10 ? '…' : ''}. Réaffectez-les à un autre responsable avant de l'archiver ou de clôturer sa sortie.`,
+    ok: false, status: 409, code: 'HAS_ACTIVE_SUBORDINATES',
+    employees: visible, hiddenCount: subs.length - visible.length,
+    error: `Ce salarié est encore le responsable de ${subs.length} salarié(s) actif(s) : ${describeSubordinates(subs)}. Réaffectez-les à un autre responsable avant de l'archiver ou de clôturer sa sortie.`,
   }
 }
 

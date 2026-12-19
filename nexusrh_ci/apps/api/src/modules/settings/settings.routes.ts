@@ -45,7 +45,7 @@ import {
 import { effectiveLeavePolicy, leavePolicySchema, parseLeavePolicy } from '../../services/paid-leave.service.js'
 import { loadEmployeeTenantContext } from '../../services/employee-tenant-context.service.js'
 import { MIN_RESPONSES_CEIL, MIN_RESPONSES_FLOOR, resolveMinResponses } from '../climate/climate.service.js'
-import { activeSubordinates, checkNewEmployeeManager, findApex, planImportHierarchy } from '../../services/employee-hierarchy.guard.js'
+import { activeSubordinates, checkNewEmployeeManager, describeSubordinates, findApex, planImportHierarchy } from '../../services/employee-hierarchy.guard.js'
 import { createsCycle } from '../../services/hierarchy.service.js'
 
 // OWASP A03 — patterns de validation stricts
@@ -2886,9 +2886,9 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
               errors.push(`Ligne ${i + 2} : ${managerEmail} ne peut pas être le responsable de ${email} (il dépend déjà de lui : boucle hiérarchique).`); skipped++; continue
             }
             if (existingId && get(row, 'statut') === 'inactive') {
-              const team = await activeSubordinates(pool, schema, existingId)
+              const team = await activeSubordinates(pool, schema, existingId, await requestHrScope(request, 'e'))
               if (team.length > 0) {
-                errors.push(`Ligne ${i + 2} : ${email} ne peut pas être désactivé, ${team.length} subordonné(s) actif(s) à réaffecter d'abord (${team.slice(0, 5).map((e) => e.name).join(', ')}).`); skipped++; continue
+                errors.push(`Ligne ${i + 2} : ${email} ne peut pas être désactivé, ${team.length} subordonné(s) actif(s) à réaffecter d'abord (${describeSubordinates(team, 5)}).`); skipped++; continue
               }
             }
             const deptName = get(row, 'departement')

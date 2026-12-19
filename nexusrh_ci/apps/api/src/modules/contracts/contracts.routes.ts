@@ -309,10 +309,11 @@ const contractsRoutes: FastifyPluginAsync = async (fastify) => {
         if (own && isSelfAction(request, own)) return reply.status(403).send({ error: SELF_ACTION_ERROR })
         // La rupture désactive le salarié : son équipe doit d'abord être réaffectée.
         if (own) {
-          const deactivation = await checkCanDeactivate(pool, schema, own)
+          const deactivation = await checkCanDeactivate(pool, schema, own, await requestHrScope(request, 'e'))
           if (!deactivation.ok) {
             return reply.status(deactivation.status).send({
-              error: deactivation.error, code: deactivation.code, employees: deactivation.employees,
+              error: deactivation.error, code: deactivation.code,
+            employees: deactivation.employees, hiddenCount: deactivation.hiddenCount,
             })
           }
         }

@@ -894,10 +894,11 @@ const employeesRoutes: FastifyPluginAsync = async (fastify) => {
           return reply.status(404).send({ error: 'Employé introuvable ou déjà archivé' })
         }
         // Un responsable n'est pas archivé tant que son équipe n'est pas réaffectée.
-        const deactivation = await checkCanDeactivate(pool, schema, id)
+        const deactivation = await checkCanDeactivate(pool, schema, id, await requestHrScope(request, 'e'))
         if (!deactivation.ok) {
           return reply.status(deactivation.status).send({
-            error: deactivation.error, code: deactivation.code, employees: deactivation.employees,
+            error: deactivation.error, code: deactivation.code,
+            employees: deactivation.employees, hiddenCount: deactivation.hiddenCount,
           })
         }
         // Archivage cohérent : désactive le compte lié + rompt les contrats actifs

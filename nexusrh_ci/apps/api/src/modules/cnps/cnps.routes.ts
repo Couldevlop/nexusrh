@@ -895,10 +895,11 @@ ${salaries}
       }
 
       // La cessation désactive le salarié : son équipe doit d'abord être réaffectée.
-      const deactivation = await checkCanDeactivate(rawPool, schema, employeeId)
+      const deactivation = await checkCanDeactivate(rawPool, schema, employeeId, await requestHrScope(request, 'e'))
       if (!deactivation.ok) {
         return reply.status(deactivation.status).send({
-          error: deactivation.error, code: deactivation.code, employees: deactivation.employees,
+          error: deactivation.error, code: deactivation.code,
+            employees: deactivation.employees, hiddenCount: deactivation.hiddenCount,
         })
       }
 
