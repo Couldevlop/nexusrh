@@ -774,7 +774,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       // cf. verifyAccountActive). Contexte cabinet non scopé (schemaName
       // platform, actorType agency) : l'acteur vit dans platform.agency_users
       // (pas platform.platform_users) — vérifié séparément.
-      let currentRole: string | null = null
+      let currentRole: string | null
       if (user.actorType === 'agency' && user.schemaName === 'platform') {
         try {
           const r = await pool.query<{ role: string; is_active: boolean }>(

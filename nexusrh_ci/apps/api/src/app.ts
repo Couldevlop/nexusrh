@@ -14,13 +14,13 @@ import { billingReadonlyHook } from './services/billing-lock.service.js'
 
 async function isMaintenanceModeActive(): Promise<boolean> {
   if (Date.now() < maintenanceCache.expiresAt) return maintenanceCache.value
+  const generation = maintenanceCache.generation
   try {
     const res = await maintenancePool.query<{ maintenance_mode: boolean }>(
       `SELECT maintenance_mode FROM platform.platform_settings LIMIT 1`
     )
     const value = res.rows[0]?.maintenance_mode ?? false
-    maintenanceCache.value = value
-    maintenanceCache.expiresAt = Date.now() + 30_000
+    maintenanceCache.store(generation, value)
     return value
   } catch {
     return false

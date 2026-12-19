@@ -10,6 +10,7 @@
  * commençant par = + - @ est préfixé d'une apostrophe avant ouverture dans un
  * tableur). Montants en FCFA entiers (règle CI : pas de décimales).
  */
+import { scalarText } from '../../utils/scalar-text.js'
 
 export const EXPORT_KINDS = ['employees', 'variable_elements', 'payroll'] as const
 export type ExportKind = (typeof EXPORT_KINDS)[number]
@@ -93,7 +94,7 @@ export function sageColumnsFor(kind: ExportKind, multiEntity: boolean): SageColu
 /** Neutralise une injection de formule CSV (OWASP CSV/Formula Injection). */
 export function sanitizeCsvField(value: unknown): string {
   if (value === null || value === undefined) return ''
-  const s = String(value)
+  const s = scalarText(value)
   if (s.length > 0 && '=+-@\t\r'.includes(s[0]!)) return `'${s}`
   return s
 }

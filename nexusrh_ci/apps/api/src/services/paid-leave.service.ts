@@ -225,8 +225,17 @@ export async function averageRemuneration(
     let excl = 0
     for (const r of rows) {
       const gross = Number(r.gross_salary) || 0
+      // `lines` : tableau (jsonb) ou texte JSON. Toute autre forme — objet,
+      // texte qui ne décrit pas un tableau — compte pour « aucune ligne ».
       let lines: Array<{ code?: string; amount?: number }> = []
-      try { lines = Array.isArray(r.lines) ? r.lines as typeof lines : JSON.parse(String(r.lines ?? '[]')) } catch { lines = [] }
+      if (Array.isArray(r.lines)) {
+        lines = r.lines as typeof lines
+      } else if (typeof r.lines === 'string') {
+        try {
+          const parsed: unknown = JSON.parse(r.lines)
+          if (Array.isArray(parsed)) lines = parsed as typeof lines
+        } catch { lines = [] }
+      }
       const sumOf = (codes: Set<string>): number =>
         lines.filter((l) => l && codes.has(String(l.code))).reduce((s, l) => s + (Number(l.amount) || 0), 0)
       total += Math.max(0, gross - sumOf(SETTLEMENT_LINES))

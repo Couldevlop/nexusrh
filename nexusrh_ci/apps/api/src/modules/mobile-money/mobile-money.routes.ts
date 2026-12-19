@@ -427,7 +427,7 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
 
       if (month)      { sql += ` AND ps.month = $${idx++}`; params.push(month) }
       if (status)     { sql += ` AND mp.status = $${idx++}`; params.push(status) }
-      if (employeeId) { sql += ` AND mp.employee_id = $${idx++}`; params.push(employeeId) }
+      if (employeeId) { sql += ` AND mp.employee_id = $${idx}`; params.push(employeeId) }
 
       sql += ` ORDER BY mp.created_at DESC LIMIT 200`
       const res = await rawPool.query(sql, params)
@@ -612,7 +612,8 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
       // Accepte les formats "sha256=hex" ou "hex" brut
       const provided = sigHeader.startsWith('sha256=') ? sigHeader.slice(7) : sigHeader
 
-      let sigOk = false
+      // Fermé par défaut : les DEUX branches (essai et `catch`) assignent.
+      let sigOk: boolean
       try {
         const a = Buffer.from(expected, 'hex')
         const b = Buffer.from(provided, 'hex')

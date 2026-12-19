@@ -11,6 +11,7 @@
  * La base est simulée par un état en mémoire (dispatch par SQL) pour vérifier
  * l'aller-retour config → saisie → lecture.
  */
+import { scalarText } from '../../utils/scalar-text.js'
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 
@@ -112,7 +113,7 @@ function fakeQuery(sql: unknown, params: unknown[] = []) {
   if (q.includes('.offboarding_cases o')) return { rows: [{ ...db.offboardingCase, ...db.employee }] }
   // 12 derniers bulletins au salaire de base (assiette de l'indemnité).
   if (q.includes('SELECT gross_salary, lines') && q.includes('.pay_slips')) {
-    return { rows: Array.from({ length: 12 }, () => ({ gross_salary: String(db.offboardingCase.base_salary ?? '0'), lines: [] })) }
+    return { rows: Array.from({ length: 12 }, () => ({ gross_salary: scalarText(db.offboardingCase.base_salary ?? '0'), lines: [] })) }
   }
   if (q.startsWith('INSERT INTO') && q.includes('.employees')) {
     db.employee = { id: EMP, custom_fields: JSON.parse(params[26] as string), legal_entity_id: params[12] }

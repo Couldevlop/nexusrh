@@ -14,6 +14,8 @@
  */
 import { describe, it, expect, beforeAll, vi } from 'vitest'
 
+type MeiliModule = typeof import('../services/meilisearch.js')
+
 const URL_MOTEUR = process.env.MEILI_TEST_URL
 const CLE_MOTEUR = process.env.MEILI_TEST_KEY ?? 'essai-local-master-key'
 
@@ -49,8 +51,8 @@ const ARTICLES = [
 
 describe.skipIf(!URL_MOTEUR)('Meilisearch — intégration réelle', () => {
   let ensureIndex: () => Promise<void>
-  let indexDroit: () => any
-  let meiliClient: any
+  let indexDroit: MeiliModule['indexDroit']
+  let meiliClient: MeiliModule['meiliClient']
   let filtreEgalite: (c: string, v: string) => string
 
   beforeAll(async () => {
@@ -96,8 +98,8 @@ describe.skipIf(!URL_MOTEUR)('Meilisearch — intégration réelle', () => {
       attributesToHighlight: ['texte'], highlightPreTag: '<em>', highlightPostTag: '</em>',
       page: 1, hitsPerPage: 10,
     })
-    expect(r.hits.map((h: any) => h.article_id)).toContain('essai-conges')
-    expect(r.hits[0]._formatted.texte).toContain('<em>')
+    expect(r.hits.map((h) => h.article_id)).toContain('essai-conges')
+    expect(r.hits[0]?._formatted?.texte).toContain('<em>')
   })
 
   it('tolère une faute de frappe sans le demander', async () => {
@@ -105,14 +107,14 @@ describe.skipIf(!URL_MOTEUR)('Meilisearch — intégration réelle', () => {
     const r = await indexDroit().search('preavis', {
       filter: filtreEgalite('access_level', 'public'), page: 1, hitsPerPage: 10,
     })
-    expect(r.hits.map((h: any) => h.article_id)).toContain('essai-preavis')
+    expect(r.hits.map((h) => h.article_id)).toContain('essai-preavis')
   })
 
   it('OWASP A01 — le filtre access_level exclut le document réservé', async () => {
     const r = await indexDroit().search('préavis', {
       filter: filtreEgalite('access_level', 'public'), page: 1, hitsPerPage: 20,
     })
-    const ids = r.hits.map((h: any) => h.article_id)
+    const ids = r.hits.map((h) => h.article_id)
     expect(ids).toContain('essai-preavis')
     expect(ids).not.toContain('essai-reserve')
   })

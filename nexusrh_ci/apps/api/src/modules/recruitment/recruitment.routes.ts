@@ -303,7 +303,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
       if (status) { sql += ` AND rj.status = $${idx++}`; params.push(status) }
       if (visibility) { sql += ` AND rj.visibility = $${idx++}`; params.push(visibility) }
       sql += ` GROUP BY rj.id, d.name ORDER BY rj.created_at DESC`
-      sql += ` LIMIT $${idx++} OFFSET $${idx++}`
+      sql += ` LIMIT $${idx++} OFFSET $${idx}`
       params.push(parseInt(limit), parseInt(offset))
       try {
         const res = await pool.query(sql, params)
@@ -802,7 +802,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
       const params: unknown[] = []
       let idx = 1
       if (job_id) { sql += ` AND a.job_id = $${idx++}`; params.push(job_id) }
-      if (stage)  { sql += ` AND a.stage = $${idx++}`; params.push(stage) }
+      if (stage)  { sql += ` AND a.stage = $${idx}`; params.push(stage) }
       // ── Barrière du pré-tri (RGPD art. 22) ────────────────────────────────
       // Le pipeline n'affiche que des dossiers tranchés par un HUMAIN. Un
       // verdict machine ne fait entrer personne : `screening_decision` est la
@@ -1298,7 +1298,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
         }
         const mime = row.cv_mime_type ?? 'application/octet-stream'
         const filename = row.cv_filename ?? 'cv.bin'
-        const safeName = filename.replace(/[^\w.\-]/g, '_')
+        const safeName = filename.replace(/[^\w.-]/g, '_')
         reply
           .header('Content-Type', mime)
           .header('Content-Disposition', `inline; filename="${safeName}"; filename*=UTF-8''${encodeURIComponent(filename)}`)

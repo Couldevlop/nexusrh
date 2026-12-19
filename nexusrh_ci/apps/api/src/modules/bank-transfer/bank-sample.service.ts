@@ -14,6 +14,7 @@
  *  - Lecture bornée en lignes ET en colonnes (déni de service par fichier large).
  *  - AUCUN contenu de cellule n'est renvoyé au client : uniquement la structure.
  */
+import { scalarText } from '../../utils/scalar-text.js'
 import ExcelJS from 'exceljs'
 import {
   MAX_COLUMNS, type BankFileSegment, type OutputKind, type FileEncoding,
@@ -258,7 +259,7 @@ function celluleEnTexte(v: unknown): string {
     if (o.text !== undefined) return celluleEnTexte(o.text)
     return ''
   }
-  return String(v)
+  return scalarText(v)
 }
 
 /** Retire les colonnes vides en tête et en fin (feuille démarrant en B, marge à droite). */

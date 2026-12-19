@@ -97,6 +97,20 @@ beforeEach(() => {
   usageMock.mockReset()
 })
 
+/**
+ * Flux Anthropic en échec, fidèle au SDK : `messages.stream()` rend un
+ * MessageStream SANS jamais rejeter à l'appel ; l'erreur d'API (401, 429…)
+ * surgit à la première lecture. Un `mockRejectedValue` ne testait pas ce
+ * chemin : il rendait une promesse, qui n'est pas itérable.
+ */
+function streamEnEchec(err: Error) {
+  return {
+    // La première lecture rejette, comme le SDK sur une erreur d’API.
+    [Symbol.asyncIterator]: () => ({ next: () => Promise.reject(err) }),
+    finalMessage: vi.fn(),
+  }
+}
+
 function token() {
   return app.jwt.sign({
     sub: 'u-admin', tenantId: 't1', schemaName: 'tenant_sotra', role: 'admin',
@@ -120,7 +134,7 @@ function reponseLocale(texte: string) {
 
 describe('Fournisseur externe en échec', () => {
   it('bascule sur le modèle auto-hébergé au lieu de rendre l’assistante muette', async () => {
-    anthropicStreamMock.mockRejectedValue(new Error('401 Unauthorized'))
+    anthropicStreamMock.mockImplementation(() => streamEnEchec(new Error('401 Unauthorized')))
     mistralChatMock.mockImplementation(reponseLocale('Le SMIG ivoirien est de 75 000 FCFA.'))
 
     const res = await chat()
@@ -130,7 +144,7 @@ describe('Fournisseur externe en échec', () => {
   })
 
   it('appelle bien le modèle LOCAL, pas une seconde fois le fournisseur externe', async () => {
-    anthropicStreamMock.mockRejectedValue(new Error('429 quota dépassé'))
+    anthropicStreamMock.mockImplementation(() => streamEnEchec(new Error('429 quota dépassé')))
     mistralChatMock.mockImplementation(reponseLocale('ok'))
 
     await chat()
@@ -144,7 +158,7 @@ describe('Fournisseur externe en échec', () => {
     // Le modèle auto-hébergé tourne chez l'exploitant : il ne consomme aucun
     // quota facturé, et compter ses tokens sur la clé du super_admin
     // fausserait la refacturation.
-    anthropicStreamMock.mockRejectedValue(new Error('401'))
+    anthropicStreamMock.mockImplementation(() => streamEnEchec(new Error('401')))
     mistralChatMock.mockImplementation(reponseLocale('ok'))
 
     await chat()
@@ -155,7 +169,7 @@ describe('Fournisseur externe en échec', () => {
   })
 
   it('si le modèle local échoue AUSSI, l’erreur est dite, pas avalée', async () => {
-    anthropicStreamMock.mockRejectedValue(new Error('401'))
+    anthropicStreamMock.mockImplementation(() => streamEnEchec(new Error('401')))
     mistralChatMock.mockRejectedValue(new Error('ECONNREFUSED'))
 
     const res = await chat()
@@ -234,7 +248,7 @@ describe('Le flux annonce le modèle qui a réellement répondu', () => {
   }
 
   it('nomme le modèle de secours — pas le fournisseur externe en échec', async () => {
-    anthropicStreamMock.mockRejectedValue(new Error('429 quota dépassé'))
+    anthropicStreamMock.mockImplementation(() => streamEnEchec(new Error('429 quota dépassé')))
     mistralChatMock.mockImplementation(reponseLocale('Le SMIG ivoirien est de 75 000 FCFA.'))
 
     const fin = evenementFinal((await chat()).body)
@@ -243,7 +257,7 @@ describe('Le flux annonce le modèle qui a réellement répondu', () => {
   })
 
   it('signale une réponse dont les données du tenant N’ONT PAS pu être lues', async () => {
-    anthropicStreamMock.mockRejectedValue(new Error('429 quota dépassé'))
+    anthropicStreamMock.mockImplementation(() => streamEnEchec(new Error('429 quota dépassé')))
     mistralChatMock.mockImplementation(reponseLocale('réponse générale'))
     // Base injoignable : la lecture directe ne ramène rien, et le modèle de
     // secours n'appelle pas d'outil. La réponse n'est donc fondée sur AUCUN
@@ -291,7 +305,7 @@ describe('Lecture directe des données pour le modèle de secours', () => {
   }
 
   beforeEach(() => {
-    anthropicStreamMock.mockRejectedValue(new Error('429 quota dépassé'))
+    anthropicStreamMock.mockImplementation(() => streamEnEchec(new Error('429 quota dépassé')))
     // Les outils lisent la base : on sert un effectif identifiable.
     queryMock.mockReset().mockResolvedValue({ rows: [{ count: '84', total: '84', status: 'closed', month: '2026-10' }] })
   })
@@ -361,7 +375,7 @@ describe('Lecture directe des données pour le modèle de secours', () => {
  */
 describe('Ouverture immédiate du flux', () => {
   beforeEach(() => {
-    anthropicStreamMock.mockRejectedValue(new Error('429 quota dépassé'))
+    anthropicStreamMock.mockImplementation(() => streamEnEchec(new Error('429 quota dépassé')))
     queryMock.mockReset().mockResolvedValue({ rows: [{ count: '84', total: '84', status: 'closed', month: '2026-10' }] })
   })
 
@@ -412,7 +426,7 @@ describe('Ouverture immédiate du flux', () => {
  */
 describe('Maintien du flux pendant la réflexion du modèle', () => {
   beforeEach(() => {
-    anthropicStreamMock.mockRejectedValue(new Error('429 quota dépassé'))
+    anthropicStreamMock.mockImplementation(() => streamEnEchec(new Error('429 quota dépassé')))
     queryMock.mockReset().mockResolvedValue({ rows: [{ count: '84', total: '84', status: 'closed', month: '2026-10' }] })
   })
 

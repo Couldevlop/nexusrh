@@ -568,7 +568,9 @@ donnée demandée n'y figure pas, dis qu'elle n'est pas accessible.`
         let finalMsg: AnthropicTypes.Message
 
         for (;;) {
-          const stream = await client.messages.stream({
+          // `stream()` rend un MessageStream (itérable asynchrone), pas une
+          // promesse : l'`await` ne faisait rien.
+          const stream = client.messages.stream({
             model:      creds.claude.model,
             max_tokens: config.ai.maxTokens,
             system:     systemPrompt,

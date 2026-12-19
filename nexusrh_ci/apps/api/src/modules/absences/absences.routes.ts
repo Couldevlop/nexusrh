@@ -1,3 +1,4 @@
+import { scalarText } from '../../utils/scalar-text.js'
 import type { FastifyPluginAsync } from 'fastify'
 import { isSelfAction, SELF_ACTION_ERROR } from '../../services/habilitation.service.js'
 import { z } from 'zod'
@@ -151,7 +152,7 @@ const absencesRoutes: FastifyPluginAsync = async (fastify) => {
         managerEmpId = emp.rows[0].id as string
         // Son périmètre, plus les demandes de sa branche en attente (visa N+2,
         // N+3… quand le tenant a plusieurs niveaux) — filtrées ci-dessous.
-        const p = `$${idx++}`; params.push(managerEmpId)
+        const p = `$${idx}`; params.push(managerEmpId)
         sql = sql.replace('SELECT a.*,', `SELECT a.*, (${managerScopeSql(schema, 'e', p)}) AS in_scope,`)
         sql += ` AND (${managerScopeSql(schema, 'e', p)}
                  OR (a.status IN ('pending','submitted') AND ${managerScopeSql(schema, 'e', p, { forceHierarchy: true })}))`
@@ -178,7 +179,7 @@ const absencesRoutes: FastifyPluginAsync = async (fastify) => {
             employeeId: String(row.employee_id),
             validationLevel: Number(row.validation_level ?? 0),
             status: PENDING_STATUSES.includes(String(row.status)) ? 'submitted' : String(row.status),
-            submittedAt: new Date(String(row.created_at ?? new Date().toISOString())),
+            submittedAt: new Date(scalarText(row.created_at ?? new Date().toISOString())),
             trail: Array.isArray(row.approval_trail) ? row.approval_trail as ApprovalTrailEntry[] : [],
           }, actor, interim),
         }))
@@ -321,35 +322,43 @@ const absencesRoutes: FastifyPluginAsync = async (fastify) => {
       // OWASP A01 (IDOR) — saisie pour autrui : l'équipe RH pour tout salarié,
       // un responsable pour son équipe (sa branche). Les autres saisissent pour
       // eux-mêmes (body.employeeId ignoré).
+      //
+      // La résolution rend un résultat (jamais `reply`, qui est thenable) : le
+      // salarié visé devient ensuite une constante, que les traitements
+      // différés plus bas capturent sans risque de la voir réassignée.
       const isHrRole = isHrDecisionRole(request.user.role)
-      let employeeId: string | null = request.user.employeeId ?? null
-      if (body.employeeId && body.employeeId !== employeeId) {
-        if (isHrRole) {
-          // Périmètre filiale : saisie pour un salarié hors périmètre = introuvable.
-          if (!(await employeeInHrScope(schema, body.employeeId, await requestHrScope(request, 'e')))) {
-            return reply.status(404).send({ error: 'Employé introuvable' })
-          }
-          employeeId = body.employeeId
-        } else {
-          const creatorEmp = await actorEmployeeId(schema, request.user)
-          const chain = creatorEmp ? managerChain(body.employeeId, await loadManagerMap(rawPool, schema), 10) : []
-          if (creatorEmp && chain.includes(creatorEmp)) {
-            employeeId = body.employeeId
-          } else if (request.user.role === 'manager') {
-            return reply.status(403).send({ error: 'Vous ne pouvez saisir une absence que pour vous-même ou votre équipe' })
+      const resolveTarget = async (): Promise<
+        { ok: true; id: string } | { ok: false; status: 403 | 404 | 422; error: string }
+      > => {
+        const ownId = request.user.employeeId ?? null
+        let target: string | null = ownId
+        if (body.employeeId && body.employeeId !== ownId) {
+          if (isHrRole) {
+            // Périmètre filiale : saisie pour un salarié hors périmètre = introuvable.
+            if (!(await employeeInHrScope(schema, body.employeeId, await requestHrScope(request, 'e')))) {
+              return { ok: false, status: 404, error: 'Employé introuvable' }
+            }
+            target = body.employeeId
+          } else {
+            const creatorEmp = await actorEmployeeId(schema, request.user)
+            const chain = creatorEmp ? managerChain(body.employeeId, await loadManagerMap(rawPool, schema), 10) : []
+            if (creatorEmp && chain.includes(creatorEmp)) {
+              target = body.employeeId
+            } else if (request.user.role === 'manager') {
+              return { ok: false, status: 403, error: 'Vous ne pouvez saisir une absence que pour vous-même ou votre équipe' }
+            }
           }
         }
-      }
-      if (!employeeId) {
+        if (target) return { ok: true, id: target }
         const r = await rawPool.query(
           actorEmployeeSql(schema), [request.user.email]
         )
-        if (r.rows[0]) {
-          employeeId = r.rows[0].id as string
-        } else {
-          return reply.status(422).send({ error: 'Aucun dossier employé associé à ce compte. Contactez votre RH.' })
-        }
+        if (r.rows[0]) return { ok: true, id: r.rows[0].id as string }
+        return { ok: false, status: 422, error: 'Aucun dossier employé associé à ce compte. Contactez votre RH.' }
       }
+      const resolved = await resolveTarget()
+      if (!resolved.ok) return reply.status(resolved.status).send({ error: resolved.error })
+      const employeeId = resolved.id
 
       // Décompte selon le type (jours ouvrables hors dimanche et fériés CI —
       // ABS-008 — ou jours calendaires) + durée légale de la maternité.

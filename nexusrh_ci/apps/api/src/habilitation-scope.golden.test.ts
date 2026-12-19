@@ -217,7 +217,7 @@ describe('périmètre filiale — balayage dynamique (contexte entity A)', () =>
 
   // Strict : TOUTE requête qui lit employees ou pay_slips pour ces routes porte le fragment
   // (pas seulement une d'entre elles). Exemptions motivées dans STRICT_EXEMPT.
-  const READS_PERSONAL = /(?:FROM|JOIN)\s+"tenant_scope"\.(?:employees|pay_slips)/i
+  const READS_PERSONAL = /(?:FROM|JOIN)\s+"tenant_scope"\.(?:employees|pay_slips)\b/i
   // Aucune exemption : toute lecture employees / pay_slips doit porter le fragment.
   const STRICT_EXEMPT: Array<[RegExp, string]> = []
   for (const [label, url] of routes) {
