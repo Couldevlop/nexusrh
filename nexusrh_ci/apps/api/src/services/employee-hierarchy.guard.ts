@@ -131,6 +131,8 @@ export async function checkManagerChange(
  * périmètre RH de l'appelant (alias `e`, sans paramètre — requestHrScope) :
  * TOUS sont renvoyés (la décision de blocage porte sur le compte complet),
  * chacun marqué visible ou non. Hors périmètre = jamais nommé à l'appelant.
+ * Fermé en cas de doute : un prédicat NULL (salarié sans filiale ni service
+ * face à un périmètre de site) compte comme HORS périmètre.
  */
 export async function activeSubordinates(
   db: HierarchyQueryable,
@@ -139,12 +141,12 @@ export async function activeSubordinates(
   scopeSql = 'TRUE',
 ): Promise<Array<{ id: string; name: string; visible: boolean }>> {
   const r = await db.query<{ id: string; first_name: string; last_name: string; visible: boolean }>(
-    `SELECT e.id, e.first_name, e.last_name, (${scopeSql}) AS visible FROM "${schema}".employees e
+    `SELECT e.id, e.first_name, e.last_name, COALESCE((${scopeSql}), false) AS visible FROM "${schema}".employees e
       WHERE e.manager_id = $1 AND e.is_active = true AND e.deleted_at IS NULL
       ORDER BY e.last_name, e.first_name`,
     [employeeId],
   )
-  return r.rows.map((x) => ({ id: x.id, name: fullName(x), visible: x.visible !== false }))
+  return r.rows.map((x) => ({ id: x.id, name: fullName(x), visible: x.visible === true }))
 }
 
 /** « 3 salarié(s) actif(s) : A, B, C, et 2 hors de votre périmètre ». */

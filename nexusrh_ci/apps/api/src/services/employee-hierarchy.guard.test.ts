@@ -29,7 +29,7 @@ function fakeDb(rows: Row[]): HierarchyQueryable {
         return { rows: (apex ? [apex] : []) as R[] }
       }
       if (sql.includes('e.manager_id = $1')) {
-        return { rows: rows.filter((r) => r.manager_id === params[0] && r.is_active && !r.deleted_at) as R[] }
+        return { rows: rows.filter((r) => r.manager_id === params[0] && r.is_active && !r.deleted_at).map((r) => ({ ...r, visible: true })) as R[] }
       }
       if (sql.includes('e.id = $1')) {
         return { rows: rows.filter((r) => r.id === params[0] && r.is_active && !r.deleted_at) as R[] }
@@ -123,7 +123,7 @@ describe('archivage / sortie d\'un responsable', () => {
       },
     }
     const v = await checkCanDeactivate(db, 't', 'daf', 'e.site = abj')
-    expect(seen[0]).toContain('(e.site = abj) AS visible')
+    expect(seen[0]).toContain('COALESCE((e.site = abj), false) AS visible')
     expect(v.ok).toBe(false)
     if (v.ok) return
     expect(v.status).toBe(409)
@@ -132,6 +132,23 @@ describe('archivage / sortie d\'un responsable', () => {
     expect(v.error).toContain('3 salarié(s) actif(s) : A X, et 2 hors de votre périmètre')
     expect(v.error).not.toContain('B X')
     expect(v.error).not.toContain('C X')
+  })
+
+  it('prédicat NULL (salarié sans filiale face à un raf_site) : compté hors périmètre, jamais nommé', async () => {
+    const db: HierarchyQueryable = {
+      query: async <R,>() => ({ rows: [
+        { id: 'v', first_name: 'Awa', last_name: 'K', visible: true },
+        { id: 'n', first_name: 'Sansfiliale', last_name: 'Z', visible: null },
+        { id: 'u', first_name: 'Sanschamp', last_name: 'Y' },
+      ] as R[] }),
+    }
+    const v = await checkCanDeactivate(db, 't', 'raf', `e.legal_entity_id = 'le-bke'`)
+    if (v.ok) throw new Error('attendu : refus')
+    expect(v.employees).toEqual([{ id: 'v', name: 'Awa K' }])
+    expect(v.hiddenCount).toBe(2)
+    expect(v.error).toContain('Awa K, et 2 hors de votre périmètre')
+    expect(v.error).not.toContain('Sansfiliale')
+    expect(v.error).not.toContain('Sanschamp')
   })
 
   it('tous hors périmètre : aucun nom, seulement le compte', async () => {

@@ -68,7 +68,8 @@ describe('DELETE /employees/:id — responsable avec équipe, appelant à périm
         return { rows: [
           { id: IN, first_name: 'Awa', last_name: 'Koné', visible: true },
           { id: OUT1, first_name: 'Koffi', last_name: 'Yao', visible: false },
-          { id: OUT2, first_name: 'Paul', last_name: 'Aka', visible: false },
+          // Sans filiale : le prédicat de périmètre vaut NULL → hors périmètre.
+          { id: OUT2, first_name: 'Paul', last_name: 'Aka', visible: null },
         ] }
       }
       return { rows: [] }
@@ -80,7 +81,7 @@ describe('DELETE /employees/:id — responsable avec équipe, appelant à périm
     const res = await app.inject({ method: 'DELETE', url: `/employees/${EMP}`, headers: { authorization: `Bearer ${token}` } })
     expect(res.statusCode).toBe(409)
     // Le blocage porte sur l'équipe COMPLÈTE : le périmètre ne filtre que l'affichage.
-    expect(teamSql[0]).toContain(`(${SCOPE}) AS visible`)
+    expect(teamSql[0]).toContain(`COALESCE((${SCOPE}), false) AS visible`)
     expect(teamSql[0]).not.toContain(`AND ${SCOPE}`)
     const body = JSON.parse(res.body) as { code: string; error: string; employees: Array<{ id: string; name: string }>; hiddenCount: number }
     expect(body.code).toBe('HAS_ACTIVE_SUBORDINATES')

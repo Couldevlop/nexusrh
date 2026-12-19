@@ -257,7 +257,7 @@ describe('Pas de salarié sans hiérarchie (routes)', () => {
   it('DELETE /employees/:id d\'un responsable avec subordonnés actifs → 409 avec la liste, rien n\'est archivé', async () => {
     queryMock.mockImplementation(async (sql: string) => {
       if (sql.includes('SELECT first_name, last_name, employee_number')) return { rows: [{ first_name: 'Chef', last_name: 'Dépôt', employee_number: 'M1' }] }
-      if (sql.includes('e.manager_id = $1')) return { rows: [{ id: SUB, first_name: 'Koffi', last_name: 'Yao' }] }
+      if (sql.includes('e.manager_id = $1')) return { rows: [{ id: SUB, first_name: 'Koffi', last_name: 'Yao', visible: true }] }
       return { rows: [] }
     })
     const res = await app.inject({
