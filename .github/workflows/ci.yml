@@ -51,6 +51,12 @@ jobs:
 
     - run: pnpm install --frozen-lockfile
     - run: pnpm run typecheck
+    # Lint BLOQUANT, placé APRÈS typecheck : `turbo run typecheck` construit
+    # `@nexusrhci/shared` (`dependsOn: ^build`), et l'analyse typée a besoin de
+    # ses `.d.ts`. Sans `packages/shared/dist`, les types importés retombent
+    # sur `any`/erreur et le lint rend des faux constats
+    # (no-redundant-type-constituents : 28 au lieu de 20, mesuré le 19/12/2026).
+    - run: pnpm run lint
     - run: pnpm run test
 
   security-scan:

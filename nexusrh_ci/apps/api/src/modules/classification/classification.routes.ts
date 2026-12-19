@@ -181,7 +181,7 @@ const classificationRoutes: FastifyPluginAsync = async (fastify) => {
       const { categoryKey, level } = request.query as { categoryKey?: string; level?: string }
 
       let lvl: number | null = level ? Number(level) : null
-      let resolvedCategory: string | null = categoryKey ?? null
+      const resolvedCategory: string | null = categoryKey ?? null
       if (categoryKey) {
         const c = await rawPool.query<{ level: number }>(
           `SELECT level FROM "${schema}".data_classification_categories WHERE category_key = $1 LIMIT 1`, [categoryKey],

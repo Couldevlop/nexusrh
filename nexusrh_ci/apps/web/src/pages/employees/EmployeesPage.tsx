@@ -50,6 +50,15 @@ function useManagerOptions() {
   })
   return data?.data ?? []
 }
+/**
+ * Pas de salarié sans hiérarchie : seul le sommet (premier salarié, typiquement
+ * le DG) est créé sans responsable. La fiche technique « Administrateur RH »
+ * d'un compte admin ne compte pas (même règle que l'API).
+ */
+const ADMIN_EMPLOYEE_JOB_TITLE = 'Administrateur RH'
+function managerRequiredFor(options: ManagerOption[]): boolean {
+  return options.some((m) => m.job_title !== ADMIN_EMPLOYEE_JOB_TITLE)
+}
 const managerLabel = (m: ManagerOption) =>
   `${m.last_name} ${m.first_name}${m.job_title ? ` — ${m.job_title}` : ''}`
 
@@ -105,6 +114,10 @@ function CreateEmployeeModal({ onClose, onCreated }: {
     const salary = parseInt(form.baseSalary, 10)
     if (!Number.isFinite(salary) || salary <= 0) {
       setError(t('form.errors.salaryRequired'))
+      return
+    }
+    if (!form.managerId && managerRequiredFor(managerOptions)) {
+      setError(t('form.errors.managerRequired'))
       return
     }
     const customFields = Object.fromEntries(Object.entries(custom).filter(([, v]) => v !== ''))
@@ -207,11 +220,14 @@ function CreateEmployeeModal({ onClose, onCreated }: {
                   <option value="">—</option>
                   {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </select></div>
-              <div><label className={labelCls}>{t('form.fields.manager')}</label>
-                <select className={inputCls} value={form.managerId} onChange={set('managerId')}>
-                  <option value="">{t('form.noManager')}</option>
+              <div><label className={labelCls} htmlFor="create-employee-manager">
+                  {t('form.fields.manager')}{managerRequiredFor(managerOptions) ? ' *' : ''}</label>
+                <select id="create-employee-manager" className={inputCls} value={form.managerId} onChange={set('managerId')}
+                  aria-required={managerRequiredFor(managerOptions)}>
+                  <option value="">{managerRequiredFor(managerOptions) ? t('form.chooseManager') : t('form.apexOption')}</option>
                   {managerOptions.map(m => <option key={m.id} value={m.id}>{managerLabel(m)}</option>)}
-                </select></div>
+                </select>
+                <p className="mt-1 text-[11px] text-muted-foreground">{t('form.managerHelp')}</p></div>
               {hasSubsidiaries && legalEntities.length > 0 && (
                 <div><label className={labelCls}>{t('form.fields.legalEntity', 'Filiale')}</label>
                   <select className={inputCls} value={form.legalEntityId} onChange={set('legalEntityId')}>
@@ -408,7 +424,7 @@ function DeleteModal({
                   <li key={a.type} className="flex items-center justify-between gap-3">
                     <span className="text-sm text-amber-700">{a.label}</span>
                     <button
-                      onClick={() => { onClose(); navigate(a.path) }}
+                      onClick={() => { onClose(); void navigate(a.path) }}
                       className="flex items-center gap-1 text-xs font-medium text-primary hover:underline shrink-0"
                     >
                       {tCommon('actions.view')} <ExternalLink className="h-3 w-3" />
@@ -636,7 +652,7 @@ function EditEmployeeModal({ employeeId, onClose, onSaved }: {
                   </select></div>
                 <div><label className={labelCls}>{t('form.fields.manager')}</label>
                   <select className={inputCls} value={val('managerId', emp.manager_id)} onChange={set('managerId')}>
-                    <option value="">{t('form.noManager')}</option>
+                    <option value="">{t('form.apexOption')}</option>
                     {managerOptions.map(m => <option key={m.id} value={m.id}>{managerLabel(m)}</option>)}
                   </select></div>
                 {hasSubsidiaries && legalEntities.length > 0 && (

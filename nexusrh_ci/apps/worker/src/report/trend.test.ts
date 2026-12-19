@@ -32,8 +32,8 @@ describe('collectTrend', () => {
     // un rejet arrivant après un appel déjà résolu sur le même mock refait
     // surface hors du test, alors même que le `catch` de `collectTrend`
     // s'exécute correctement (voir task-8-report.md).
-    queryMock.mockImplementation((sql?: unknown) => {
-      const texte = String(sql ?? '')
+    queryMock.mockImplementation((sql?: string) => {
+      const texte = sql ?? ''
       if (texte.includes('employees') || texte.includes('audit_log')) {
         return Promise.reject(Object.assign(new Error('absente'), { code: '42P01' }))
       }

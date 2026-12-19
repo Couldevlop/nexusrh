@@ -191,9 +191,9 @@ export async function searchArticlesFromDb(params: {
 }): Promise<SearchResult> {
   const { q, source, livre, countryCode, from = 0, size = 10 } = params
   const conditions = [eq(legalArticles.isActive, true), eq(legalArticles.accessLevel, 'public')]
-  if (source)      conditions.push(eq(legalArticles.source as any, source))
-  if (livre)       conditions.push(eq(legalArticles.livre as any, livre))
-  if (countryCode) conditions.push(eq(legalArticles.countryCode as any, countryCode))
+  if (source)      conditions.push(eq(legalArticles.source, source))
+  if (livre)       conditions.push(eq(legalArticles.livre, livre))
+  if (countryCode) conditions.push(eq(legalArticles.countryCode, countryCode))
 
   const all = await droitCiDb.select().from(legalArticles).where(and(...conditions))
   const isBrowse = !q || q === '*'

@@ -3,6 +3,7 @@ import { onboardingTableStatements } from './onboarding-tables.js'
 import { classificationTableStatements } from './classification-defaults.js'
 import { payrollReminderTableStatements } from './payroll-reminders.js'
 import { disaPerEntityStatements } from './disa-records.js'
+import { cnpsDeclarationStatements } from './cnps-declarations.js'
 import { employeeDocumentsTableStatements } from './employee-documents.js'
 import { contractProposalsTableStatements } from './contract-proposals.js'
 import { applicationPrivacyStatements } from './application-privacy.js'
@@ -197,6 +198,9 @@ export async function createPlatformSchema(): Promise<void> {
   // tenants sont créés avec employee_contract_access = true (tenant-provisioning).
   await pool.query(`ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS employee_contract_access boolean NOT NULL DEFAULT false`)
   await pool.query(`ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS manager_contract_upload boolean NOT NULL DEFAULT false`)
+  // Date d'affiliation de l'employeur à la CNPS (RNS EN-GDAV-06) : NULL = non
+  // renseignée, imprimée vide (jamais la date de création du tenant).
+  await pool.query(`ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS cnps_affiliation_date date`)
   // Seuil d'anonymat des enquêtes climat (NULL = défaut applicatif, cf. climate.service).
   await pool.query(`ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS climate_min_responses int CHECK (climate_min_responses IS NULL OR climate_min_responses BETWEEN 2 AND 100)`)
   // Génération de PROPOSITION de contrat au recrutement (admin tenant, opt-in).
@@ -363,6 +367,8 @@ export async function createPlatformSchema(): Promise<void> {
   // du repli sur la clé générale du super_admin). false = ce tenant n'a accès à
   // l'IA QUE s'il configure sa propre clé. Priorité : clé tenant > clé plateforme.
   await pool.query(`ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS ai_platform_key_enabled boolean NOT NULL DEFAULT true`)
+  // Double validation des paiements (défaut actif) — services/payment-release.service.ts.
+  await pool.query(`ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS payment_dual_approval boolean NOT NULL DEFAULT true`)
 
   // Bulletin de paie personnalisable par tenant (logo, colonnes, couleur, sections).
   await pool.query(`ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS payslip_config jsonb NOT NULL DEFAULT '{}'`)
@@ -1357,6 +1363,8 @@ export async function provisionTenantSchema(schemaName: string): Promise<void> {
   await q(`CREATE INDEX IF NOT EXISTS "${schemaName}_disa_records_le_idx" ON ${s}.disa_records(legal_entity_id)`)
   // DISA par filiale : UNIQUE(year) → (year, legal_entity_id) + FK legal_entities.
   for (const stmt of disaPerEntityStatements(schemaName)) await q(stmt)
+  // Déclarations CNPS : purge du NNI en clair, cycle de vie DISA, cumuls mensuels.
+  for (const stmt of cnpsDeclarationStatements(schemaName)) await q(stmt)
 
   // ── Workflow paie centralisé multi-sites (Palier 3) ──────────────────────────
   // Étend pay_periods pour supporter le cycle draft_central → sent_to_sites →

@@ -3,7 +3,20 @@
 export const maintenanceCache = {
   value: false,
   expiresAt: 0,
-  invalidate() { this.value = false; this.expiresAt = 0 },
+  /** Incrémentée à chaque invalidation : date les lectures en cours. */
+  generation: 0,
+  invalidate() { this.value = false; this.expiresAt = 0; this.generation++ },
+  /**
+   * Enregistre le résultat d'une lecture commencée à `generation`. Ignoré si
+   * une invalidation est survenue PENDANT la lecture : sans cette garde, une
+   * requête lancée juste avant la bascule du mode maintenance réécrivait
+   * l'ancienne valeur pour 30 s, et la bascule semblait sans effet.
+   */
+  store(generation: number, value: boolean) {
+    if (generation !== this.generation) return
+    this.value = value
+    this.expiresAt = Date.now() + 30_000
+  },
 }
 
 /**

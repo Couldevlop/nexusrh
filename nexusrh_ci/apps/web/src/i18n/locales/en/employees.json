@@ -28,7 +28,6 @@
       "familySituation": "Family situation",
       "familySituationHint": "(sets the number of ITS shares and the family-charges tax reduction)"
     },
-    "noManager": "— None —",
     "fields": {
       "firstName": "First name *",
       "lastName": "Last name *",
@@ -98,7 +97,8 @@
       "salaryBelowSmig": "The gross salary must be ≥ {{smig}} (minimum wage).",
       "createGeneric": "Error while creating",
       "salaryRequired": "Enter a base salary.",
-      "bankNameRequired": "Bank transfer requires the bank name."
+      "bankNameRequired": "Bank transfer requires the bank name.",
+      "managerRequired": "Choose the line manager. Only the top of the hierarchy (the CEO) can have no manager; create the top positions first (CEO, directors)."
     },
     "submit": "Create employee",
     "submitting": "Creating...",
@@ -124,7 +124,10 @@
       "outOfGridOption": "{{value}} (not in grid)",
       "outOfGrid": "Category not in the tenant's grid: kept as is, with no category minimum and no seniority bonus on minimum. Pick a category from the grid to link it.",
       "belowMinimum": "Base salary below the category minimum ({{minimum}} {{currency}} for these working hours)."
-    }
+    },
+    "chooseManager": "— Choose the line manager —",
+    "apexOption": "None — top of the hierarchy (CEO)",
+    "managerHelp": "Required: create the top of the hierarchy first (CEO, directors), then attach each employee to their manager."
   },
   "edit": {
     "title": "Edit employee",

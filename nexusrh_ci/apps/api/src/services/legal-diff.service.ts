@@ -106,7 +106,8 @@ export async function analyzeLegalDiff(
   const msg = await client.messages.create({
     model:       config.ai.model,
     max_tokens:  2048,
-    temperature: 0.1,  // factualité maximale pour l'analyse légale
+    // Pas de `temperature` : refusée en 400 par Claude 4.7 et suivants (claude-models.ts).
+    // La factualité est demandée dans le prompt.
     messages:    [{ role: 'user', content: buildPrompt(currentText, proposedText, context) }],
   })
   const textBlock = msg.content.find(b => b.type === 'text')

@@ -14,7 +14,7 @@ import ExcelJS from 'exceljs'
 import { calculatePayrollCI, type PayrollContext } from './payroll-engine-ci.js'
 import { CIV_2024 } from './legislation-packs.js'
 import {
-  aggregateDisa, buildDisaCsv, buildDisaXlsx, isDisaFormat, DISA_COLUMNS,
+  aggregateDisa, buildDisaCsv, buildDisaXlsx, isDisaFormat, DISA_COLUMNS, collectDisa, DISA_SLIPS_PAGE_SQL, employmentPeriod,
   type DisaSlipInput, type DisaRow,
 } from './disa-export.js'
 
@@ -189,6 +189,53 @@ describe('DISA — périodes non clôturées', () => {
     expect(r.rows[0]?.duree_travaillee).toBe(1)
     expect(r.rows[0]?.salaire_brut_annuel).toBe(2_000_000)
     expect(r.unclosed.periods).toBe(1)
+  })
+})
+
+describe('DISA — lecture par pages (P1-7 : plus de plafond d\'effectif)', () => {
+  // Double de la base : trie (salarié, bulletin) et applique le curseur keyset
+  // exactement comme la requête, pour prouver que la pagination ne perd ni ne
+  // double aucun bulletin, même quand un salarié est coupé entre deux pages.
+  const all = buildSlips().map((s, i) => ({ ...s, slip_id: `s${String(i).padStart(4, '0')}` }))
+  const sorted = [...all].sort((a, b) =>
+    a.employee_id.localeCompare(b.employee_id) || a.slip_id.localeCompare(b.slip_id))
+  const pager = (calls: unknown[][]) => async (_sql: string, params: unknown[]) => {
+    calls.push(params)
+    const [, curEmp, curSlip, limit] = params as [string[], string | null, string | null, number]
+    const after = sorted.filter((r) => curEmp === null
+      || r.employee_id > curEmp || (r.employee_id === curEmp && r.slip_id > (curSlip ?? '')))
+    return { rows: after.slice(0, limit) }
+  }
+
+  it.each([1, 3, 7, 1000])('taille de page %i : résultat identique à l\'agrégation en un lot', async (size) => {
+    const calls: unknown[][] = []
+    const paged = await collectDisa(pager(calls), 'tenant_x', { months: range(1, 12).map(m) },
+      CIV_2024, AT_RATE, YEAR, size)
+    expect(paged).toEqual(result)
+    expect(calls.length).toBe(Math.floor(sorted.length / size) + 1)
+  })
+
+  it('requête de page : tri stable, curseur keyset et filiale en $2', () => {
+    const sql = DISA_SLIPS_PAGE_SQL('tenant_x', true, 'e.is_active')
+    expect(sql).toContain('ps.legal_entity_id = $2')
+    expect(sql).toContain('AND e.is_active')
+    expect(sql).toContain('($3::uuid IS NULL OR (ps.employee_id, ps.id) > ($3::uuid, $4::uuid))')
+    expect(sql).toContain('ORDER BY ps.employee_id, ps.id')
+    expect(sql).toContain('LIMIT $5')
+  })
+})
+
+describe('employmentPeriod — période d\'emploi dans l\'exercice (RNS)', () => {
+  it.each([
+    [null, null, '01/01/2025', '31/12/2025'],
+    ['2019-02-01', null, '01/01/2025', '31/12/2025'],
+    ['2025-06-15', null, '15/06/2025', '31/12/2025'],
+    ['2018-04-01', '2025-09-30', '01/01/2025', '30/09/2025'],
+    ['2025-03-01', '2025-03-31', '01/03/2025', '31/03/2025'],
+    ['2026-01-05', null, '', ''],
+    ['2010-01-01', '2024-12-31', '', ''],
+  ])('embauche %s, départ %s → du %s au %s', (hire, exit, from, to) => {
+    expect(employmentPeriod(2025, hire, exit)).toEqual({ from, to })
   })
 })
 

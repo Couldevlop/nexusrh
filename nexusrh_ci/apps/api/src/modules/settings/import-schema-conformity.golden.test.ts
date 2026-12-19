@@ -26,6 +26,17 @@ import Fastify, { type FastifyInstance } from 'fastify'
 vi.hoisted(() => { process.env.ENCRYPTION_KEY = 'a1b2c3d4'.repeat(8) })
 
 const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }))
+// Règle « pas de salarié sans hiérarchie » : neutralisée ici (testée dans
+// services/employee-hierarchy.guard.test.ts) pour ne pas décaler les mocks SQL.
+vi.mock('../../services/employee-hierarchy.guard.js', async (orig) => ({
+  ...(await orig<typeof import('../../services/employee-hierarchy.guard.js')>()),
+  checkNewEmployeeManager: vi.fn().mockResolvedValue({ ok: true }),
+  checkManagerChange: vi.fn().mockResolvedValue({ ok: true }),
+  checkCanDeactivate: vi.fn().mockResolvedValue({ ok: true }),
+  activeSubordinates: vi.fn().mockResolvedValue([]),
+  findApex: vi.fn().mockResolvedValue(null),
+}))
+
 vi.mock('pg', () => ({
   Pool: vi.fn(function () { return ({
     query: queryMock,
@@ -157,8 +168,8 @@ function writtenColumns(): Map<string, Set<string>> {
 const IMPORTS: ReadonlyArray<{ type: string; headers: string[]; row: string[] }> = [
   {
     type: 'employees',
-    headers: ['prenom','nom','email','date_naissance','telephone','poste','departement','date_embauche','salaire_brut','type_contrat','statut','sexe','numero_cnps','ville','matricule','heures_hebdo','categorie','iban','banque'],
-    row: ['Kouamé','Konan','k.konan@entreprise.ci','1985-03-15','+225 07 12 34 56','Développeur','Engineering','2022-01-10','450000','CDI','active','M','CI-123456','Abidjan','MAT00101','40','C5','CI05 0000 1234','SGBCI'],
+    headers: ['prenom','nom','email','date_naissance','telephone','poste','departement','date_embauche','salaire_brut','type_contrat','statut','sexe','numero_cnps','ville','matricule','heures_hebdo','categorie','iban','banque','email_responsable'],
+    row: ['Kouamé','Konan','k.konan@entreprise.ci','1985-03-15','+225 07 12 34 56','Développeur','Engineering','2022-01-10','450000','CDI','active','M','CI-123456','Abidjan','MAT00101','40','C5','CI05 0000 1234','SGBCI',''],
   },
   {
     type: 'departments',

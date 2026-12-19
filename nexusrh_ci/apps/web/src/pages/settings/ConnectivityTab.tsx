@@ -60,7 +60,11 @@ function SecretBox({ value, onClose }: { value: string; onClose: () => void }) {
       <p className="mb-2 font-medium text-amber-800">{t('connectivity.secretBox.warning')}</p>
       <div className="flex items-center gap-2">
         <code className="flex-1 break-all rounded bg-white px-2 py-1 text-xs">{value}</code>
-        <button onClick={() => { navigator.clipboard.writeText(value); setCopied(true) }}
+        <button onClick={() => {
+          // « Copié » seulement si l’écriture a réussi : le presse-papiers peut être
+          // refusé (contexte non sécurisé, permission). Le secret reste affiché.
+          navigator.clipboard.writeText(value).then(() => setCopied(true), () => setCopied(false))
+        }}
           className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-2 py-1 text-xs text-white">
           <Copy className="h-3 w-3" /> {copied ? t('connectivity.secretBox.copied') : t('connectivity.secretBox.copy')}
         </button>
@@ -85,7 +89,7 @@ function WebhooksSection() {
 
   const create = useMutation({
     mutationFn: () => api.post('/integrations/webhooks', form).then(r => r.data),
-    onSuccess: (res: { secret: string }) => { setSecret(res.secret); setError(null); setForm({ name: '', target_url: '', events: [] }); setShow(false); qc.invalidateQueries({ queryKey: ['int-webhooks'] }) },
+    onSuccess: (res: { secret: string }) => { setSecret(res.secret); setError(null); setForm({ name: '', target_url: '', events: [] }); setShow(false); void qc.invalidateQueries({ queryKey: ['int-webhooks'] }) },
     onError: (e: unknown) => setError((e as { response?: { data?: { error?: string } } }).response?.data?.error ?? t('connectivity.defaultError')),
   })
   const del = useMutation({ mutationFn: (id: string) => api.delete(`/integrations/webhooks/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['int-webhooks'] }) })
@@ -165,7 +169,7 @@ function ApiKeysSection() {
 
   const create = useMutation({
     mutationFn: () => api.post('/integrations/api-keys', form).then(r => r.data),
-    onSuccess: (res: { apiKey: string }) => { setApiKey(res.apiKey); setError(null); setForm({ name: '', scopes: [] }); setShow(false); qc.invalidateQueries({ queryKey: ['int-apikeys'] }) },
+    onSuccess: (res: { apiKey: string }) => { setApiKey(res.apiKey); setError(null); setForm({ name: '', scopes: [] }); setShow(false); void qc.invalidateQueries({ queryKey: ['int-apikeys'] }) },
     onError: (e: unknown) => setError((e as { response?: { data?: { error?: string } } }).response?.data?.error ?? t('connectivity.defaultError')),
   })
   const del = useMutation({ mutationFn: (id: string) => api.delete(`/integrations/api-keys/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['int-apikeys'] }) })
@@ -242,7 +246,7 @@ function ConnectorsSection() {
   const { data, isLoading } = useQuery<{ data: Connector[] }>({ queryKey: ['int-connectors'], queryFn: () => api.get('/integrations/connectors').then(r => r.data) })
   const create = useMutation({
     mutationFn: () => api.post('/integrations/connectors', { ...form, auth_secret: form.auth_secret || undefined, auth_header_name: form.auth_header_name || undefined }).then(r => r.data),
-    onSuccess: () => { setError(null); setForm({ name: '', base_url: '', auth_type: 'none', auth_secret: '', auth_header_name: '' }); setShow(false); qc.invalidateQueries({ queryKey: ['int-connectors'] }) },
+    onSuccess: () => { setError(null); setForm({ name: '', base_url: '', auth_type: 'none', auth_secret: '', auth_header_name: '' }); setShow(false); void qc.invalidateQueries({ queryKey: ['int-connectors'] }) },
     onError: (e: unknown) => setError((e as { response?: { data?: { error?: string } } }).response?.data?.error ?? t('connectivity.defaultError')),
   })
   const del = useMutation({ mutationFn: (id: string) => api.delete(`/integrations/connectors/${id}`), onSuccess: () => qc.invalidateQueries({ queryKey: ['int-connectors'] }) })

@@ -5,6 +5,7 @@
  * tenant puis vérifie le résultat. L'équivalence avec l'accès d'aujourd'hui,
  * route par route, est vérifiée par modules/habilitations/takeover-fidelity.test.ts.
  */
+import { scalarText } from '../utils/scalar-text.js'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 interface Ent { id: string; name: string; active: boolean; head: boolean; raf: string | null }
@@ -71,7 +72,7 @@ const { st, query, connect } = vi.hoisted(() => {
     if (sql.includes('le.is_active = true AND le.is_head_office = false')) {
       for (const e of st.entities.filter((x) => x.active && !x.head)) {
         if (!st.subgroups.some((s) => s.entityId === e.id)) {
-          st.subgroups.push({ id: `sg${++n}`, name: `${p[1]}${e.name}`, kind: 'entity', entityId: e.id, ceiling: [] })
+          st.subgroups.push({ id: `sg${++n}`, name: `${scalarText(p[1])}${e.name}`, kind: 'entity', entityId: e.id, ceiling: [] })
         }
       }
       return { rows: [], rowCount: 0 }
@@ -79,7 +80,7 @@ const { st, query, connect } = vi.hoisted(() => {
     if (sql.includes('WHERE le.id = $2::uuid')) {
       const e = st.entities.find((x) => x.id === p[1])
       if (e && !st.subgroups.some((s) => s.entityId === e.id)) {
-        st.subgroups.push({ id: `sg${++n}`, name: `${p[2]}${e.name}`, kind: 'entity', entityId: e.id, ceiling: [] })
+        st.subgroups.push({ id: `sg${++n}`, name: `${scalarText(p[2])}${e.name}`, kind: 'entity', entityId: e.id, ceiling: [] })
       }
       return { rows: [], rowCount: 1 }
     }

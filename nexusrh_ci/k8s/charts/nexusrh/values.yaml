@@ -119,7 +119,12 @@ api:
   # séparés par des virgules). Vide = le service lucie-7b du namespace, seul
   # hôte interne joignable par défaut. Voir AI_LOCAL_ALLOWED_HOSTS dans
   # templates/configmap.yaml pour le pourquoi (OWASP A10).
-  aiLocalAllowedHosts: ""
+  # Production (19/12/2026) : le modèle local est servi par l'Ollama partagé de
+  # l'hôte (même Lucie-7B Q4_K_M que MaturIA), via le Service sans sélecteur
+  # `ollama` du namespace (k8s/cluster/ollama-service.yaml → 10.42.0.1:11434).
+  # Le pod lucie-7b est conservé à 0 réplique pour le retour arrière : son hôte
+  # reste autorisé.
+  aiLocalAllowedHosts: "ollama.nexusrh-ci.svc.cluster.local:11434,lucie-7b.nexusrh-ci.svc.cluster.local:8000"
   # Hôte clamd pour l'analyse antivirale des fichiers déposés (ex.
   # "clamav.nexusrh-ci.svc.cluster.local"). Vide = aucune analyse.
   clamavHost: ""
@@ -163,7 +168,7 @@ api:
     FEATURE_OHADA_CONTRACTS: "true"
     FEATURE_MULTI_SITES: "false"
     FEATURE_OFFLINE_PWA: "true"
-    AI_MODEL: claude-sonnet-4-20250514
+    AI_MODEL: claude-sonnet-5-5
     AI_MAX_TOKENS: "4096"
     AI_TEMPERATURE: "0.3"
     # Fournisseur IA plateforme par défaut (repli quand le tenant n'a pas sa

@@ -1,3 +1,4 @@
+import { scalarText } from '../utils/scalar-text.js'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // ENCRYPTION_KEY (64 hex) AVANT les imports — crypto.ts la lit au chargement.
@@ -30,7 +31,7 @@ function mockDb(opts: {
   settingsError?: boolean
 } = {}) {
   queryMock.mockImplementation((...args: unknown[]) => {
-    const sql = String(args[0] ?? '')
+    const sql = scalarText(args[0] ?? '')
     if (sql.includes('ai_platform_key_enabled')) {
       return Promise.resolve({
         rows: opts.flagEnabled === undefined ? [] : [{ ai_platform_key_enabled: opts.flagEnabled }],

@@ -230,7 +230,7 @@ async function callLLM(prompt: string, chosen: { provider: 'claude' | 'mistral';
     const msg = await client.messages.create({
       model: chosen.model,
       max_tokens: maxTokens,
-      temperature: 0.4,
+      // Pas de `temperature` : refusée en 400 par Claude 4.7 et suivants (claude-models.ts).
       messages: [{ role: 'user', content: prompt }],
     })
     const block = msg.content.find((b) => b.type === 'text')

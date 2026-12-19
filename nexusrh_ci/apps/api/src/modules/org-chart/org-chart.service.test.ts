@@ -105,7 +105,8 @@ describe('layoutForest', () => {
     const roots = buildDepartmentTree(DEPTS, EMPS)
     const layout = layoutForest<DeptNode>(roots, deptLines)
     expect(layout.nodes).toHaveLength(4) // 4 services
-    expect(layout.edges).toHaveLength(3) // dir→expl, dir→maint, expl→ligne
+    // Une branche (drop) par lien parent→enfant : dir→expl, dir→maint, expl→ligne
+    expect(layout.edges.filter((e) => e.kind === 'drop')).toHaveLength(3)
     expect(layout.width).toBeGreaterThan(0)
     expect(layout.height).toBeGreaterThan(0)
   })

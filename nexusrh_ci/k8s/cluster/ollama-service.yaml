@@ -1,0 +1,40 @@
+# Modèle IA local de NexusRH : l'Ollama partagé de l'hôte (service systemd,
+# écoute sur la passerelle des pods 10.42.0.1:11434, jamais sur l'IP publique).
+# Même schéma que les namespaces maturia et qualitos-preprod.
+#
+# Appliqué à la main (hors chart Helm) :
+#   kubectl apply -f k8s/cluster/ollama-service.yaml
+# Puis, dans l'écran IA du super_admin (platform.platform_settings) :
+#   ai_local_api_url = http://ollama.nexusrh-ci.svc.cluster.local:11434/v1
+#   ai_local_model   = hf.co/OpenLLM-France/Lucie-7B-Instruct-v1.1-gguf:Q4_K_M
+# L'hôte doit figurer dans api.aiLocalAllowedHosts (values.yaml), sinon la
+# garde SSRF refuse l'adresse.
+#
+# Retour arrière : ai_local_api_url = http://lucie-7b.nexusrh-ci.svc.cluster.local:8000/v1,
+# ai_local_model = lucie-7b, puis `kubectl -n nexusrh-ci scale deploy/lucie-7b --replicas=1`.
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+  namespace: nexusrh-ci
+  labels:
+    app.kubernetes.io/part-of: nexusrh
+spec:
+  ports:
+    - name: http
+      port: 11434
+      protocol: TCP
+      targetPort: 11434
+---
+apiVersion: v1
+kind: Endpoints
+metadata:
+  name: ollama
+  namespace: nexusrh-ci
+subsets:
+  - addresses:
+      - ip: 10.42.0.1
+    ports:
+      - name: http
+        port: 11434
+        protocol: TCP

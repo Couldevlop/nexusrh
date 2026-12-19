@@ -76,7 +76,7 @@ export async function loadPayslipMentions(
   // 2. Temps de travail : base 30 jours moins les absences approuvées NON
   //    rémunérées (ou impactant le salaire) chevauchant la période.
   if (bounds) {
-    let unpaidDays = 0
+    let unpaidDays: number
     try {
       const r = await db.query<{ d: unknown }>(
         `SELECT COALESCE(SUM(LEAST(a.end_date, $3::date) - GREATEST(a.start_date, $2::date) + 1), 0) AS d

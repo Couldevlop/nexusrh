@@ -17,6 +17,7 @@
  */
 import { Pool } from 'pg'
 import bcrypt from 'bcryptjs'
+import { applySeedHierarchy } from './seed-hierarchy.js'
 import { config } from '../config.js'
 import {
   createPlatformSchema, createDroitCiSchema, provisionTenantSchema,
@@ -160,13 +161,13 @@ async function main() {
          gender, nationality, nni, cnps_number,
          department_id, job_title, job_level, contract_type,
          hire_date, base_salary, currency, city,
-         marital_status, children_count, is_active)
+         marital_status, children_count, is_active, manager_id)
       VALUES
         ($1, $2, $3, $4, $5, $6,
          $7, 'Ivoirienne', $8, $9,
          $10, $11, $12, 'cdi',
          $13, $14, 'XOF', 'Abidjan',
-         $15, $16, true)
+         $15, $16, true, $17)
       RETURNING id
     `, [
       userId,
@@ -180,9 +181,13 @@ async function main() {
       e.jobTitle, e.jobLevel,
       hireDate, e.baseSalary,
       e.maritalStatus, e.childrenCount,
+      // Sommet (la DG, 1re ligne) créé en premier ; les autres lui sont rattachés.
+      employeeIds.values().next().value ?? null,
     ])
     employeeIds.set(e.email, r.rows[0]!.id)
   }
+  // Responsables des services + rattachements (un sommet, aucun orphelin).
+  await applySeedHierarchy(pool, TENANT_SCHEMA)
   console.log(`[4] ${PME_EMPLOYEES.length} employés créés (3 cadres + 1 maîtrise + 1 ouvrier)`)
 
   // ── Période de paie déc. 2024 ────────────────────────────────────────────────

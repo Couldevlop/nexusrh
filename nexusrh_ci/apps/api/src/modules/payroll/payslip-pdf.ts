@@ -13,7 +13,7 @@ import { shortCaisseLabel, shortImpotLabel } from '../../services/payslip-labels
 export interface PayslipPdfLine {
   code?:  string | null
   label:  string
-  type:   'earning' | 'deduction' | 'employee_contribution' | 'employer_contribution' | 'reimbursement' | string
+  type:   'earning' | 'deduction' | 'employee_contribution' | 'employer_contribution' | 'reimbursement' | (string & {})
   base?:  number | null
   amount: number
 }

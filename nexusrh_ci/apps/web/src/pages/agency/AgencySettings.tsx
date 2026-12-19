@@ -40,7 +40,7 @@ export default function AgencySettings() {
 
   const save = useMutation({
     mutationFn: () => api.patch('/agency/me', form).then((r) => r.data),
-    onSuccess: () => { setSaved(true); setError(null); qc.invalidateQueries({ queryKey: ['agency-me'] }); setTimeout(() => setSaved(false), 2500) },
+    onSuccess: () => { setSaved(true); setError(null); void qc.invalidateQueries({ queryKey: ['agency-me'] }); setTimeout(() => setSaved(false), 2500) },
     onError: (err: unknown) => {
       const ax = err as { response?: { data?: { error?: string } } }
       setError(ax.response?.data?.error ?? t('settings.saveError'))

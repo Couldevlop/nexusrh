@@ -70,7 +70,7 @@ describe('loadAiModels', () => {
   it('replie sur DEFAULT_MODELS si la requête échoue (catch)', async () => {
     queryMock.mockRejectedValueOnce(new Error('db down'))
     const rows = await loadAiModels()
-    expect(rows.some(r => r.id === 'default-claude-sonnet-4')).toBe(true)
+    expect(rows.some(r => r.id === 'default-claude' && r.model_id === 'claude-sonnet-5-5')).toBe(true)
   })
 
   it('sert le cache au 2e appel sans retoucher la DB (fresh)', async () => {

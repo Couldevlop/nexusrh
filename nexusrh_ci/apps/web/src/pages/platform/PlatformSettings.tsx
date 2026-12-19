@@ -713,7 +713,7 @@ export default function PlatformSettings() {
               </div>
               <div className="rounded-lg border border-border p-4">
                 <p className="text-sm font-medium mb-1">{t('settings.ai.modelTitle')}</p>
-                <code className="text-xs bg-muted px-2 py-1 rounded">claude-sonnet-4-20250514</code>
+                <code className="text-xs bg-muted px-2 py-1 rounded">claude-sonnet-5-5</code>
                 <p className="text-xs text-muted-foreground mt-2">
                   {t('settings.ai.modelNote')}
                 </p>
@@ -990,7 +990,7 @@ function ModelEditModal({ model, onClose, onSave, submitting }: {
               <label className="text-xs font-medium text-muted-foreground">{t('settings.sourcingIa.models.modal.modelId')}</label>
               <input value={form.model_id ?? ''} onChange={e => setForm(p => ({ ...p, model_id: e.target.value }))}
                 className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono"
-                placeholder="claude-sonnet-4-20250514" />
+                placeholder="claude-sonnet-5-5" />
             </div>
           </div>
           <div>

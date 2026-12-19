@@ -29,7 +29,7 @@ export function useActivateClientTenant() {
       const res = await api.post<{ token: string; tenantConfig: TenantConfig }>(
         '/agency/sessions/activate', { tenantId })
       activateTenant(res.data.token, res.data.tenantConfig)
-      navigate('/dashboard', { replace: true })
+      void navigate('/dashboard', { replace: true })
     } catch (err: unknown) {
       const ax = err as { response?: { data?: { error?: string } } }
       setError(ax.response?.data?.error ?? tt('tenantSwitcher.accessDenied'))

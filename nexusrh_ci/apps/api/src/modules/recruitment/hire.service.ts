@@ -37,12 +37,15 @@ import { ensureHireOnboarding, type HireOnboardingResult } from '../../services/
 import { actorUuid } from './stage-history.js'
 import { CONTRACT_PROPOSAL_CATEGORY, linkProposalsToEmployee } from './contract-proposal.service.js'
 import { CONTRACT_PROPOSAL_DOCUMENT_TITLE } from '../../db/contract-proposals.js'
+import { checkNewEmployeeManager } from '../../services/employee-hierarchy.guard.js'
 
 /** Valeurs saisies dans la modale « Créer la fiche employé » (toutes facultatives). */
 export interface HireOverrides {
   hireDate?: string
   departmentId?: string | null
   legalEntityId?: string | null
+  /** Responsable hiérarchique de la nouvelle fiche (obligatoire sauf sommet). */
+  managerId?: string | null
   baseSalary?: number
   contractType?: EmployeeContractType
   jobTitle?: string
@@ -354,6 +357,10 @@ export async function hireApplication(
       const customValues = custom.ok ? custom.values : {}
       if (!custom.ok) toComplete.push('customFields')
 
+      // Pas de salarié sans hiérarchie : responsable obligatoire sauf sommet.
+      const hier = await checkNewEmployeeManager(client, schema, overrides.managerId ?? null)
+      if (!hier.ok) throw new HireError(hier.status, hier.error, hier.code)
+
       const body: NewEmployee = {
         firstName: app.first_name,
         lastName: app.last_name,
@@ -361,6 +368,7 @@ export async function hireApplication(
         ...(app.phone ? { phone: app.phone.slice(0, 30) } : {}),
         ...(prefill.departmentId ? { departmentId: prefill.departmentId } : {}),
         ...(prefill.legalEntityId ? { legalEntityId: prefill.legalEntityId } : {}),
+        ...(overrides.managerId ? { managerId: overrides.managerId } : {}),
         ...(prefill.jobTitle ? { jobTitle: prefill.jobTitle.slice(0, 100) } : {}),
         // Libellé exact d'une catégorie de la grille du tenant → sa clé (comme la fiche salarié).
         ...(prefill.professionalCategory

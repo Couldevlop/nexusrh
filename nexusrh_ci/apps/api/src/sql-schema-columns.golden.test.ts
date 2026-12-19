@@ -12,7 +12,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
 const SRC = join(__dirname)
-const DDL_FILES = ['db/provisioning.ts', 'utils/schema-migrations.ts']
+const DDL_FILES = ['db/provisioning.ts', 'utils/schema-migrations.ts', 'db/cnps-declarations.ts']
 
 // Préfixe de table tenant tel qu'écrit dans le code : ${s}. ou "${schema}". etc.
 const TENANT = String.raw`"?\$\{\w+\}"?\.`

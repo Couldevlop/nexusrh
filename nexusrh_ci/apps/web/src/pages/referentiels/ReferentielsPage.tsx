@@ -244,7 +244,12 @@ export default function ReferentielsPage() {
     sanitizeExcerpt(hit.highlight?.texte?.[0] ?? hit.texte.slice(0, 200) + '…'), [])
 
   const toggle = (key: string) =>
-    setExpanded(p => { const n = new Set(p); n.has(key) ? n.delete(key) : n.add(key); return n })
+    setExpanded(p => {
+      const n = new Set(p)
+      if (n.has(key)) n.delete(key)
+      else n.add(key)
+      return n
+    })
 
   /* ── Sidebar content ── */
   const sidebar = (

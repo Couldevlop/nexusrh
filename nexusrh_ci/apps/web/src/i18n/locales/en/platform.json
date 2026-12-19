@@ -195,6 +195,12 @@
       "hintOn": "The tenant may use the platform's AI key by default. If it configures its own key, that key takes precedence.",
       "hintOff": "The tenant only gets AI if it configures its own key. No fallback to the platform AI key."
     },
+    "paymentDualApproval": {
+      "title": "Dual approval of payments",
+      "toggleLabel": "Require a second person to pay salaries",
+      "hintOn": "A Mobile Money payment or a bank transfer file submission must be executed by an admin or HR manager other than the person who initiated the payroll. The payroll period must be closed.",
+      "hintOff": "Single-admin client: the person who initiated the payroll may also pay it. The payroll period must still be closed."
+    },
     "actions": {
       "title": "Actions",
       "offlineTitle": "Tenant offline",

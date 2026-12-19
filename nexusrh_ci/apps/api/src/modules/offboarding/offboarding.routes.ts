@@ -38,6 +38,7 @@ import {
 import {
   DEPARTURE_REASON_KEY_RE, loadDepartureReasonCategories,
 } from '../../services/departure-reasons.service.js'
+import { checkCanDeactivate } from '../../services/employee-hierarchy.guard.js'
 
 const READ_ROLES = ['admin', 'hr_manager', 'hr_officer', 'readonly'] as const
 const WRITE_ROLES = ['admin', 'hr_manager', 'hr_officer'] as const
@@ -190,7 +191,7 @@ const offboardingRoutes: FastifyPluginAsync = async (fastify) => {
       const params: unknown[] = []
       let i = 1
       if (employeeId) { sql += ` AND o.employee_id = $${i++}`; params.push(employeeId) }
-      if (status)     { sql += ` AND o.status = $${i++}`; params.push(status) }
+      if (status)     { sql += ` AND o.status = $${i}`; params.push(status) }
       sql += ` ORDER BY o.departure_date DESC, o.created_at DESC`
       const res = await rawPool.query(sql, params)
       const maskCtx = await requestSensitiveCtx(request)
@@ -268,6 +269,17 @@ const offboardingRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(409).send({
           error: `Transition de statut interdite : ${cur.rows[0].status} → ${b.status}`, statusCode: 409,
         })
+      }
+      // La clôture archive le salarié : son équipe doit d'abord être réaffectée,
+      // sinon elle resterait rattachée à une fiche inactive (organigramme cassé).
+      if (b.status === 'closed') {
+        const deactivation = await checkCanDeactivate(rawPool, schema, cur.rows[0].employee_id, await requestHrScope(request, 'e'))
+        if (!deactivation.ok) {
+          return reply.status(deactivation.status).send({
+            error: deactivation.error, code: deactivation.code,
+            employees: deactivation.employees, hiddenCount: deactivation.hiddenCount,
+          })
+        }
       }
 
       const sets: string[] = []

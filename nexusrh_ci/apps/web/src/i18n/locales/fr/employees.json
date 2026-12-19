@@ -28,7 +28,6 @@
       "familySituation": "Situation familiale",
       "familySituationHint": "(détermine le nombre de parts ITS et la réduction pour charges de famille)"
     },
-    "noManager": "— Aucun —",
     "fields": {
       "firstName": "Prénom *",
       "lastName": "Nom *",
@@ -98,7 +97,8 @@
       "salaryBelowSmig": "Le salaire brut doit être ≥ {{smig}} (SMIG).",
       "createGeneric": "Erreur lors de la création",
       "salaryRequired": "Saisissez un salaire de base.",
-      "bankNameRequired": "Le virement bancaire exige le nom de la banque."
+      "bankNameRequired": "Le virement bancaire exige le nom de la banque.",
+      "managerRequired": "Choisissez le responsable hiérarchique. Seul le sommet de la hiérarchie (le DG) peut être sans responsable ; créez d'abord les sommets (DG, directeurs)."
     },
     "submit": "Créer l'employé",
     "submitting": "Création...",
@@ -124,7 +124,10 @@
       "outOfGridOption": "{{value}} (hors grille)",
       "outOfGrid": "Catégorie hors de la grille du tenant : conservée telle quelle, sans minimum catégoriel ni prime d'ancienneté sur minimum. Choisissez une catégorie de la grille pour la rattacher.",
       "belowMinimum": "Salaire de base inférieur au minimum de la catégorie ({{minimum}} {{currency}} pour ce temps de travail)."
-    }
+    },
+    "chooseManager": "— Choisir le responsable —",
+    "apexOption": "Aucun — sommet de la hiérarchie (DG)",
+    "managerHelp": "Obligatoire : créez d'abord les sommets de la hiérarchie (DG, directeurs), puis rattachez chaque collaborateur à son responsable."
   },
   "edit": {
     "title": "Modifier l'employé",

@@ -404,7 +404,7 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
         }
 
         // Auto-population depuis legal_entities si body.sites absent
-        let sites = body.sites ?? []
+        const sites = body.sites ?? []
         if (sites.length === 0) {
           const lesRes = await pool.query<{
             id: string; raf_user_id: string | null

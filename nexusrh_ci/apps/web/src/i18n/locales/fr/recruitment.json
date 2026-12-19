@@ -524,7 +524,10 @@
       "stage": "Stage",
       "mise_a_disposition": "Mise à disposition"
     },
-    "contractFiled": "Le contrat généré a été versé au dossier salarié."
+    "contractFiled": "Le contrat généré a été versé au dossier salarié.",
+    "manager": "Responsable hiérarchique",
+    "chooseManager": "— Choisir le responsable —",
+    "managerHelp": "Obligatoire : créez d'abord les sommets de la hiérarchie (DG, directeurs)."
   },
   "rejectionReason": {
     "declined_by_candidate_salary": "Décliné par le candidat — rémunération",

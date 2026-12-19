@@ -101,7 +101,7 @@ export default function ChangePasswordPage() {
         /* quota / navigation privée — le message de succès est simplement perdu */
       }
       logout()
-      navigate('/login', { replace: true })
+      void navigate('/login', { replace: true })
     },
     onError: (err: unknown) => {
       const e = err as { response?: { status?: number; data?: { error?: string } } }

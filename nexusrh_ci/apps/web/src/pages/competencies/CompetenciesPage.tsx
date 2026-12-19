@@ -33,7 +33,7 @@ export default function CompetenciesPage() {
   const [cForm, setCForm] = useState({ label: '', category: '', bloomLevel: 3 })
   const createComp = useMutation({
     mutationFn: async () => { await api.post('/competencies/catalog', { label: cForm.label, category: cForm.category || undefined, bloomLevel: cForm.bloomLevel }) },
-    onSuccess: () => { setCForm({ label: '', category: '', bloomLevel: 3 }); qc.invalidateQueries({ queryKey: ['competencies', 'catalog'] }) },
+    onSuccess: () => { setCForm({ label: '', category: '', bloomLevel: 3 }); void qc.invalidateQueries({ queryKey: ['competencies', 'catalog'] }) },
   })
   const deleteComp = useMutation({
     mutationFn: async (id: string) => { await api.delete(`/competencies/catalog/${id}`) },
@@ -49,11 +49,11 @@ export default function CompetenciesPage() {
   const [openProfile, setOpenProfile] = useState<string | null>(null)
   const createProfile = useMutation({
     mutationFn: async () => { await api.post('/competencies/job-profiles', { title: pForm.title, mission: pForm.mission || undefined, category: pForm.category || undefined, level: pForm.level || undefined }) },
-    onSuccess: () => { setPForm({ title: '', mission: '', category: '', level: '' }); qc.invalidateQueries({ queryKey: ['competencies', 'profiles'] }) },
+    onSuccess: () => { setPForm({ title: '', mission: '', category: '', level: '' }); void qc.invalidateQueries({ queryKey: ['competencies', 'profiles'] }) },
   })
   const deleteProfile = useMutation({
     mutationFn: async (id: string) => { await api.delete(`/competencies/job-profiles/${id}`) },
-    onSuccess: () => { setOpenProfile(null); qc.invalidateQueries({ queryKey: ['competencies', 'profiles'] }) },
+    onSuccess: () => { setOpenProfile(null); void qc.invalidateQueries({ queryKey: ['competencies', 'profiles'] }) },
   })
   const detailQ = useQuery({
     queryKey: ['competencies', 'profile', openProfile],
@@ -63,11 +63,11 @@ export default function CompetenciesPage() {
   const [attach, setAttach] = useState({ competencyId: '', requiredLevel: 3 })
   const addReq = useMutation({
     mutationFn: async (profileId: string) => { await api.post(`/competencies/job-profiles/${profileId}/competencies`, attach) },
-    onSuccess: () => { setAttach({ competencyId: '', requiredLevel: 3 }); if (openProfile) qc.invalidateQueries({ queryKey: ['competencies', 'profile', openProfile] }); qc.invalidateQueries({ queryKey: ['competencies', 'profiles'] }) },
+    onSuccess: () => { setAttach({ competencyId: '', requiredLevel: 3 }); if (openProfile) void qc.invalidateQueries({ queryKey: ['competencies', 'profile', openProfile] }); void qc.invalidateQueries({ queryKey: ['competencies', 'profiles'] }) },
   })
   const removeReq = useMutation({
     mutationFn: async ({ profileId, linkId }: { profileId: string; linkId: string }) => { await api.delete(`/competencies/job-profiles/${profileId}/competencies/${linkId}`) },
-    onSuccess: () => { if (openProfile) qc.invalidateQueries({ queryKey: ['competencies', 'profile', openProfile] }); qc.invalidateQueries({ queryKey: ['competencies', 'profiles'] }) },
+    onSuccess: () => { if (openProfile) void qc.invalidateQueries({ queryKey: ['competencies', 'profile', openProfile] }); void qc.invalidateQueries({ queryKey: ['competencies', 'profiles'] }) },
   })
 
   // ── Comparateur ──

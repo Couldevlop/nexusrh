@@ -33,6 +33,7 @@ import { EmployeeLinkPicker } from '@/components/employees/EmployeeLinkPicker'
 interface TenantSettings {
   id: string; name: string; slug: string; plan_type: string; status: string
   sector: string | null; city: string | null; cnps_number: string | null
+  cnps_affiliation_date?: string | null
   dgi_number: string | null; rccm: string | null; at_rate: string | null
   primary_color: string; secondary_color: string; logo_url: string | null
   max_users: number; max_employees: number
@@ -69,6 +70,7 @@ interface PayrollRule {
 }
 interface LegalEntity {
   id: string; name: string; rccm: string | null; cnps_number: string | null
+  cnps_affiliation_date?: string | null
   dgi_number: string | null; address: string | null; city: string; legal_form: string
   collective_agreement: string | null; at_rate: string; employees_count: number
   country_code: string | null; legislation_pack_code: string | null
@@ -257,7 +259,7 @@ function LegislationTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     mutationFn: (countryCode: string) => api.put('/settings/legislation', { countryCode }),
     onSuccess: () => {
       setSaved(true); setCountry(null)
-      qc.invalidateQueries({ queryKey: ['settings-legislation'] })
+      void qc.invalidateQueries({ queryKey: ['settings-legislation'] })
       setTimeout(() => setSaved(false), 2500)
     },
   })
@@ -423,7 +425,7 @@ function AiTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     mutationFn: (payload: Record<string, unknown>) => api.put('/settings/ai', payload),
     onSuccess: () => {
       setSaved(true); setForm({})
-      qc.invalidateQueries({ queryKey: ['settings-ai'] })
+      void qc.invalidateQueries({ queryKey: ['settings-ai'] })
       setTimeout(() => setSaved(false), 2500)
     },
   })
@@ -539,7 +541,7 @@ function InterviewSimTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     mutationFn: (payload: Record<string, unknown>) => api.put('/interview-sim/config', payload),
     onSuccess: () => {
       setSaved(true); setForm({})
-      qc.invalidateQueries({ queryKey: ['settings-interview-sim'] })
+      void qc.invalidateQueries({ queryKey: ['settings-interview-sim'] })
       setTimeout(() => setSaved(false), 2500)
     },
   })
@@ -631,9 +633,9 @@ function GeneralTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
   const update = useMutation({
     mutationFn: (d: Partial<TenantSettings>) => api.patch('/settings/tenant', d),
     onSuccess: (_res, vars) => {
-      qc.invalidateQueries({ queryKey: ['settings-tenant'] })
+      void qc.invalidateQueries({ queryKey: ['settings-tenant'] })
       // Options du contrat signé (menu « Mon contrat », dépôt manager)
-      qc.invalidateQueries({ queryKey: ['contracts', 'signed', 'settings'] })
+      void qc.invalidateQueries({ queryKey: ['contracts', 'signed', 'settings'] })
       // Reflète immédiatement l'apparence/le nom dans l'UI (thème + sidebar)
       // sans nécessiter une reconnexion (le bug : la couleur ne changeait pas).
       const patch: Partial<TenantConfig> = {}
@@ -673,6 +675,7 @@ function GeneralTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
           {field('name', t('general.fields.name'))}
           {field('city', t('general.fields.city'))}
           {field('cnps_number', t('general.fields.cnpsNumber'))}
+          {field('cnps_affiliation_date', t('general.fields.cnpsAffiliationDate'), 'date')}
           {field('dgi_number', t('general.fields.dgiNumber'))}
           {field('rccm', t('general.fields.rccm'))}
           {field('at_rate', t('general.fields.atRate'))}
@@ -852,7 +855,7 @@ function EmailSmtpCard() {
   const [form, setForm] = useState<Partial<{ smtpHost: string; smtpPort: number; smtpSecure: boolean; smtpUser: string; smtpPassword: string }>>({})
   const save = useMutation({
     mutationFn: (d: typeof form) => api.put('/settings/email', d),
-    onSuccess: () => { setForm({}); refetch() },
+    onSuccess: () => { setForm({}); void refetch() },
   })
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null)
   const test = useMutation({
@@ -941,7 +944,7 @@ function EmailSmtpCard() {
 }
 
 // ── Tab: Utilisateurs ─────────────────────────────────────────────────────────
-const EMPTY_USER_FORM = { email: '', first_name: '', last_name: '', role: 'employee', department_id: '', employee_id: '', is_active: true }
+const EMPTY_USER_FORM = { email: '', first_name: '', last_name: '', role: 'employee', department_id: '', manager_id: '', employee_id: '', is_active: true }
 
 // Exporté pour les tests de composant (users-tab.test.tsx).
 export function UsersTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
@@ -960,6 +963,11 @@ export function UsersTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
   })
   const users = data?.data ?? []
   const depts = deptsData?.data ?? []
+  const { data: managerData } = useQuery<{ data: Array<{ id: string; first_name: string; last_name: string; job_title: string | null }> }>({
+    queryKey: ['employee-manager-options'],
+    queryFn: () => api.get('/employees/manager-options').then(r => r.data).catch(() => ({ data: [] })),
+  })
+  const managerOptions = managerData?.data ?? []
 
   const [resetResult, setResetResult] = useState<{ name: string; pwd: string; emailSent: boolean } | null>(null)
   const [copied, setCopied] = useState(false)
@@ -969,6 +977,9 @@ export function UsersTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
   const create = useMutation({
     mutationFn: (d: typeof form) => api.post('/settings/users', {
       ...d, department_id: d.department_id || undefined, employee_id: d.employee_id || undefined,
+      // Responsable de la fiche squelette (créée seulement avec un département
+      // et sans fiche liée) — obligatoire côté API sauf pour le sommet.
+      manager_id: d.department_id && !d.employee_id && d.manager_id ? d.manager_id : undefined,
     }),
     onSuccess: (res) => {
       setTempPwd({ pwd: res.data.tempPassword, emailSent: !!res.data.emailSent })
@@ -1307,6 +1318,19 @@ export function UsersTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
                       <p className="mt-1 text-xs text-muted-foreground">{t('users.form.noDepartmentsHint')}</p>
                     )}
                   </div>
+                  {form.department_id && !form.employee_id && (
+                    <div>
+                      <label className="text-xs font-medium text-muted-foreground">{t('users.form.manager')}</label>
+                      <select value={form.manager_id} onChange={e => setForm(p => ({ ...p, manager_id: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none">
+                        <option value="">{t('users.form.chooseManager')}</option>
+                        {managerOptions.map(m => (
+                          <option key={m.id} value={m.id}>{m.last_name} {m.first_name}{m.job_title ? ` — ${m.job_title}` : ''}</option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-xs text-muted-foreground">{t('users.form.managerHelp')}</p>
+                    </div>
+                  )}
                   <div>
                     <label className="text-xs font-medium text-muted-foreground">{t('users.form.status')}</label>
                     <select value={form.is_active ? 'true' : 'false'} onChange={e => setForm(p => ({ ...p, is_active: e.target.value === 'true' }))}
@@ -1355,11 +1379,11 @@ function DepartmentsTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
 
   const create = useMutation({
     mutationFn: (d: typeof form) => api.post('/settings/departments', d),
-    onSuccess: () => { setShowNew(false); setForm({ name: '', code: '' }); qc.invalidateQueries({ queryKey: ['settings-departments'] }) },
+    onSuccess: () => { setShowNew(false); setForm({ name: '', code: '' }); void qc.invalidateQueries({ queryKey: ['settings-departments'] }) },
   })
   const update = useMutation({
     mutationFn: ({ id, ...d }: { id: string; name: string; code: string }) => api.patch(`/settings/departments/${id}`, d),
-    onSuccess: () => { setEditing(null); qc.invalidateQueries({ queryKey: ['settings-departments'] }) },
+    onSuccess: () => { setEditing(null); void qc.invalidateQueries({ queryKey: ['settings-departments'] }) },
   })
   const remove = useMutation({
     mutationFn: (id: string) => api.delete(`/settings/departments/${id}`),
@@ -1465,7 +1489,7 @@ function AbsenceTypesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     mutationFn: (d: typeof form) => api.post('/settings/absence-types', {
       ...d, max_days_per_year: d.max_days_per_year ? parseInt(d.max_days_per_year) : null
     }),
-    onSuccess: () => { setShowNew(false); qc.invalidateQueries({ queryKey: ['settings-absence-types'] }) },
+    onSuccess: () => { setShowNew(false); void qc.invalidateQueries({ queryKey: ['settings-absence-types'] }) },
   })
   const toggleActive = useMutation({
     mutationFn: ({ id, is_active }: { id: string; is_active: boolean }) =>
@@ -1606,7 +1630,7 @@ function PayrollRulesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     mutationFn: (d: typeof form) => api.post('/settings/payroll-rules', {
       ...d, rate: d.rate ? parseFloat(d.rate) : null
     }),
-    onSuccess: () => { setShowNew(false); qc.invalidateQueries({ queryKey: ['settings-payroll-rules'] }) },
+    onSuccess: () => { setShowNew(false); void qc.invalidateQueries({ queryKey: ['settings-payroll-rules'] }) },
   })
   const toggleActive = useMutation({
     mutationFn: ({ id, is_active }: { id: string; is_active: boolean }) =>
@@ -1781,6 +1805,7 @@ const COUNTRY_OPTIONS: Array<{ code: string; flag: string; pack: string; currenc
 
 interface LegalEntityForm {
   name: string; rccm: string; cnps_number: string; dgi_number: string
+  cnps_affiliation_date: string
   address: string; city: string; legal_form: string
   collective_agreement: string; at_rate: string
   country_code: string; legislation_pack_code: string
@@ -1789,7 +1814,7 @@ interface LegalEntityForm {
 }
 
 const EMPTY_LE_FORM: LegalEntityForm = {
-  name: '', rccm: '', cnps_number: '', dgi_number: '',
+  name: '', rccm: '', cnps_number: '', dgi_number: '', cnps_affiliation_date: '',
   address: '', city: 'Abidjan', legal_form: 'SARL',
   collective_agreement: '', at_rate: '0.02',
   country_code: 'CIV', legislation_pack_code: 'CIV-2024',
@@ -1843,6 +1868,7 @@ function LegalEntitiesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     setEditingId(e.id)
     setForm({
       name: e.name, rccm: e.rccm ?? '', cnps_number: e.cnps_number ?? '',
+      cnps_affiliation_date: (e.cnps_affiliation_date ?? '').slice(0, 10),
       dgi_number: e.dgi_number ?? '', address: e.address ?? '', city: e.city,
       legal_form: e.legal_form, collective_agreement: e.collective_agreement ?? '',
       at_rate: e.at_rate, country_code: e.country_code ?? 'CIV',
@@ -1855,7 +1881,10 @@ function LegalEntitiesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
 
   const save = useMutation({
     mutationFn: (d: LegalEntityForm) => {
-      const payload = { ...d, at_rate: parseFloat(d.at_rate), raf_user_id: d.raf_user_id || null }
+      const payload = {
+        ...d, at_rate: parseFloat(d.at_rate), raf_user_id: d.raf_user_id || null,
+        cnps_affiliation_date: d.cnps_affiliation_date || null,
+      }
       return editingId
         ? api.patch(`/settings/legal-entities/${editingId}`, payload)
         : api.post('/settings/legal-entities', payload)
@@ -1863,7 +1892,7 @@ function LegalEntitiesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     onSuccess: () => {
       setShowModal(false)
       setEditingId(null)
-      qc.invalidateQueries({ queryKey: ['settings-legal-entities'] })
+      void qc.invalidateQueries({ queryKey: ['settings-legal-entities'] })
     },
     onError: (e: { response?: { data?: { error?: string } } }) => void alertDialog({ message: e.response?.data?.error ?? t('error') }),
   })
@@ -2059,6 +2088,12 @@ function LegalEntitiesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
                     className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none font-mono" />
                 </div>
                 <div>
+                  <label className="text-xs font-medium text-muted-foreground">{t('legalEntities.modal.cnpsAffiliationDate')}</label>
+                  <input type="date" value={form.cnps_affiliation_date}
+                    onChange={e => setForm(p => ({ ...p, cnps_affiliation_date: e.target.value }))}
+                    className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none" />
+                </div>
+                <div>
                   <label className="text-xs font-medium text-muted-foreground">{t('legalEntities.modal.dgiNumber')}</label>
                   <input value={form.dgi_number} onChange={e => setForm(p => ({ ...p, dgi_number: e.target.value }))}
                     className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none font-mono" />
@@ -2147,10 +2182,12 @@ export const IMPORT_TEMPLATES: ImportTemplate[] = [
     // heures_hebdo / categorie / iban / banque : lues par le serveur depuis
     // toujours, mais absentes du modèle — RIB, banque, temps de travail et
     // catégorie conventionnelle étaient donc perdus à chaque reprise.
-    headers: ['prenom','nom','email','date_naissance','telephone','poste','departement','date_embauche','salaire_brut','type_contrat','statut','sexe','numero_cnps','ville','matricule','heures_hebdo','categorie','iban','banque'],
+    // email_responsable : responsable hiérarchique (salarié en base ou ligne
+    // PRÉCÉDENTE du fichier). Vide = sommet de la hiérarchie, accepté une seule fois.
+    headers: ['prenom','nom','email','date_naissance','telephone','poste','departement','date_embauche','salaire_brut','type_contrat','statut','sexe','numero_cnps','ville','matricule','heures_hebdo','categorie','iban','banque','email_responsable'],
     example: [
-      ['Kouamé','Konan','k.konan@entreprise.ci','1985-03-15','+225 07 12 34 56','Développeur Senior','Engineering','2022-01-10','450000','CDI','active','M','CI-123456','Abidjan','MAT00101','40','C5','CI05 CI00 1234 5678 9012 34','SGBCI'],
-      ['Aminata','Traoré','a.traore@entreprise.ci','1990-07-22','+225 05 98 76 54','Chef de projet','Direction','2021-06-01','650000','CDI','active','F','CI-789012','Abidjan','','40','M1','',''],
+      ['Aminata','Traoré','a.traore@entreprise.ci','1990-07-22','+225 05 98 76 54','Directrice générale','Direction','2021-06-01','650000','CDI','active','F','CI-789012','Abidjan','','40','M1','','',''],
+      ['Kouamé','Konan','k.konan@entreprise.ci','1985-03-15','+225 07 12 34 56','Développeur Senior','Engineering','2022-01-10','450000','CDI','active','M','CI-123456','Abidjan','MAT00101','40','C5','CI05 CI00 1234 5678 9012 34','SGBCI','a.traore@entreprise.ci'],
     ],
   },
   {
@@ -2847,7 +2884,7 @@ function WorkflowTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     ),
     onSuccess: () => {
       setLocalLevels({}); setLocalCircuit({}); setLocalValidators(null)
-      qc.invalidateQueries({ queryKey: ['settings-workflow'] })
+      void qc.invalidateQueries({ queryKey: ['settings-workflow'] })
     },
   })
   const saveError = (save.error as { response?: { data?: { error?: string } } } | null)?.response?.data?.error

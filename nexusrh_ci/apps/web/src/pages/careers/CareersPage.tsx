@@ -407,7 +407,7 @@ function HRView() {
     mutationFn: (data: typeof newEval) => api.post('/careers/evaluations', data),
     onSuccess: () => {
       setShowNewEval(false)
-      queryClient.invalidateQueries({ queryKey: ['evaluations'] })
+      void queryClient.invalidateQueries({ queryKey: ['evaluations'] })
     },
   })
 

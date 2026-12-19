@@ -1,3 +1,4 @@
+import { decidePaymentRelease, loadPaymentDualApproval, loadPaymentPeriodRows, type PaymentRelease } from '../../services/payment-release.service.js'
 import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import { createHmac, timingSafeEqual } from 'crypto'
@@ -239,6 +240,25 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
         }
       }
 
+      // Période clôturée + second acteur distinct de l'initiateur de la paie
+      // (double validation réglable par tenant). Refus AVANT tout virement.
+      let release: PaymentRelease
+      try {
+        release = decidePaymentRelease(
+          await loadPaymentPeriodRows(rawPool, schema, 'ps.id = ANY($1::uuid[])', [paySlipIds]),
+          { userId: request.user.sub, role: request.user.role },
+          await loadPaymentDualApproval(rawPool, schema),
+        )
+      } catch (err) {
+        request.log.error({ err }, '[mobile-money] vérification de la double validation impossible')
+        return reply.status(500).send({ error: 'Vérification de la validation impossible : aucun virement initié.' })
+      }
+      if (!release.allowed) {
+        auditLogMobileMoney(schema, request.user.sub, 'mobile_money.campaign.refused', null,
+          { reference, reason: release.reason, slipsCount: paySlipIds.length }, request.ip ?? null)
+        return reply.status(release.status).send({ error: release.error, reason: release.reason })
+      }
+
       const results: Array<{
         paySlipId: string
         employeeId: string
@@ -427,7 +447,7 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
 
       if (month)      { sql += ` AND ps.month = $${idx++}`; params.push(month) }
       if (status)     { sql += ` AND mp.status = $${idx++}`; params.push(status) }
-      if (employeeId) { sql += ` AND mp.employee_id = $${idx++}`; params.push(employeeId) }
+      if (employeeId) { sql += ` AND mp.employee_id = $${idx}`; params.push(employeeId) }
 
       sql += ` ORDER BY mp.created_at DESC LIMIT 200`
       const res = await rawPool.query(sql, params)
@@ -509,6 +529,25 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
       // OWASP A03 — provider stocké en base doit toujours appartenir à la whitelist
       if (!PROVIDERS.includes(payment.provider as Provider)) {
         return reply.status(422).send({ error: 'Provider inconnu sur ce paiement' })
+      }
+
+      // Une relance déclenche un NOUVEAU virement : même garde que l'exécution
+      // de campagne (période clôturée + second acteur, réglable par tenant).
+      let release: PaymentRelease
+      try {
+        release = decidePaymentRelease(
+          await loadPaymentPeriodRows(rawPool, schema, 'ps.id = ANY($1::uuid[])', [[payment.pay_slip_id]]),
+          { userId: request.user.sub, role: request.user.role },
+          await loadPaymentDualApproval(rawPool, schema),
+        )
+      } catch (err) {
+        request.log.error({ err }, '[mobile-money] vérification de la double validation impossible (relance)')
+        return reply.status(500).send({ error: 'Vérification de la validation impossible : aucun virement relancé.' })
+      }
+      if (!release.allowed) {
+        auditLogMobileMoney(schema, request.user.sub, 'mobile_money.retry.refused', payment.id,
+          { reference: payment.reference, reason: release.reason }, request.ip ?? null)
+        return reply.status(release.status).send({ error: release.error, reason: release.reason })
       }
 
       const retryResult = await initiateTransfer(schema, payment.provider, {
@@ -612,7 +651,8 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
       // Accepte les formats "sha256=hex" ou "hex" brut
       const provided = sigHeader.startsWith('sha256=') ? sigHeader.slice(7) : sigHeader
 
-      let sigOk = false
+      // Fermé par défaut : les DEUX branches (essai et `catch`) assignent.
+      let sigOk: boolean
       try {
         const a = Buffer.from(expected, 'hex')
         const b = Buffer.from(provided, 'hex')

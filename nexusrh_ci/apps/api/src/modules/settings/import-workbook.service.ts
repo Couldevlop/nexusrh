@@ -11,6 +11,7 @@
  * Le fichier n'est jamais conservé : on en extrait les cellules, on jette les
  * octets.
  */
+import { scalarText } from '../../utils/scalar-text.js'
 import ExcelJS from 'exceljs'
 
 /** Classeur refusé pour une raison que l'utilisateur peut corriger lui-même. */
@@ -50,7 +51,7 @@ function celluleEnTexte(valeur: unknown): string {
     if (o.result !== undefined && o.result !== null) return celluleEnTexte(o.result)
     return ''
   }
-  return String(valeur).trim()
+  return scalarText(valeur).trim()
 }
 
 /**

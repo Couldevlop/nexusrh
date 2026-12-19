@@ -13,7 +13,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 const { getMock, postMock, authState } = vi.hoisted(() => ({
   getMock: vi.fn(),
   postMock: vi.fn(),
-  authState: { tenantConfig: { hasSubsidiaries: true } as { hasSubsidiaries: boolean } },
+  authState: {
+    tenantConfig: { hasSubsidiaries: true } as { hasSubsidiaries: boolean },
+    user: undefined as { role: string } | undefined,
+  },
 }))
 vi.mock('@/lib/api', () => ({
   api: { get: getMock, post: postMock, patch: vi.fn(), delete: vi.fn(), put: vi.fn() },
@@ -71,6 +74,7 @@ function validateCalls() {
 beforeEach(() => {
   getMock.mockReset()
   postMock.mockReset()
+  authState.user = undefined
 })
 afterEach(() => cleanup())
 
@@ -241,5 +245,159 @@ describe('CnpsPage — tenant mono-entité', () => {
     expect(getMock.mock.calls.some(([url]) => url === '/settings/legal-entities')).toBe(false)
     const summary = getMock.mock.calls.find(([url]) => url === '/cnps/summary')!
     expect(summary[1]).toEqual({ params: { year: new Date().getFullYear() } })
+  })
+})
+
+describe('CnpsPage — clôture de la période avant « Générer »', () => {
+  function setupClosure(closure: unknown) {
+    authState.tenantConfig = { hasSubsidiaries: false }
+    getMock.mockImplementation((url: string) => {
+      if (url === '/cnps/declarations/closure') return Promise.resolve({ data: { data: closure } })
+      if (url === '/cnps/summary') return Promise.resolve({ data: { data: [], totals: { gross: 1 }, unclosedMonths: ['2026-03'], year: 2026 } })
+      return Promise.resolve({ data: { data: [] } })
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    render(<QueryClientProvider client={qc}><CnpsPage /></QueryClientProvider>)
+  }
+  const base = { totalMonths: 3, partialMonths: [], complete: false }
+
+  it('aucun mois clôturé : alerte et « Générer » désactivé', async () => {
+    setupClosure({ ...base, closedMonths: [], openMonths: ['2026-01'], emptyMonths: ['2026-02', '2026-03'], anyClosed: false })
+    const alert = await screen.findByTestId('closure-warning')
+    expect(alert.textContent).toContain('validator.closure.none')
+    expect(alert.textContent).toContain('2026-01, 2026-02, 2026-03')
+    expect((screen.getByRole('button', { name: /validator.generateDeclaration/ }) as HTMLButtonElement).disabled).toBe(true)
+    const call = getMock.mock.calls.find(([url]) => url === '/cnps/declarations/closure')
+    expect((call?.[1] as { params: Record<string, unknown> }).params).toHaveProperty('quarter')
+  })
+
+  it('période partiellement clôturée : avertissement, « Générer » reste possible', async () => {
+    setupClosure({ ...base, closedMonths: ['2026-01', '2026-02'], openMonths: ['2026-03'], emptyMonths: [], anyClosed: true })
+    const warn = await screen.findByTestId('closure-warning')
+    expect(warn.textContent).toContain('"closed":2')
+    expect(warn.textContent).toContain('2026-03')
+    expect((screen.getByRole('button', { name: /validator.generateDeclaration/ }) as HTMLButtonElement).disabled).toBe(false)
+    expect(await screen.findByText(/summary.closedOnly/)).toBeTruthy()
+  })
+
+  it('période complète : confirmation, pas d’avertissement', async () => {
+    setupClosure({ ...base, complete: true, closedMonths: ['2026-01', '2026-02', '2026-03'], openMonths: [], emptyMonths: [], anyClosed: true })
+    expect(await screen.findByTestId('closure-ok')).toBeTruthy()
+    expect(screen.queryByTestId('closure-warning')).toBeNull()
+  })
+})
+
+describe('CnpsPage — DISA : contrôles préalables (P1-4)', () => {
+  it('salariés sans n° CNPS / date de naissance listés après la génération', async () => {
+    setup(false)
+    const refs = Array.from({ length: 12 }, (_, i) => ({ employee_id: `e${i}`, nom: `NOM${i}`, prenoms: 'P' }))
+    postMock.mockResolvedValue({ data: { data: { employeesCount: 12, checks: { missingCnps: refs, missingBirthDate: [] } } } })
+    fireEvent.click(screen.getByRole('button', { name: /Générer la DISA/ }))
+    const box = await screen.findByTestId('disa-checks')
+    expect(box.textContent).toContain('disa.checks.missingCnps')
+    expect(box.textContent).toContain('NOM0 P')
+    expect(box.textContent).not.toContain('NOM11')
+    expect(box.textContent).toContain('disa.checks.more')
+    expect(box.textContent).not.toContain('disa.checks.missingBirthDate')
+  })
+
+  it('n° CNPS employeur manquant : message 422 de l’API affiché', async () => {
+    setup(false)
+    postMock.mockRejectedValue(Object.assign(new Error('api'), { response: { data: { error: 'N° CNPS employeur manquant', code: 'EMPLOYER_CNPS_MISSING' } } }))
+    fireEvent.click(screen.getByRole('button', { name: /Générer la DISA/ }))
+    expect(await screen.findByText('N° CNPS employeur manquant')).toBeTruthy()
+    expect(screen.queryByTestId('disa-checks')).toBeNull()
+  })
+})
+
+describe('CnpsPage — DISA : cycle de vie draft → déposée (P1-3)', () => {
+  const YEAR = new Date().getFullYear() - 1
+  const DISA_ID = '55555555-5555-4555-8555-555555555555'
+  function setupDisa(status: string, role = 'admin') {
+    authState.tenantConfig = { hasSubsidiaries: false }
+    authState.user = { role }
+    getMock.mockImplementation((url: string) => {
+      if (url === '/cnps/disa') {
+        return Promise.resolve({ data: { data: [{
+          id: DISA_ID, year: YEAR, status, updated_at: `${YEAR + 1}-01-15T08:00:00Z`,
+          filed_at: status === 'filed' ? `${YEAR + 1}-03-10T09:00:00Z` : null,
+        }] } })
+      }
+      if (url === '/cnps/summary') return Promise.resolve({ data: { data: [], totals: {}, year: YEAR } })
+      return Promise.resolve({ data: { data: [] } })
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    return render(<QueryClientProvider client={qc}><CnpsPage /></QueryClientProvider>)
+  }
+
+  it('brouillon : « Marquer comme déposée » en deux temps, POST /cnps/disa/:id/file', async () => {
+    setupDisa('draft')
+    const box = await screen.findByTestId('disa-status')
+    expect(box.textContent).toContain('disa.lifecycle.draft')
+    expect(box.textContent).toContain(`15/01/${YEAR + 1}`)
+    postMock.mockResolvedValue({ data: { data: { id: DISA_ID, status: 'filed' } } })
+    fireEvent.click(screen.getByRole('button', { name: 'disa.lifecycle.markFiled' }))
+    expect(postMock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'disa.lifecycle.confirmYes' }))
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith(`/cnps/disa/${DISA_ID}/file`))
+    expect(await screen.findByText(/disa\.lifecycle\.filedOk/)).toBeTruthy()
+  })
+
+  it('déposée : date de dépôt affichée, « Générer la DISA » désactivé, pas de bouton de dépôt', async () => {
+    setupDisa('filed')
+    const box = await screen.findByTestId('disa-status')
+    expect(box.textContent).toContain('disa.lifecycle.filed')
+    expect(box.textContent).toContain(`10/03/${YEAR + 1}`)
+    expect((screen.getByRole('button', { name: /Générer la DISA/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'disa.lifecycle.markFiled' })).toBeNull()
+  })
+
+  it.each(['hr_officer', 'readonly'])('%s : statut visible, aucun bouton de dépôt', async (role) => {
+    setupDisa('draft', role)
+    await screen.findByTestId('disa-status')
+    expect(screen.queryByRole('button', { name: 'disa.lifecycle.markFiled' })).toBeNull()
+  })
+})
+
+describe('CnpsPage — DISA : rapprochement avec les déclarations (P1-2)', () => {
+  it('écarts mois par mois, chevauchement et déclaration ancienne affichés', async () => {
+    setup(false)
+    const YEAR = new Date().getFullYear() - 1
+    const amounts = (brut: number) => ({ brut, amPfAt: 0, retraite: 0, cotisations: 0 })
+    getMock.mockImplementation((url: string) => {
+      if (url === `/cnps/disa/${YEAR}/reconciliation`) {
+        return Promise.resolve({ data: { data: {
+          balanced: false, disaSource: 'disa', totals: { gap: amounts(4_210_000) },
+          months: [
+            { month: `${YEAR}-06`, disa: { ...amounts(4_200_000), slips: 2 }, declared: { ...amounts(0), slips: 0 },
+              gap: amounts(4_200_000), status: 'gap', source: 'quarterly', overlap: false },
+            { month: `${YEAR}-07`, disa: { ...amounts(1), slips: 1 }, declared: { ...amounts(1), slips: 1 },
+              gap: amounts(0), status: 'ok', source: 'monthly', overlap: true },
+          ],
+          legacy: [{ declarationId: 'q4', months: [`${YEAR}-10`], partial: false, gap: { brut: 0, cotisations: 0 } }],
+        } } })
+      }
+      return Promise.resolve({ data: { data: [] } })
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'disa.recon.button' }))
+    const box = await screen.findByTestId('disa-recon')
+    expect(box.textContent).toContain('disa.recon.unbalanced')
+    expect(screen.getByTestId(`recon-${YEAR}-06`).textContent).toContain('4200000 FCFA')
+    expect(screen.getByTestId(`recon-${YEAR}-06`).textContent).toContain('disa.recon.status.gap')
+    expect(screen.getByTestId(`recon-${YEAR}-07`).textContent).toContain('disa.recon.overlap')
+    expect(box.textContent).toContain('disa.recon.legacy')
+  })
+})
+
+describe('CnpsPage — DASC préparatoire (P1-1)', () => {
+  it('mention « récapitulatif préparatoire » et export Excel de la filiale', async () => {
+    setup(false)
+    const YEAR = new Date().getFullYear() - 1
+    expect(screen.getByTestId('dasc-note').textContent).toBe('disa.dasc.hint')
+    getMock.mockResolvedValue({ data: new Blob(['x']) })
+    const createUrl = vi.fn(() => 'blob:x')
+    Object.assign(URL, { createObjectURL: createUrl, revokeObjectURL: vi.fn() })
+    fireEvent.click(screen.getByRole('button', { name: 'disa.dasc.export' }))
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith(`/cnps/disa/${YEAR}/dasc`, { responseType: 'blob', params: { format: 'xlsx' } }))
   })
 })

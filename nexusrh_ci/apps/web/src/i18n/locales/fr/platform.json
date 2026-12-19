@@ -195,6 +195,12 @@
       "hintOn": "Le tenant peut utiliser la clé IA de la plateforme par défaut. S'il configure sa propre clé, celle-ci est prioritaire.",
       "hintOff": "Le tenant n'a accès à l'IA que s'il configure sa propre clé. Aucun repli sur la clé IA de la plateforme."
     },
+    "paymentDualApproval": {
+      "title": "Double validation des paiements",
+      "toggleLabel": "Exiger une seconde personne pour payer les salaires",
+      "hintOn": "Un paiement Mobile Money ou un envoi de fichier de virement doit être exécuté par un administrateur ou un responsable RH autre que la personne qui a initié la paie. La période de paie doit être clôturée.",
+      "hintOff": "Client à administrateur unique : la personne qui a initié la paie peut aussi la payer. La période de paie doit toujours être clôturée."
+    },
     "actions": {
       "title": "Actions",
       "offlineTitle": "Tenant hors ligne",
