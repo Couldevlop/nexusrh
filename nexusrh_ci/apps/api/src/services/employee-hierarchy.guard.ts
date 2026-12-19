@@ -110,6 +110,12 @@ export async function checkManagerChange(
 ): Promise<HierarchyVerdict> {
   if (managerId === undefined) return { ok: true }
   if (managerId === null) {
+    // Fiche déjà sans responsable (reprise d'existant « à compléter ») : ce
+    // n'est pas un retrait, la modification des autres champs reste possible.
+    const cur = await db.query<{ manager_id: string | null }>(
+      `SELECT e.manager_id FROM "${schema}".employees e WHERE e.id = $1 LIMIT 1`, [employeeId],
+    )
+    if (cur.rows[0] && cur.rows[0].manager_id === null) return { ok: true }
     const apex = await findApex(db, schema, employeeId)
     return apex ? managerRequired(apex.name) : { ok: true }
   }

@@ -84,6 +84,11 @@ describe('modification du responsable', () => {
     expect(v.ok ? null : v.code).toBe('MANAGER_REQUIRED')
   })
 
+  it('fiche héritée déjà sans responsable alors qu\'un sommet existe : null n\'est pas un retrait', async () => {
+    const legacy = fakeDb([row('dg', null), row('orphelin', null)])
+    expect(await checkManagerChange(legacy, 't', 'orphelin', null)).toEqual({ ok: true })
+  })
+
   it('le sommet lui-même peut rester sans responsable', async () => {
     expect(await checkManagerChange(db, 't', 'dg', null)).toEqual({ ok: true })
   })

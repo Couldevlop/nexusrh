@@ -155,6 +155,7 @@ describe('PATCH /employees/:id — responsable hiérarchique', () => {
 
   it('retrait du responsable (null) → accepté seulement si le salarié devient le sommet', async () => {
     queryMock
+      .mockResolvedValueOnce({ rows: [{ manager_id: MGR }] })         // responsable actuel
       .mockResolvedValueOnce({ rows: [] })                            // aucun autre sommet
       .mockResolvedValueOnce({ rows: [{ id: EMP, manager_id: null }] }) // UPDATE
       .mockResolvedValue({ rows: [] })
@@ -164,11 +165,12 @@ describe('PATCH /employees/:id — responsable hiérarchique', () => {
       payload: { managerId: null },
     })
     expect(res.statusCode).toBe(200)
-    expect(String(queryMock.mock.calls[0]![0])).toContain('manager_id IS NULL')
+    expect(String(queryMock.mock.calls[1]![0])).toContain('manager_id IS NULL')
   })
 
   it('retrait du responsable refusé quand un sommet existe déjà (400 MANAGER_REQUIRED)', async () => {
     queryMock
+      .mockResolvedValueOnce({ rows: [{ manager_id: SUB }] })         // responsable actuel
       .mockResolvedValueOnce({ rows: [{ id: MGR, first_name: 'Nadège', last_name: 'Coulibaly' }] })
       .mockResolvedValue({ rows: [] })
     const res = await app.inject({
@@ -181,6 +183,20 @@ describe('PATCH /employees/:id — responsable hiérarchique', () => {
     expect(body.code).toBe('MANAGER_REQUIRED')
     expect(body.error).toContain('Nadège Coulibaly')
     expect(queryMock.mock.calls.some((c) => String(c[0]).startsWith('UPDATE'))).toBe(false)
+  })
+
+  it('fiche déjà sans responsable (plusieurs racines héritées) : « null » ne bloque pas la modification', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ manager_id: null }] })          // déjà sans responsable
+      .mockResolvedValueOnce({ rows: [{ id: EMP, manager_id: null }] }) // UPDATE
+      .mockResolvedValue({ rows: [] })
+    const res = await app.inject({
+      method: 'PATCH', url: `/employees/${EMP}`,
+      headers: { authorization: `Bearer ${tokenFor(app, 'hr_manager')}` },
+      payload: { managerId: null, jobTitle: 'Comptable' },
+    })
+    expect(res.statusCode).toBe(200)
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('e.manager_id IS NULL'))).toBe(false)
   })
 
   it('responsable inactif ou archivé → 400 MANAGER_INVALID', async () => {
