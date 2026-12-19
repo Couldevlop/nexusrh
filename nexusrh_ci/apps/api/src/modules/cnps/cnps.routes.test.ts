@@ -265,6 +265,7 @@ describe('GET /cnps/rns/:year/pdf — year strict + PDF error masking (OWASP A03
         cnps_affiliation_date: '01/01/2020', address: 'Abidjan, CI' }] })
       .mockResolvedValueOnce({ rows: [{ first_name: 'A', last_name: 'D', cnps_number: 'C',
         hire_date: '2020-01-01', exit_date: null, annual_salary: 1000000, months_worked: 12 }] })
+      .mockResolvedValueOnce({ rows: [] }) // bulletins clôturés (accumulateur DISA)
 
     const token = tokenFor(app, 'hr_manager')
     const res = await app.inject({
@@ -285,6 +286,7 @@ describe('GET /cnps/rns/:year/pdf — year strict + PDF error masking (OWASP A03
         cnps_affiliation_date: '01/01/2020', address: 'Abidjan, CI' }] })
       .mockResolvedValueOnce({ rows: [{ first_name: 'A', last_name: 'D', cnps_number: 'C',
         hire_date: '2020-01-01', exit_date: null, annual_salary: 1000000, months_worked: 12 }] })
+      .mockResolvedValueOnce({ rows: [] }) // bulletins clôturés (accumulateur DISA)
       .mockResolvedValueOnce({ rows: [] }) // audit_log
 
     const token = tokenFor(app, 'hr_manager')

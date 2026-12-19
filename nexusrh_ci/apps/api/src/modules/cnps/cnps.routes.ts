@@ -25,7 +25,7 @@ import {
   NO_CLOSED_PERIOD, closureMessage, periodClosure, quarterMonths,
 } from '../../services/cnps-period-closure.js'
 import {
-  DISA_FORMAT, buildDisaCsv, buildDisaXlsx, collectDisa, isDisaFormat,
+  DISA_FORMAT, buildDisaCsv, buildDisaXlsx, collectDisa, employmentPeriod, isDisaFormat,
   type DisaSlipInput,
 } from '../../services/disa-export.js'
 
@@ -40,6 +40,8 @@ interface CnpsEntityRow {
   id: string
   name?: string | null
   cnps_number?: string | null
+  /** JJ/MM/AAAA, NULL = non renseignée (RNS : imprimée vide). */
+  cnps_affiliation_date?: string | null
   dgi_number?: string | null
   rccm?: string | null
   city?: string | null
@@ -101,7 +103,8 @@ async function loadCnpsEntityScope(
 const fmtAmount = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
 
 const ENTITY_COLUMNS = `id, name, cnps_number, dgi_number, rccm, city, address,
-                        country_code, legislation_pack_code, at_rate::text AS at_rate`
+                        country_code, legislation_pack_code, at_rate::text AS at_rate,
+                        TO_CHAR(cnps_affiliation_date, 'DD/MM/YYYY') AS cnps_affiliation_date`
 // CNP-002 — anti-injection CSV (OWASP A03) : neutralise +/-/=/@ et quote.
 const csvCell = (v: unknown) => encodeField(v, ';')
 
@@ -207,6 +210,27 @@ async function nniActuels<T extends { employee_id?: string | null; nni?: string 
     const nni = UUID_RE.test(id) ? (live.get(id) ?? '') : (decryptStoredValue(l.nni) ?? '')
     return { ...l, nni }
   })
+}
+
+/** Colonnes du CSV RNS (e-CNPS), dans l'ordre. */
+const RNS_CSV_HEADER = [
+  'NNI', 'NOM', 'PRENOM', 'N_CNPS', 'POSTE', 'PERIODE_DU', 'PERIODE_AU', 'MOIS_TRAVAILLES',
+  'SALAIRE_BRUT_ANNUEL', 'SALAIRE_SOUMIS_AM_PF_AT', 'SALAIRE_SOUMIS_RETRAITE',
+  'COTIS_SAL_ANNUELLE', 'COTIS_PAT_ANNUELLE', 'ITS_ANNUEL', 'TOTAL_PRELEVEMENTS_SAL',
+] as const
+
+/**
+ * Ligne TOTAL GÉNÉRAL du CSV RNS, chaque total sous SA colonne (P1-6 : le
+ * brut tombait sous MOIS_TRAVAILLES). Construite depuis l'en-tête : une
+ * colonne ajoutée ne peut plus décaler les totaux.
+ */
+function rnsTotalLine(count: number, totals: Partial<Record<(typeof RNS_CSV_HEADER)[number], number>>): string {
+  return RNS_CSV_HEADER.map((col, i) => {
+    if (i === 0) return 'TOTAL GÉNÉRAL'
+    if (i === 1) return `${count} salariés`
+    const v = totals[col]
+    return v === undefined ? '' : String(v)
+  }).join(';')
 }
 
 /** Refus de régénérer / redéposer une DISA déjà déposée (P1-3). */
@@ -1679,7 +1703,9 @@ ${salaries}
         `SELECT name,
                 COALESCE(cnps_number,'') AS cnps_number,
                 COALESCE(city,'Abidjan') AS city,
-                TO_CHAR(created_at, 'DD/MM/YYYY') AS cnps_affiliation_date,
+                -- P1-6 : vraie date d'affiliation (paramètres), vide si non
+                -- renseignée — jamais la date de création du tenant.
+                COALESCE(TO_CHAR(cnps_affiliation_date, 'DD/MM/YYYY'), '') AS cnps_affiliation_date,
                 COALESCE(city,'Abidjan') || ', Côte d''Ivoire' AS address
          FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema]
       )
@@ -1724,12 +1750,31 @@ ${salaries}
       empSql += ` GROUP BY e.id ORDER BY e.last_name, e.first_name`
 
       const empsRes = await rawPool.query<{
-        first_name: string; last_name: string; cnps_number: string
+        id: string; first_name: string; last_name: string; cnps_number: string
         hire_date: string; exit_date: string | null
         annual_salary: number; months_worked: number
       }>(empSql, params)
 
       if (!empsRes.rows.length) return reply.status(404).send({ error: 'Aucun employé trouvé' })
+
+      // P1-6 — salaires SOUMIS (assiette retraite plafonnée) et durée travaillée
+      // de la DISA : bulletins des périodes clôturées seulement, même calcul
+      // que le formulaire EN-GIC-11 (et plus le brut de tous les bulletins).
+      const rnsDisa = await collectDisa(
+        (sql, p) => rawPool.query<DisaSlipInput>(sql, p),
+        schema,
+        {
+          months,
+          legalEntityId: entity?.id ?? null,
+          extraWhere: [
+            entity ? '' : civPayslipFilter(schema),
+            await requestHrScope(request, 'e'),
+            employeeId ? `e.id = '${employeeId}'::uuid` : '',
+          ].filter(Boolean).join(' AND '),
+        },
+        getPackByCountry('CIV') ?? CIV_2024, 0, yr,
+      )
+      const rnsByEmployee = new Map(rnsDisa.rows.map((r) => [r.employee_id, r]))
 
       const { generateRnsPdf } = await import('../../services/rns-pdf.js')
 
@@ -1741,7 +1786,9 @@ ${salaries}
             name:            entity.name ?? tenant.name,
             address:         entity.address?.trim() || `${entity.city?.trim() || tenant.city}, Côte d'Ivoire`,
             cnpsNumber:      entity.cnps_number ?? '',
-            affiliationDate: tenant.cnps_affiliation_date,
+            // La filiale a son propre n° employeur, donc sa propre date :
+            // jamais celle du siège à sa place.
+            affiliationDate: entity.cnps_affiliation_date ?? '',
             city:            entity.city?.trim() || tenant.city,
           } : {
             name:            tenant.name,
@@ -1750,16 +1797,22 @@ ${salaries}
             affiliationDate: tenant.cnps_affiliation_date,
             city:            tenant.city,
           },
-          empsRes.rows.map(e => ({
-            lastName:     e.last_name,
-            firstName:    e.first_name,
-            cnpsNumber:   e.cnps_number,
-            hireDate:     e.hire_date,
-            exitDate:     e.exit_date,
-            annualSalary: e.annual_salary,
-            monthsWorked: e.months_worked,
-            year:         yr,
-          })),
+          empsRes.rows.map(e => {
+            const d = rnsByEmployee.get(e.id)
+            const period = employmentPeriod(yr, e.hire_date || null, e.exit_date)
+            return {
+              lastName:     e.last_name,
+              firstName:    e.first_name,
+              cnpsNumber:   e.cnps_number,
+              hireDate:     e.hire_date,
+              exitDate:     e.exit_date,
+              annualSalary: d?.salaire_soumis_retraite ?? 0,
+              monthsWorked: d?.duree_travaillee ?? 0,
+              year:         yr,
+              periodFrom:   period.from,
+              periodTo:     period.to,
+            }
+          }),
         )
       } catch (err) {
         // OWASP A10 — masquer les détails internes (template manquant, font fail)
@@ -1831,6 +1884,7 @@ ${salaries}
       const empsRes = await rawPool.query<{
         employee_id: string; first_name: string; last_name: string
         cnps_number: string; nni: string; job_title: string
+        hire_date: string | null; exit_date: string | null
         mois_travailles: string; salaire_brut_annuel: string
         cotis_sal_annuelle: string; cotis_pat_annuelle: string; its_annuel: string
       }>(
@@ -1838,6 +1892,8 @@ ${salaries}
                 COALESCE(e.cnps_number,'') AS cnps_number,
                 COALESCE(e.nni,'') AS nni,
                 COALESCE(e.job_title,'') AS job_title,
+                TO_CHAR(e.hire_date, 'YYYY-MM-DD') AS hire_date,
+                TO_CHAR(e.exit_date, 'YYYY-MM-DD') AS exit_date,
                 COUNT(ps.id)::text AS mois_travailles,
                 SUM(ps.gross_salary)::text AS salaire_brut_annuel,
                 SUM(ps.total_cnps_sal)::text AS cotis_sal_annuelle,
@@ -1848,6 +1904,8 @@ ${salaries}
          WHERE ps.month = ANY($1::text[])
            AND ${rnsScope}
            AND ${await requestHrScope(request, 'e')}
+           -- Données définitives : périodes de paie clôturées seulement (comme la DISA).
+           AND EXISTS (SELECT 1 FROM "${schema}".pay_periods ppc WHERE ppc.id = ps.period_id AND ppc.status = 'closed')
          GROUP BY e.id, e.first_name, e.last_name, e.cnps_number, e.nni, e.job_title
          ORDER BY e.last_name, e.first_name`,
         rnsParams,
@@ -1858,12 +1916,29 @@ ${salaries}
         return reply.status(404).send({ error: `Aucun bulletin pour l'année ${yr}` })
       }
 
+      // P1-6 — assiettes soumises et durée travaillée : accumulateur de la DISA.
+      const rnsDisa = await collectDisa(
+        (sql, p) => rawPool.query<DisaSlipInput>(sql, p),
+        schema,
+        {
+          months,
+          legalEntityId: entity?.id ?? null,
+          extraWhere: [entity ? '' : civPayslipFilter(schema), await requestHrScope(request, 'e')]
+            .filter(Boolean).join(' AND '),
+        },
+        getPackByCountry('CIV') ?? CIV_2024, 0, yr,
+      )
+      const rnsByEmployee = new Map(rnsDisa.rows.map((r) => [r.employee_id, r]))
+
       let totalBrut = 0; let totalCotisSal = 0; let totalCotisPat = 0; let totalIts = 0
+      let totalAmPfAt = 0; let totalRetraite = 0
       for (const emp of employees) {
         totalBrut     += parseInt(emp.salaire_brut_annuel ?? '0')
         totalCotisSal += parseInt(emp.cotis_sal_annuelle ?? '0')
         totalCotisPat += parseInt(emp.cotis_pat_annuelle ?? '0')
         totalIts      += parseInt(emp.its_annuel ?? '0')
+        totalAmPfAt   += rnsByEmployee.get(emp.employee_id)?.salaire_soumis_am_pf_at ?? 0
+        totalRetraite += rnsByEmployee.get(emp.employee_id)?.salaire_soumis_retraite ?? 0
       }
 
       const headerLines = [
@@ -1875,19 +1950,25 @@ ${salaries}
         `Date de génération : ${new Date().toLocaleDateString('fr-CI')}`,
         `Nombre de salariés : ${employees.length}`,
         '',
-        'NNI;NOM;PRENOM;N_CNPS;POSTE;MOIS_TRAVAILLES;SALAIRE_BRUT_ANNUEL;COTIS_SAL_ANNUELLE;COTIS_PAT_ANNUELLE;ITS_ANNUEL;TOTAL_PRELEVEMENTS_SAL',
+        RNS_CSV_HEADER.join(';'),
       ]
 
       const dataLines = employees.map(e => {
         const totalPrelevements = parseInt(e.cotis_sal_annuelle ?? '0') + parseInt(e.its_annuel ?? '0')
+        const d = rnsByEmployee.get(e.employee_id)
+        const period = employmentPeriod(yr, e.hire_date, e.exit_date)
         return [
           csvCell(e.nni),
           csvCell(e.last_name.toUpperCase()),
           csvCell(e.first_name),
           csvCell(e.cnps_number),
           csvCell(e.job_title),
-          csvCell(e.mois_travailles),
+          csvCell(period.from),
+          csvCell(period.to),
+          csvCell(String(d?.duree_travaillee ?? parseInt(e.mois_travailles ?? '0', 10))),
           csvCell(e.salaire_brut_annuel),
+          csvCell(String(d?.salaire_soumis_am_pf_at ?? 0)),
+          csvCell(String(d?.salaire_soumis_retraite ?? 0)),
           csvCell(e.cotis_sal_annuelle),
           csvCell(e.cotis_pat_annuelle),
           csvCell(e.its_annuel),
@@ -1897,7 +1978,11 @@ ${salaries}
 
       const footerLines = [
         '',
-        `TOTAL GÉNÉRAL;${employees.length} salariés;;;;${totalBrut};${totalCotisSal};${totalCotisPat};${totalIts};${totalCotisSal + totalIts}`,
+        rnsTotalLine(employees.length, {
+          SALAIRE_BRUT_ANNUEL: totalBrut, SALAIRE_SOUMIS_AM_PF_AT: totalAmPfAt, SALAIRE_SOUMIS_RETRAITE: totalRetraite,
+          COTIS_SAL_ANNUELLE: totalCotisSal, COTIS_PAT_ANNUELLE: totalCotisPat, ITS_ANNUEL: totalIts,
+          TOTAL_PRELEVEMENTS_SAL: totalCotisSal + totalIts,
+        }),
       ]
 
       const csv = [...headerLines, ...dataLines, ...footerLines].join('\r\n')

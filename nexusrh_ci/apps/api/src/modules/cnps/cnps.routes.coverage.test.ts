@@ -1329,8 +1329,21 @@ describe('GET /cnps/rns/:year/pdf — branches restantes', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ name: 'Sotra', cnps_number: 'C', city: 'Abidjan',
         cnps_affiliation_date: '01/01/2020', address: 'Abidjan, CI' }] })
-      .mockResolvedValueOnce({ rows: [{ first_name: 'A', last_name: 'KOUASSI', cnps_number: 'C',
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A, first_name: 'A', last_name: 'KOUASSI', cnps_number: 'C',
         hire_date: '2020-01-01', exit_date: '2024-06-01', annual_salary: 1000000, months_worked: 6 }] })
+      .mockResolvedValueOnce({ rows: [
+        // Bulletins clôturés de janvier à juin : brut 4 000 000, retraite plafonnée à 3 375 000.
+        ...[1, 2, 3, 4, 5, 6].map((n) => ({
+          employee_id: UUID_A, first_name: 'A', last_name: 'KOUASSI', cnps_number: 'C', birth_date: '1990-01-01',
+          hire_date: '2020-01-01', exit_date: '2024-06-01', period_id: `p${n}`, period_status: 'closed',
+          month: `2024-0${n}`, gross_salary: '4000000', total_cnps_sal: '0', total_cnps_pat: '0', its: '0',
+          lines: [{ code: '2000', base: 3375000, amount: 212625 }, { code: '3100', base: 75000, amount: 3750 }],
+        })),
+        // Juillet non clôturé : écarté
+        { employee_id: UUID_A, first_name: 'A', last_name: 'KOUASSI', cnps_number: 'C', birth_date: '1990-01-01',
+          hire_date: '2020-01-01', exit_date: '2024-06-01', period_id: 'p7', period_status: 'open',
+          month: '2024-07', gross_salary: '4000000', total_cnps_sal: '0', total_cnps_pat: '0', its: '0', lines: [] },
+      ] }) // bulletins (accumulateur DISA)
       .mockResolvedValueOnce({ rows: [] }) // audit
     const res = await app.inject({
       method: 'GET', url: `/cnps/rns/2024/pdf?employeeId=${UUID_A}`,
@@ -1338,6 +1351,40 @@ describe('GET /cnps/rns/:year/pdf — branches restantes', () => {
     })
     expect(res.statusCode).toBe(200)
     expect(res.headers['content-disposition']).toContain('KOUASSI')
+    // P1-6 — date d'affiliation du tenant, période réelle, assiette soumise, mois clôturés.
+    const [employer, emps] = vi.mocked(rnsPdf.generateRnsPdf).mock.calls.at(-1)!
+    expect(employer.affiliationDate).toBe('01/01/2020')
+    expect(emps[0]).toMatchObject({
+      annualSalary: 20_250_000, // 6 × 3 375 000 (et non 6 × 4 000 000 de brut)
+      monthsWorked: 6, periodFrom: '01/01/2024', periodTo: '01/06/2024',
+    })
+    const tenantSql = String(queryMock.mock.calls[0]![0])
+    expect(tenantSql).toContain("TO_CHAR(cnps_affiliation_date, 'DD/MM/YYYY')")
+    expect(tenantSql).not.toContain('created_at')
+    const page = queryMock.mock.calls.find((c) => String(c[0]).includes('ORDER BY ps.employee_id, ps.id'))!
+    expect(String(page[0])).toContain(`e.id = '${UUID_A}'::uuid`)
+  })
+
+  it('P1-6 : filiale sans date d\'affiliation → case vide, jamais celle du siège', async () => {
+    const rnsPdf = await import('../../services/rns-pdf.js')
+    vi.mocked(rnsPdf.generateRnsPdf).mockResolvedValueOnce(Buffer.from('OK'))
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A, name: 'Filiale', cnps_number: 'CI-F', country_code: 'CIV',
+        legislation_pack_code: 'CIV-2024', cnps_affiliation_date: null }] }) // filiale
+      .mockResolvedValueOnce({ rows: [{ name: 'Sotra', cnps_number: 'C', city: 'Abidjan',
+        cnps_affiliation_date: '01/01/1990', address: 'Abidjan, CI' }] })
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A, first_name: 'A', last_name: 'B', cnps_number: 'C',
+        hire_date: '2024-03-15', exit_date: null, annual_salary: 0, months_worked: 0 }] })
+      .mockResolvedValueOnce({ rows: [] }) // aucun bulletin clôturé
+      .mockResolvedValue({ rows: [] })
+    const res = await app.inject({
+      method: 'GET', url: `/cnps/rns/2024/pdf?legalEntityId=${UUID_A}`, headers: authHeaders(app, 'admin'),
+    })
+    expect(res.statusCode).toBe(200)
+    const [employer, emps] = vi.mocked(rnsPdf.generateRnsPdf).mock.calls.at(-1)!
+    expect(employer.affiliationDate).toBe('')
+    expect(employer.cnpsNumber).toBe('CI-F')
+    expect(emps[0]).toMatchObject({ annualSalary: 0, monthsWorked: 0, periodFrom: '15/03/2024', periodTo: '31/12/2024' })
   })
 })
 
@@ -1378,9 +1425,17 @@ describe('GET /cnps/rns/:year/export — CSV RNS', () => {
       .mockResolvedValueOnce({ rows: [{
         employee_id: UUID_A, first_name: 'Aïcha', last_name: 'Diallo',
         cnps_number: 'C', nni: 'N', job_title: 'Dev',
-        mois_travailles: '12', salaire_brut_annuel: '2400000',
-        cotis_sal_annuelle: '151200', cotis_pat_annuelle: '184800', its_annuel: '120000',
+        hire_date: '2024-02-01', exit_date: null,
+        mois_travailles: '11', salaire_brut_annuel: '2200000',
+        cotis_sal_annuelle: '138600', cotis_pat_annuelle: '169400', its_annuel: '110000',
       }] })
+      .mockResolvedValueOnce({ rows: Array.from({ length: 11 }, (_, i) => ({
+        employee_id: UUID_A, first_name: 'Aïcha', last_name: 'Diallo', cnps_number: 'C', birth_date: '1990-01-01',
+        hire_date: '2024-02-01', exit_date: null, period_id: `p${i}`, period_status: 'closed',
+        month: `2024-${String(i + 2).padStart(2, '0')}`, gross_salary: '200000', total_cnps_sal: '12600',
+        total_cnps_pat: '15400', its: '10000',
+        lines: [{ code: '2000', base: 200000, amount: 12600 }, { code: '3100', base: 75000, amount: 3750 }],
+      })) }) // bulletins clôturés (accumulateur DISA)
       .mockResolvedValueOnce({ rows: [] }) // audit
     const res = await app.inject({
       method: 'GET', url: '/cnps/rns/2024/export',
@@ -1389,7 +1444,27 @@ describe('GET /cnps/rns/:year/export — CSV RNS', () => {
     expect(res.statusCode).toBe(200)
     expect(res.headers['content-type']).toContain('text/csv')
     expect(res.body).toContain('RELEVÉ NOMINATIF')
-    expect(res.body).toContain('TOTAL GÉNÉRAL')
+    // P1-6 — période réelle, assiettes soumises (11 × 75 000 et 11 × 200 000),
+    // total aligné colonne par colonne sous l'en-tête.
+    const lines = res.body.replace('\uFEFF', '').split('\r\n')
+    const header = lines.find((l) => l.startsWith('NNI;'))!.split(';')
+    expect(header).toEqual([
+      'NNI', 'NOM', 'PRENOM', 'N_CNPS', 'POSTE', 'PERIODE_DU', 'PERIODE_AU', 'MOIS_TRAVAILLES',
+      'SALAIRE_BRUT_ANNUEL', 'SALAIRE_SOUMIS_AM_PF_AT', 'SALAIRE_SOUMIS_RETRAITE',
+      'COTIS_SAL_ANNUELLE', 'COTIS_PAT_ANNUELLE', 'ITS_ANNUEL', 'TOTAL_PRELEVEMENTS_SAL',
+    ])
+    const row = lines.find((l) => l.includes('DIALLO'))!.split(';')
+    expect(row.slice(5)).toEqual(['01/02/2024', '31/12/2024', '11', '2200000', '825000', '2200000', '138600', '169400', '110000', '248600'])
+    const total = lines.find((l) => l.startsWith('TOTAL GÉNÉRAL'))!.split(';')
+    expect(total).toHaveLength(header.length)
+    const col = (name: string) => total[header.indexOf(name)]
+    expect(col('MOIS_TRAVAILLES')).toBe('')
+    expect(col('SALAIRE_BRUT_ANNUEL')).toBe('2200000')
+    expect(col('SALAIRE_SOUMIS_AM_PF_AT')).toBe('825000')
+    expect(col('SALAIRE_SOUMIS_RETRAITE')).toBe('2200000')
+    expect(col('TOTAL_PRELEVEMENTS_SAL')).toBe('248600')
+    const agg = queryMock.mock.calls[1]!
+    expect(String(agg[0])).toContain("ppc.status = 'closed'")
     const auditCall = queryMock.mock.calls.find((c) => String(c[0]).includes('audit_log'))
     expect(auditCall?.[1]?.[1]).toBe('cnps.rns_csv_exported')
   })
@@ -1403,6 +1478,7 @@ describe('GET /cnps/rns/:year/export — CSV RNS', () => {
         mois_travailles: '12', salaire_brut_annuel: '2400000',
         cotis_sal_annuelle: '151200', cotis_pat_annuelle: '184800', its_annuel: '120000',
       }] })
+      .mockResolvedValueOnce({ rows: [] }) // bulletins clôturés (accumulateur DISA)
       .mockResolvedValueOnce({ rows: [] }) // audit
     const res = await app.inject({
       method: 'GET', url: '/cnps/rns/2024/export',

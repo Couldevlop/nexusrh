@@ -294,6 +294,24 @@ export function frDate(iso: string | null | undefined): string {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : ''
 }
 
+/**
+ * Période d'emploi dans l'exercice (RNS EN-GDAV-06) : du max(01/01, embauche)
+ * au min(31/12, départ), en JJ/MM/AAAA. Embauche après l'exercice ou départ
+ * avant : période vide ('' / '').
+ */
+export function employmentPeriod(
+  year: number, hireDate: string | null | undefined, exitDate: string | null | undefined,
+): { from: string; to: string } {
+  const start = `${year}-01-01`
+  const end = `${year}-12-31`
+  const hire = /^\d{4}-\d{2}-\d{2}/.test(hireDate ?? '') ? (hireDate as string).slice(0, 10) : start
+  const exit = /^\d{4}-\d{2}-\d{2}/.test(exitDate ?? '') ? (exitDate as string).slice(0, 10) : end
+  const from = hire > start ? hire : start
+  const to = exit < end ? exit : end
+  if (from > to) return { from: '', to: '' }
+  return { from: frDate(from), to: frDate(to) }
+}
+
 /** Assiettes, branches et cotisations d'UN bulletin. */
 export interface SlipBases {
   gross: number

@@ -33,6 +33,7 @@ import { EmployeeLinkPicker } from '@/components/employees/EmployeeLinkPicker'
 interface TenantSettings {
   id: string; name: string; slug: string; plan_type: string; status: string
   sector: string | null; city: string | null; cnps_number: string | null
+  cnps_affiliation_date?: string | null
   dgi_number: string | null; rccm: string | null; at_rate: string | null
   primary_color: string; secondary_color: string; logo_url: string | null
   max_users: number; max_employees: number
@@ -69,6 +70,7 @@ interface PayrollRule {
 }
 interface LegalEntity {
   id: string; name: string; rccm: string | null; cnps_number: string | null
+  cnps_affiliation_date?: string | null
   dgi_number: string | null; address: string | null; city: string; legal_form: string
   collective_agreement: string | null; at_rate: string; employees_count: number
   country_code: string | null; legislation_pack_code: string | null
@@ -673,6 +675,7 @@ function GeneralTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
           {field('name', t('general.fields.name'))}
           {field('city', t('general.fields.city'))}
           {field('cnps_number', t('general.fields.cnpsNumber'))}
+          {field('cnps_affiliation_date', t('general.fields.cnpsAffiliationDate'), 'date')}
           {field('dgi_number', t('general.fields.dgiNumber'))}
           {field('rccm', t('general.fields.rccm'))}
           {field('at_rate', t('general.fields.atRate'))}
@@ -1781,6 +1784,7 @@ const COUNTRY_OPTIONS: Array<{ code: string; flag: string; pack: string; currenc
 
 interface LegalEntityForm {
   name: string; rccm: string; cnps_number: string; dgi_number: string
+  cnps_affiliation_date: string
   address: string; city: string; legal_form: string
   collective_agreement: string; at_rate: string
   country_code: string; legislation_pack_code: string
@@ -1789,7 +1793,7 @@ interface LegalEntityForm {
 }
 
 const EMPTY_LE_FORM: LegalEntityForm = {
-  name: '', rccm: '', cnps_number: '', dgi_number: '',
+  name: '', rccm: '', cnps_number: '', dgi_number: '', cnps_affiliation_date: '',
   address: '', city: 'Abidjan', legal_form: 'SARL',
   collective_agreement: '', at_rate: '0.02',
   country_code: 'CIV', legislation_pack_code: 'CIV-2024',
@@ -1843,6 +1847,7 @@ function LegalEntitiesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
     setEditingId(e.id)
     setForm({
       name: e.name, rccm: e.rccm ?? '', cnps_number: e.cnps_number ?? '',
+      cnps_affiliation_date: (e.cnps_affiliation_date ?? '').slice(0, 10),
       dgi_number: e.dgi_number ?? '', address: e.address ?? '', city: e.city,
       legal_form: e.legal_form, collective_agreement: e.collective_agreement ?? '',
       at_rate: e.at_rate, country_code: e.country_code ?? 'CIV',
@@ -1855,7 +1860,10 @@ function LegalEntitiesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
 
   const save = useMutation({
     mutationFn: (d: LegalEntityForm) => {
-      const payload = { ...d, at_rate: parseFloat(d.at_rate), raf_user_id: d.raf_user_id || null }
+      const payload = {
+        ...d, at_rate: parseFloat(d.at_rate), raf_user_id: d.raf_user_id || null,
+        cnps_affiliation_date: d.cnps_affiliation_date || null,
+      }
       return editingId
         ? api.patch(`/settings/legal-entities/${editingId}`, payload)
         : api.post('/settings/legal-entities', payload)
@@ -2057,6 +2065,12 @@ function LegalEntitiesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
                   <label className="text-xs font-medium text-muted-foreground">{t('legalEntities.modal.cnpsNumber')}</label>
                   <input value={form.cnps_number} onChange={e => setForm(p => ({ ...p, cnps_number: e.target.value }))}
                     className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none font-mono" />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-muted-foreground">{t('legalEntities.modal.cnpsAffiliationDate')}</label>
+                  <input type="date" value={form.cnps_affiliation_date}
+                    onChange={e => setForm(p => ({ ...p, cnps_affiliation_date: e.target.value }))}
+                    className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none" />
                 </div>
                 <div>
                   <label className="text-xs font-medium text-muted-foreground">{t('legalEntities.modal.dgiNumber')}</label>

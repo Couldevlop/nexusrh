@@ -69,11 +69,21 @@ export function cnpsMonthlyTotalsStatements(schemaName: string): string[] {
   ]
 }
 
+/**
+ * P1-6 — date d'affiliation CNPS propre à chaque filiale (son n° employeur a
+ * sa propre date) ; celle du tenant est dans `platform.tenants`. NULL = non
+ * renseignée : le RNS l'imprime vide, sans hériter de celle du siège.
+ */
+export function legalEntityAffiliationStatements(schemaName: string): string[] {
+  return [`ALTER TABLE "${schemaName}".legal_entities ADD COLUMN IF NOT EXISTS cnps_affiliation_date date`]
+}
+
 /** Toutes les migrations du module, dans l'ordre d'application. */
 export function cnpsDeclarationStatements(schemaName: string): string[] {
   return [
     ...cnpsNniPurgeStatements(schemaName),
     ...disaLifecycleStatements(schemaName),
     ...cnpsMonthlyTotalsStatements(schemaName),
+    ...legalEntityAffiliationStatements(schemaName),
   ]
 }

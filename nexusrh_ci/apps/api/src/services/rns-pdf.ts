@@ -37,9 +37,13 @@ export interface RnsEmployee {
   cnpsNumber:   string
   hireDate:     string
   exitDate?:    string | null
+  /** Salaires annuels SOUMIS à cotisations (assiette retraite plafonnée). */
   annualSalary: number
   monthsWorked: number
   year:         number
+  /** Période d'emploi dans l'exercice, JJ/MM/AAAA (défaut : exercice entier). */
+  periodFrom?:  string
+  periodTo?:    string
 }
 
 export interface RnsEmployer {
@@ -160,8 +164,8 @@ function acroValues(employer: RnsEmployer, emp: RnsEmployee): Record<string, str
     matricule_cnps:      emp.cnpsNumber,
     date_embauche:       hireStr,
     date_cessation:      exitStr,
-    periode_du:          `01/01/${emp.year}`,
-    periode_au:          `31/12/${emp.year}`,
+    periode_du:          emp.periodFrom ?? `01/01/${emp.year}`,
+    periode_au:          emp.periodTo ?? `31/12/${emp.year}`,
   }
 }
 
@@ -243,8 +247,8 @@ function overlayFromCoords(
   drawAt(emp.cnpsNumber || null,                                   c.employee.matriculeCnps)
   drawAt(emp.hireDate ? new Date(emp.hireDate).toLocaleDateString('fr-CI') : null, c.employee.hireDate)
   drawAt(emp.exitDate ? new Date(emp.exitDate).toLocaleDateString('fr-CI') : null, c.employee.exitDate)
-  drawAt(`01/01/${emp.year}`,                                      c.employee.periodFrom)
-  drawAt(`31/12/${emp.year}`,                                      c.employee.periodTo)
+  drawAt(emp.periodFrom ?? `01/01/${emp.year}`,                    c.employee.periodFrom)
+  drawAt(emp.periodTo ?? `31/12/${emp.year}`,                      c.employee.periodTo)
   drawAt(emp.monthsWorked > 0 ? String(emp.monthsWorked) : null,   c.employee.monthsWorked)
 
   // Salaire

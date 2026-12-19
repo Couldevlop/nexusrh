@@ -14,7 +14,7 @@ import ExcelJS from 'exceljs'
 import { calculatePayrollCI, type PayrollContext } from './payroll-engine-ci.js'
 import { CIV_2024 } from './legislation-packs.js'
 import {
-  aggregateDisa, buildDisaCsv, buildDisaXlsx, isDisaFormat, DISA_COLUMNS, collectDisa, DISA_SLIPS_PAGE_SQL,
+  aggregateDisa, buildDisaCsv, buildDisaXlsx, isDisaFormat, DISA_COLUMNS, collectDisa, DISA_SLIPS_PAGE_SQL, employmentPeriod,
   type DisaSlipInput, type DisaRow,
 } from './disa-export.js'
 
@@ -222,6 +222,20 @@ describe('DISA — lecture par pages (P1-7 : plus de plafond d\'effectif)', () =
     expect(sql).toContain('($3::uuid IS NULL OR (ps.employee_id, ps.id) > ($3::uuid, $4::uuid))')
     expect(sql).toContain('ORDER BY ps.employee_id, ps.id')
     expect(sql).toContain('LIMIT $5')
+  })
+})
+
+describe('employmentPeriod — période d\'emploi dans l\'exercice (RNS)', () => {
+  it.each([
+    [null, null, '01/01/2025', '31/12/2025'],
+    ['2019-02-01', null, '01/01/2025', '31/12/2025'],
+    ['2025-06-15', null, '15/06/2025', '31/12/2025'],
+    ['2018-04-01', '2025-09-30', '01/01/2025', '30/09/2025'],
+    ['2025-03-01', '2025-03-31', '01/03/2025', '31/03/2025'],
+    ['2026-01-05', null, '', ''],
+    ['2010-01-01', '2024-12-31', '', ''],
+  ])('embauche %s, départ %s → du %s au %s', (hire, exit, from, to) => {
+    expect(employmentPeriod(2025, hire, exit)).toEqual({ from, to })
   })
 })
 
