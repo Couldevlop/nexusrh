@@ -31,6 +31,7 @@ import {
   loadContractEmployer, saveContractProposal, proposalFileName,
 } from '../modules/recruitment/contract-proposal.service.js'
 import { hireApplication } from '../modules/recruitment/hire.service.js'
+import { seedHireManager } from './seed-hierarchy.js'
 import { refreshJourneyStatus } from '../services/onboarding.service.js'
 
 // ── Aléa déterministe ───────────────────────────────────────────────────────
@@ -705,7 +706,10 @@ export async function seedRecruitmentJourney(
     const start = isoDate(new Date(Date.now() - arrivalDaysAgo * DAY))
     const hiredDaysAgo = Math.max(arrivalDaysAgo + 10, 1)
     await proposalFor(h, start, i % 3 === 0)
-    const result = await hireApplication(schema, h.appId, {}, { userId: actor.id, ip: null })
+    // Le service d'embauche exige un responsable (sauf sommet) : celui du
+    // service de l'offre, à défaut le sommet du tenant.
+    const hireManager = await seedHireManager(pool, schema, h.appId)
+    const result = await hireApplication(schema, h.appId, hireManager ? { managerId: hireManager } : {}, { userId: actor.id, ip: null })
     if (!result) throw new Error(`embauche impossible pour la candidature ${h.appId}`)
     const employeeId = result.employeeId
     const hiredAt = daysAgo(hiredDaysAgo, 12)
