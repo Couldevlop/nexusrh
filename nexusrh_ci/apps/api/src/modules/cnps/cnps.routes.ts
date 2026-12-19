@@ -28,6 +28,7 @@ import {
   DISA_FORMAT, buildDisaCsv, buildDisaXlsx, collectDisa, employmentPeriod, isDisaFormat,
   type DisaSlipInput,
 } from '../../services/disa-export.js'
+import { checkCanDeactivate } from '../../services/employee-hierarchy.guard.js'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/
@@ -1297,6 +1298,15 @@ ${salaries}
       if (rules && (reason === 'dismissal' || reason === 'retirement')
         && ancienneteMois >= (rules.severanceMinSeniorityMonths ?? 12)) {
         indemnite = severanceAmount(ancienneteMois, baseSalary, rules)
+      }
+
+      // La cessation désactive le salarié : son équipe doit d'abord être réaffectée.
+      const deactivation = await checkCanDeactivate(rawPool, schema, employeeId, await requestHrScope(request, 'e'))
+      if (!deactivation.ok) {
+        return reply.status(deactivation.status).send({
+          error: deactivation.error, code: deactivation.code,
+            employees: deactivation.employees, hiddenCount: deactivation.hiddenCount,
+        })
       }
 
       // Enregistrer l'événement RH

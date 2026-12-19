@@ -44,13 +44,20 @@ export async function renderOrgChartPdf(layout: Layout, title: string): Promise<
   page.drawText(pdfSafe(title), { x: 28, y: totalH - 28, size: 16, font: fontBold, color: navy })
 
   // Liens parent → enfant
+  // Segments orthogonaux ; pointillés pour un rattachement déduit.
   for (const e of edges) {
-    page.drawLine({
-      start: { x: e.x1, y: toPdfY(e.y1 + off) },
-      end: { x: e.x2, y: toPdfY(e.y2 + off) },
-      thickness: 1.2,
-      color: line,
-    })
+    for (let i = 1; i < e.points.length; i++) {
+      const a = e.points[i - 1]
+      const b = e.points[i]
+      if (!a || !b) continue
+      page.drawLine({
+        start: { x: a.x, y: toPdfY(a.y + off) },
+        end: { x: b.x, y: toPdfY(b.y + off) },
+        thickness: 1.2,
+        color: line,
+        ...(e.dashed ? { dashArray: [4, 3] } : {}),
+      })
+    }
   }
 
   // Boîtes + textes
@@ -65,11 +72,11 @@ export async function renderOrgChartPdf(layout: Layout, title: string): Promise<
       borderWidth: 1.2,
     })
     n.lines.forEach((rawLine, i) => {
-      const fy = toPdfY(n.y + off + 18 + i * 14)
+      const fy = toPdfY(n.y + off + (n.compact ? 14 + i * 12 : 18 + i * 14))
       page.drawText(pdfSafe(rawLine), {
-        x: n.x + 10,
+        x: n.x + 8,
         y: fy,
-        size: i === 0 ? 10.5 : 9,
+        size: n.compact ? (i === 0 ? 9 : 8) : (i === 0 ? 10.5 : 9),
         font: i === 0 ? fontBold : font,
         color: i === 0 ? navy : slate,
       })

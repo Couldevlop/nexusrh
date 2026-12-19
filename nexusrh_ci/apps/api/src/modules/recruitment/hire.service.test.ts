@@ -16,6 +16,10 @@ interface FakeState {
   inserts: { employees: unknown[][]; journeys: unknown[][]; builtin: number; steps: number }
   appUpdates: unknown[][]
   documents: Array<{ id: string; employee_id: string; bytes: string; params: unknown[] }>
+  /** Sommet déjà en place (salarié actif sans responsable) — null : tenant vide. */
+  apex: { id: string; first_name: string; last_name: string } | null
+  /** Salariés actifs pouvant être choisis comme responsable. */
+  activeManagers: string[]
 }
 
 const { state, queryMock, auditMock, emitMock } = vi.hoisted(() => {
@@ -26,6 +30,13 @@ const { state, queryMock, auditMock, emitMock } = vi.hoisted(() => {
   const queryMock = vi.fn(async (rawSql: string, params: unknown[] = []) => {
     const sql = flat(String(rawSql))
     if (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql)) return { rows: [] }
+    // ── Règle « pas de salarié sans hiérarchie » (employee-hierarchy.guard) ──
+    if (sql.startsWith('SELECT e.id, e.first_name, e.last_name FROM "tenant_sotra".employees e WHERE e.manager_id IS NULL')) {
+      return { rows: state.apex ? [state.apex] : [] }
+    }
+    if (sql.startsWith('SELECT e.id FROM "tenant_sotra".employees e WHERE e.id = $1 AND e.is_active = true')) {
+      return { rows: state.activeManagers.includes(String(params[0])) ? [{ id: params[0] }] : [] }
+    }
     if (sql.includes('FROM "tenant_sotra".applications a LEFT JOIN')) {
       return { rows: state.application ? [state.application] : [] }
     }
@@ -155,6 +166,8 @@ beforeEach(() => {
   state.inserts = { employees: [], journeys: [], builtin: 0, steps: 0 }
   state.appUpdates = []
   state.documents = []
+  state.apex = null
+  state.activeManagers = []
   queryMock.mockClear()
   auditMock.mockClear()
   emitMock.mockClear()
@@ -318,6 +331,31 @@ describe('hireApplication — fiche employé', () => {
       .rejects.toBeInstanceOf(HireError)
     expect(state.inserts.employees).toHaveLength(0)
     expect(state.appUpdates).toHaveLength(0)
+  })
+
+  it('pas de salarié sans hiérarchie : sans responsable alors qu\'un sommet existe → 400, aucune écriture', async () => {
+    state.apex = { id: 'emp-dg', first_name: 'Nadège', last_name: 'Coulibaly' }
+    await expect(hireApplication(SCHEMA, APP_ID, {}, ACTOR))
+      .rejects.toMatchObject({ statusCode: 400, code: 'MANAGER_REQUIRED' })
+    await expect(hireApplication(SCHEMA, APP_ID, { managerId: '44444444-4444-4444-8444-444444444444' }, ACTOR))
+      .rejects.toMatchObject({ statusCode: 400, code: 'MANAGER_INVALID' })
+    expect(state.inserts.employees).toHaveLength(0)
+    expect(state.appUpdates).toHaveLength(0)
+  })
+
+  it('responsable actif choisi : recopié sur la fiche créée', async () => {
+    state.apex = { id: 'emp-dg', first_name: 'Nadège', last_name: 'Coulibaly' }
+    state.activeManagers = ['emp-dg']
+    const r = await hireApplication(SCHEMA, APP_ID, { managerId: 'emp-dg' }, ACTOR)
+    expect(r?.status).toBe('created')
+    expect(state.inserts.employees[0]).toContain('emp-dg')
+  })
+
+  it('fiche existante reliée : aucun contrôle de responsable (la fiche garde le sien)', async () => {
+    state.apex = { id: 'emp-dg', first_name: 'Nadège', last_name: 'Coulibaly' }
+    state.employees = [{ id: 'emp-existing', email: 'koffi.yao@mail.ci', deleted_at: null, employee_number: 'MAT00007' }]
+    const r = await hireApplication(SCHEMA, APP_ID, {}, ACTOR)
+    expect(r?.status).toBe('linked_existing')
   })
 
   it('candidature inconnue → null', async () => {

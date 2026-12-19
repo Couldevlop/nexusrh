@@ -22,6 +22,7 @@
  */
 import bcrypt from 'bcryptjs'
 import { pool } from '../db/pool.js'
+import { applySeedHierarchy } from '../db/seed-hierarchy.js'
 import {
   createPlatformSchema,
   provisionTenantSchema,
@@ -92,6 +93,8 @@ function congesAsOf(e: Emp, year: number, month1to12: number): { acquired: numbe
 
 interface Emp {
   key: string
+  /** Clé du responsable hiérarchique (absent = sommet, le CEO). Toujours défini AVANT. */
+  manager?: string
   firstName: string
   lastName: string
   email: string
@@ -166,12 +169,12 @@ export async function seedWoyaa(opts: { drop?: boolean; report?: boolean } = {})
   // 4) Effectif (salaires en NET → gross-up). Hypothèse : célibataire, 0 enfant.
   const employees: Emp[] = [
     { key: 'ceo', firstName: 'Konan',  lastName: 'Yao',       email: 'ceo@woyaa.ci',          gender: 'M', jobTitle: 'Directeur Général (CEO)',     dept: 'Direction Générale',   category: 'Cadre supérieur', netTarget: 1_600_000, hireDate: '2025-02-05', maritalStatus: 'single', childrenCount: 0 },
-    { key: 'drh', firstName: 'Aïcha',  lastName: 'Touré',     email: 'drh@woyaa.ci',          gender: 'F', jobTitle: 'Directrice des Ressources Humaines', dept: 'Ressources Humaines', category: 'Cadre supérieur', netTarget: 1_200_000, hireDate: '2025-03-05', maritalStatus: 'single', childrenCount: 0 },
-    { key: 'dc',  firstName: 'Marc',   lastName: 'Kouadio',   email: 'commercial@woyaa.ci',   gender: 'M', jobTitle: 'Directeur Commercial',        dept: 'Commercial',           category: 'Cadre supérieur', netTarget: 1_000_000, hireDate: '2025-03-05', maritalStatus: 'single', childrenCount: 0 },
-    { key: 'rhm', firstName: 'Fatou',  lastName: 'Diallo',    email: 'rh.manager@woyaa.ci',   gender: 'F', jobTitle: 'RH Manager',                  dept: 'Ressources Humaines',  category: 'Cadre',           netTarget: 350_000,   hireDate: '2025-04-05', maritalStatus: 'single', childrenCount: 0 },
-    { key: 'com', firstName: 'Awa',    lastName: 'Bamba',     email: 'commerciale@woyaa.ci',  gender: 'F', jobTitle: 'Chargée commerciale',         dept: 'Commercial',           category: 'Agent de maîtrise', netTarget: 350_000, hireDate: '2025-04-05', maritalStatus: 'single', childrenCount: 0 },
-    { key: 'sec', firstName: 'Mariam', lastName: 'Koné',      email: 'secretaire@woyaa.ci',   gender: 'F', jobTitle: 'Secrétaire de direction',     dept: 'Direction Générale',   category: 'Agent de maîtrise', netTarget: 350_000, hireDate: '2025-04-05', maritalStatus: 'single', childrenCount: 0 },
-    { key: 'it',  firstName: 'Ibrahim', lastName: 'Cissé',    email: 'informaticien@woyaa.ci', gender: 'M', jobTitle: 'Maintenancier informaticien', dept: 'Informatique',         category: 'Agent de maîtrise', netTarget: 350_000, hireDate: '2025-04-05', maritalStatus: 'single', childrenCount: 0 },
+    { key: 'drh', manager: 'ceo', firstName: 'Aïcha',  lastName: 'Touré',     email: 'drh@woyaa.ci',          gender: 'F', jobTitle: 'Directrice des Ressources Humaines', dept: 'Ressources Humaines', category: 'Cadre supérieur', netTarget: 1_200_000, hireDate: '2025-03-05', maritalStatus: 'single', childrenCount: 0 },
+    { key: 'dc', manager: 'ceo',  firstName: 'Marc',   lastName: 'Kouadio',   email: 'commercial@woyaa.ci',   gender: 'M', jobTitle: 'Directeur Commercial',        dept: 'Commercial',           category: 'Cadre supérieur', netTarget: 1_000_000, hireDate: '2025-03-05', maritalStatus: 'single', childrenCount: 0 },
+    { key: 'rhm', manager: 'drh', firstName: 'Fatou',  lastName: 'Diallo',    email: 'rh.manager@woyaa.ci',   gender: 'F', jobTitle: 'RH Manager',                  dept: 'Ressources Humaines',  category: 'Cadre',           netTarget: 350_000,   hireDate: '2025-04-05', maritalStatus: 'single', childrenCount: 0 },
+    { key: 'com', manager: 'dc', firstName: 'Awa',    lastName: 'Bamba',     email: 'commerciale@woyaa.ci',  gender: 'F', jobTitle: 'Chargée commerciale',         dept: 'Commercial',           category: 'Agent de maîtrise', netTarget: 350_000, hireDate: '2025-04-05', maritalStatus: 'single', childrenCount: 0 },
+    { key: 'sec', manager: 'ceo', firstName: 'Mariam', lastName: 'Koné',      email: 'secretaire@woyaa.ci',   gender: 'F', jobTitle: 'Secrétaire de direction',     dept: 'Direction Générale',   category: 'Agent de maîtrise', netTarget: 350_000, hireDate: '2025-04-05', maritalStatus: 'single', childrenCount: 0 },
+    { key: 'it', manager: 'ceo',  firstName: 'Ibrahim', lastName: 'Cissé',    email: 'informaticien@woyaa.ci', gender: 'M', jobTitle: 'Maintenancier informaticien', dept: 'Informatique',         category: 'Agent de maîtrise', netTarget: 350_000, hireDate: '2025-04-05', maritalStatus: 'single', childrenCount: 0 },
   ]
 
   // Admin du tenant
@@ -182,24 +185,29 @@ export async function seedWoyaa(opts: { drop?: boolean; report?: boolean } = {})
      ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash`,
     [adminHash])
 
+  const idByKey = new Map<string, string>()
   for (const e of employees) {
     e.brut = grossUp(e.netTarget, e.maritalStatus, e.childrenCount)
+    // Responsable déjà inséré (le CEO, sommet, vient en premier).
+    const managerId = e.manager ? idByKey.get(e.manager) ?? null : null
     const r = await pool.query<{ id: string }>(
       `INSERT INTO "${SCHEMA}".employees
          (first_name, last_name, email, gender, nni, cnps_number,
           mobile_money_provider, mobile_money_phone, department_id, job_title,
           professional_category, contract_type, hire_date, base_salary, weekly_hours,
-          city, marital_status, children_count, is_active)
-       VALUES ($1,$2,$3,$4,$5,$6,'wave',$7,$8,$9,$10,'cdi',$11,$12,$15,'Abidjan',$13,$14,true)
+          city, marital_status, children_count, is_active, manager_id)
+       VALUES ($1,$2,$3,$4,$5,$6,'wave',$7,$8,$9,$10,'cdi',$11,$12,$15,'Abidjan',$13,$14,true,$16)
        RETURNING id`,
       [e.firstName, e.lastName, e.email, e.gender,
        `CI${Math.floor(100000000 + Math.random() * 899999999)}`,
        `CI${Math.floor(10000000 + Math.random() * 89999999)}A`,
        `+22507${Math.floor(10000000 + Math.random() * 89999999)}`,
        deptId[e.dept], e.jobTitle, e.category, e.hireDate, e.brut, e.maritalStatus, e.childrenCount,
-       weeklyHours(e.category)],
+       weeklyHours(e.category),
+       managerId],
     )
     e.id = r.rows[0]!.id
+    idByKey.set(e.key, e.id)
     // Contrat OHADA CDI
     await pool.query(
       `INSERT INTO "${SCHEMA}".contracts
@@ -208,6 +216,8 @@ export async function seedWoyaa(opts: { drop?: boolean; report?: boolean } = {})
        VALUES ($1,'cdi',$2,$3,$6,'Convention conseil/services CI',$4,$5,true,true,'active')`,
       [e.id, e.hireDate, e.brut, e.jobTitle, e.category, weeklyHours(e.category)])
   }
+  // Responsables des services (DG pour la Direction Générale, etc.).
+  await applySeedHierarchy(pool, SCHEMA)
   // Lier l'employé "secrétaire" et "ceo" à des comptes self-service
   for (const e of employees) {
     await pool.query(

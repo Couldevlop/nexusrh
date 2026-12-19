@@ -944,7 +944,7 @@ function EmailSmtpCard() {
 }
 
 // ── Tab: Utilisateurs ─────────────────────────────────────────────────────────
-const EMPTY_USER_FORM = { email: '', first_name: '', last_name: '', role: 'employee', department_id: '', employee_id: '', is_active: true }
+const EMPTY_USER_FORM = { email: '', first_name: '', last_name: '', role: 'employee', department_id: '', manager_id: '', employee_id: '', is_active: true }
 
 // Exporté pour les tests de composant (users-tab.test.tsx).
 export function UsersTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
@@ -963,6 +963,11 @@ export function UsersTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
   })
   const users = data?.data ?? []
   const depts = deptsData?.data ?? []
+  const { data: managerData } = useQuery<{ data: Array<{ id: string; first_name: string; last_name: string; job_title: string | null }> }>({
+    queryKey: ['employee-manager-options'],
+    queryFn: () => api.get('/employees/manager-options').then(r => r.data).catch(() => ({ data: [] })),
+  })
+  const managerOptions = managerData?.data ?? []
 
   const [resetResult, setResetResult] = useState<{ name: string; pwd: string; emailSent: boolean } | null>(null)
   const [copied, setCopied] = useState(false)
@@ -972,6 +977,9 @@ export function UsersTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
   const create = useMutation({
     mutationFn: (d: typeof form) => api.post('/settings/users', {
       ...d, department_id: d.department_id || undefined, employee_id: d.employee_id || undefined,
+      // Responsable de la fiche squelette (créée seulement avec un département
+      // et sans fiche liée) — obligatoire côté API sauf pour le sommet.
+      manager_id: d.department_id && !d.employee_id && d.manager_id ? d.manager_id : undefined,
     }),
     onSuccess: (res) => {
       setTempPwd({ pwd: res.data.tempPassword, emailSent: !!res.data.emailSent })
@@ -1310,6 +1318,19 @@ export function UsersTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
                       <p className="mt-1 text-xs text-muted-foreground">{t('users.form.noDepartmentsHint')}</p>
                     )}
                   </div>
+                  {form.department_id && !form.employee_id && (
+                    <div>
+                      <label className="text-xs font-medium text-muted-foreground">{t('users.form.manager')}</label>
+                      <select value={form.manager_id} onChange={e => setForm(p => ({ ...p, manager_id: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none">
+                        <option value="">{t('users.form.chooseManager')}</option>
+                        {managerOptions.map(m => (
+                          <option key={m.id} value={m.id}>{m.last_name} {m.first_name}{m.job_title ? ` — ${m.job_title}` : ''}</option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-xs text-muted-foreground">{t('users.form.managerHelp')}</p>
+                    </div>
+                  )}
                   <div>
                     <label className="text-xs font-medium text-muted-foreground">{t('users.form.status')}</label>
                     <select value={form.is_active ? 'true' : 'false'} onChange={e => setForm(p => ({ ...p, is_active: e.target.value === 'true' }))}
@@ -2161,10 +2182,12 @@ export const IMPORT_TEMPLATES: ImportTemplate[] = [
     // heures_hebdo / categorie / iban / banque : lues par le serveur depuis
     // toujours, mais absentes du modèle — RIB, banque, temps de travail et
     // catégorie conventionnelle étaient donc perdus à chaque reprise.
-    headers: ['prenom','nom','email','date_naissance','telephone','poste','departement','date_embauche','salaire_brut','type_contrat','statut','sexe','numero_cnps','ville','matricule','heures_hebdo','categorie','iban','banque'],
+    // email_responsable : responsable hiérarchique (salarié en base ou ligne
+    // PRÉCÉDENTE du fichier). Vide = sommet de la hiérarchie, accepté une seule fois.
+    headers: ['prenom','nom','email','date_naissance','telephone','poste','departement','date_embauche','salaire_brut','type_contrat','statut','sexe','numero_cnps','ville','matricule','heures_hebdo','categorie','iban','banque','email_responsable'],
     example: [
-      ['Kouamé','Konan','k.konan@entreprise.ci','1985-03-15','+225 07 12 34 56','Développeur Senior','Engineering','2022-01-10','450000','CDI','active','M','CI-123456','Abidjan','MAT00101','40','C5','CI05 CI00 1234 5678 9012 34','SGBCI'],
-      ['Aminata','Traoré','a.traore@entreprise.ci','1990-07-22','+225 05 98 76 54','Chef de projet','Direction','2021-06-01','650000','CDI','active','F','CI-789012','Abidjan','','40','M1','',''],
+      ['Aminata','Traoré','a.traore@entreprise.ci','1990-07-22','+225 05 98 76 54','Directrice générale','Direction','2021-06-01','650000','CDI','active','F','CI-789012','Abidjan','','40','M1','','',''],
+      ['Kouamé','Konan','k.konan@entreprise.ci','1985-03-15','+225 07 12 34 56','Développeur Senior','Engineering','2022-01-10','450000','CDI','active','M','CI-123456','Abidjan','MAT00101','40','C5','CI05 CI00 1234 5678 9012 34','SGBCI','a.traore@entreprise.ci'],
     ],
   },
   {

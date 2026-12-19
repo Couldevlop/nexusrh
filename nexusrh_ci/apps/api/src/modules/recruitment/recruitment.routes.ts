@@ -169,6 +169,8 @@ const stageBodySchema = z.object({
     hireDate: z.string().regex(ISO_DATE_RE, 'Date attendue au format YYYY-MM-DD').optional(),
     departmentId: z.guid().nullable().optional(),
     legalEntityId: z.guid().nullable().optional(),
+    // Responsable hiérarchique : obligatoire sauf pour le sommet (employee-hierarchy.guard).
+    managerId: z.guid().nullable().optional(),
     baseSalary: z.number().int().min(0).max(100_000_000).optional(),
     contractType: z.enum(['cdi', 'cdd', 'saisonnier', 'apprentissage', 'stage', 'mise_a_disposition']).optional(),
     jobTitle: z.string().trim().min(1).max(100).optional(),

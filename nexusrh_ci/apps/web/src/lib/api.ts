@@ -1,6 +1,7 @@
 import axios, { AxiosHeaders, type AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import { useAuthStore } from '@/stores/authStore'
 import i18n from '@/i18n'
+import { affectsOrgChart, notifyOrgChartChanged } from './org-chart-sync'
 
 const API_BASE = import.meta.env.VITE_API_URL ?? '/api'
 
@@ -91,7 +92,12 @@ function redirectToLogin(): void {
 // Intercepteur réponse : 401 → refresh silencieux + rejeu (sinon déconnexion),
 // 503 → bannière maintenance.
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    // Écriture réussie sur un salarié / service / mobilité / sortie… :
+    // l'organigramme ouvert se recharge (lib/org-chart-sync.ts).
+    if (affectsOrgChart(response.config?.method, response.config?.url)) notifyOrgChartChanged()
+    return response
+  },
   // Une erreur arrivant ici est une AxiosError (ou CanceledError, qui en hérite) :
   // elle est rejetée telle quelle, les appelants lisent `err.response`.
   async (error: AxiosError<ApiErrorBody | undefined>) => {

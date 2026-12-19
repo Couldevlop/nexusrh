@@ -223,7 +223,10 @@
       "create": "Créer",
       "creating": "Création...",
       "error": "La création a échoué. Si le problème persiste, actualisez la liste : le compte a pu être créé malgré l'erreur.",
-      "employee": "Fiche employé liée (optionnel)"
+      "employee": "Fiche employé liée (optionnel)",
+      "manager": "Responsable hiérarchique de la fiche salarié",
+      "chooseManager": "— Choisir le responsable —",
+      "managerHelp": "Obligatoire pour créer la fiche salarié (sauf sommet de la hiérarchie) : créez d'abord les sommets (DG, directeurs)."
     },
     "confirmResetMfa": "Réinitialiser la double authentification de {{name}} ? Son authenticator et ses codes de secours actuels cesseront de fonctionner ; un nouveau QR code lui sera présenté à sa prochaine connexion.",
     "resetMfaTitle": "Réinitialiser la double authentification (MFA)",

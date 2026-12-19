@@ -5,6 +5,17 @@ import Fastify, { type FastifyInstance } from 'fastify'
 // Pool pg : mock séquentiel partagé (queryMock). Le défaut après les *Once()
 // renvoie { rows: [] } pour absorber les requêtes best-effort (audit_log…).
 const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }))
+// Règle « pas de salarié sans hiérarchie » : neutralisée ici (testée dans
+// services/employee-hierarchy.guard.test.ts) pour ne pas décaler les mocks SQL.
+vi.mock('../../services/employee-hierarchy.guard.js', async (orig) => ({
+  ...(await orig<typeof import('../../services/employee-hierarchy.guard.js')>()),
+  checkNewEmployeeManager: vi.fn().mockResolvedValue({ ok: true }),
+  checkManagerChange: vi.fn().mockResolvedValue({ ok: true }),
+  checkCanDeactivate: vi.fn().mockResolvedValue({ ok: true }),
+  activeSubordinates: vi.fn().mockResolvedValue([]),
+  findApex: vi.fn().mockResolvedValue(null),
+}))
+
 vi.mock('pg', () => ({
   Pool: vi.fn(function () { return { query: queryMock, end: vi.fn() } }),
 }))
@@ -1517,6 +1528,7 @@ describe('POST /settings/import/:type — branches complémentaires', () => {
 
   it('employees : INSERT échoue → erreur ligne capturée', async () => {
     queryMock
+      .mockResolvedValueOnce({ rows: [] })            // salariés existants (plan hiérarchique)
       .mockResolvedValueOnce({ rows: [] })            // SELECT department (vide, deptName fourni)
       .mockResolvedValueOnce({ rows: [] })            // tenant (pas de salaire → SMIG du pack)
       .mockRejectedValueOnce(new Error('constraint')) // INSERT employee échoue
