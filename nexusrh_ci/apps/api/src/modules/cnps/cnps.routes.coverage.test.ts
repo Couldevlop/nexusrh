@@ -192,6 +192,11 @@ describe('POST /cnps/declarations/generate — branches restantes', () => {
     const body = JSON.parse(res.body)
     expect(body.data.id).toBe('decl-up')
     expect(body.data.employeesCount).toBe(1)
+    // P1-5 — le NNI n'est pas persisté dans `data` (relu à l'export).
+    const upd = queryMock.mock.calls.find((c) => String(c[0]).includes('UPDATE "tenant_sotra".cnps_declarations'))!
+    const persisted = JSON.parse(String((upd[1] as unknown[])[5])) as Array<Record<string, unknown>>
+    expect(persisted[0]).not.toHaveProperty('nni')
+    expect(persisted[0]?.employee_id).toBe(UUID_A)
   })
 
   it('SELECT existing échoue → fallback de la requête sans legal_entity (200)', async () => {
@@ -359,6 +364,7 @@ describe('GET /cnps/declarations/:id/export — CSV e-CNPS', () => {
                gross_salary: '200000', total_cnps_sal: '12600', total_cnps_pat: '15400' }],
       total_cotisations: '28000', employees_count: 1,
     }] })
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A, nni: 'CI-NNI-ACTUEL' }] }) // employees (NNI à jour)
     const res = await app.inject({
       method: 'GET', url: `/cnps/declarations/${UUID_A}/export`,
       headers: authHeaders(app, 'admin'),
@@ -367,6 +373,24 @@ describe('GET /cnps/declarations/:id/export — CSV e-CNPS', () => {
     expect(res.headers['content-type']).toContain('text/csv')
     expect(res.body).toContain('NNI;NOM;PRENOM')
     expect(res.body).toContain('DIALLO')
+    // P1-5 — NNI relu de la fiche salarié, jamais celui resté dans `data`.
+    expect(res.body).toContain('CI-NNI-ACTUEL;DIALLO')
+    expect(res.body).not.toContain('NNI-1;')
+  })
+
+  it('P1-5 : ligne héritée sans employee_id → NNI stocké déchiffré, aucune requête employees', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{
+      year: 2024, quarter: 4,
+      data: [{ first_name: 'A', last_name: 'B', cnps_number: 'C', nni: 'NNI-HERITE',
+               gross_salary: '1', total_cnps_sal: '0', total_cnps_pat: '0' }],
+      total_cotisations: '0', employees_count: 1,
+    }] })
+    const res = await app.inject({
+      method: 'GET', url: `/cnps/declarations/${UUID_A}/export`, headers: authHeaders(app, 'admin'),
+    })
+    expect(res.statusCode).toBe(200)
+    expect(res.body).toContain('NNI-HERITE;B')
+    expect(queryMock.mock.calls.some((c) => String(c[0]).includes('.employees WHERE id = ANY'))).toBe(false)
   })
 })
 

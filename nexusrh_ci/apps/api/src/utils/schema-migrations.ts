@@ -8,6 +8,7 @@ import { employeeNumberStatements } from '../db/employee-number.js'
 import { payrollReminderTableStatements } from '../db/payroll-reminders.js'
 import { ciCmuEmployeeColumnMigrations, ciOvertimeRuleMigrations } from '../db/payroll-rules-ci-2023.js'
 import { disaPerEntityStatements } from '../db/disa-records.js'
+import { cnpsDeclarationStatements } from '../db/cnps-declarations.js'
 import { payslipLegalEntityBackfillSql } from '../db/payslip-legal-entity.js'
 import { employeeDocumentsTableStatements } from '../db/employee-documents.js'
 import { platformRenameStatements } from '../db/platform-rename.js'
@@ -305,6 +306,7 @@ export async function ensureTenantSchema(schemaName: string): Promise<void> {
     `CREATE INDEX IF NOT EXISTS "${schemaName}_cnps_decl_le_idx"    ON "${schemaName}".cnps_declarations(legal_entity_id)`,
     `CREATE INDEX IF NOT EXISTS "${schemaName}_disa_records_le_idx" ON "${schemaName}".disa_records(legal_entity_id)`,
     ...disaPerEntityStatements(schemaName),
+    ...cnpsDeclarationStatements(schemaName),
     `CREATE INDEX IF NOT EXISTS idx_${schemaName}_pp_parent ON "${schemaName}".pay_periods(parent_period_id) WHERE parent_period_id IS NOT NULL`,
     // Bascule de la clé d'unicité paie : UNIQUE(month) plein → (month, legal_entity_id)
     // NULLS NOT DISTINCT. Indispensable pour insérer parent + déclinaisons site

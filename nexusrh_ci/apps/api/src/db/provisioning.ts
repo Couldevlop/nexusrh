@@ -3,6 +3,7 @@ import { onboardingTableStatements } from './onboarding-tables.js'
 import { classificationTableStatements } from './classification-defaults.js'
 import { payrollReminderTableStatements } from './payroll-reminders.js'
 import { disaPerEntityStatements } from './disa-records.js'
+import { cnpsDeclarationStatements } from './cnps-declarations.js'
 import { employeeDocumentsTableStatements } from './employee-documents.js'
 import { contractProposalsTableStatements } from './contract-proposals.js'
 import { applicationPrivacyStatements } from './application-privacy.js'
@@ -1357,6 +1358,8 @@ export async function provisionTenantSchema(schemaName: string): Promise<void> {
   await q(`CREATE INDEX IF NOT EXISTS "${schemaName}_disa_records_le_idx" ON ${s}.disa_records(legal_entity_id)`)
   // DISA par filiale : UNIQUE(year) → (year, legal_entity_id) + FK legal_entities.
   for (const stmt of disaPerEntityStatements(schemaName)) await q(stmt)
+  // Déclarations CNPS : purge du NNI en clair, cycle de vie DISA, cumuls mensuels.
+  for (const stmt of cnpsDeclarationStatements(schemaName)) await q(stmt)
 
   // ── Workflow paie centralisé multi-sites (Palier 3) ──────────────────────────
   // Étend pay_periods pour supporter le cycle draft_central → sent_to_sites →

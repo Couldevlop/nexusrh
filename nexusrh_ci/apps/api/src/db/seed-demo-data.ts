@@ -574,15 +574,15 @@ export async function seedCnpsDeclarationsFromPayslips(
     try {
       const agg = await pool.query<{
         employee_id: string; first_name: string; last_name: string
-        cnps_number: string; nni: string
+        cnps_number: string
         total_cnps_sal: string; total_cnps_pat: string
         cnps_retraite_sal: string; cnps_retraite_pat: string
         cnps_pf_pat: string; cnps_at_pat: string
         gross_salary: string; net_payable: string
       }>(
+        // Pas de NNI dans `data` (P1-5) : il est relu de la fiche à l'export.
         `SELECT e.id AS employee_id, e.first_name, e.last_name,
                 COALESCE(e.cnps_number,'') AS cnps_number,
-                COALESCE(e.nni,'') AS nni,
                 SUM(COALESCE(ps.total_cnps_sal,0))::text AS total_cnps_sal,
                 SUM(COALESCE(ps.total_cnps_pat,0))::text AS total_cnps_pat,
                 SUM(COALESCE(ps.cnps_retraite_sal,0))::text AS cnps_retraite_sal,
@@ -594,7 +594,7 @@ export async function seedCnpsDeclarationsFromPayslips(
            FROM "${schema}".pay_slips ps
            JOIN "${schema}".employees e ON e.id = ps.employee_id
           WHERE ps.month = ANY($1::text[])
-          GROUP BY e.id, e.first_name, e.last_name, e.cnps_number, e.nni`,
+          GROUP BY e.id, e.first_name, e.last_name, e.cnps_number`,
         [quarterMonths],
       )
       if (agg.rows.length === 0) continue

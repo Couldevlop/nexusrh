@@ -179,6 +179,35 @@ function normaliserNni<T extends { nni?: string | null }>(lignes: T[]): T[] {
   return lignes
 }
 
+/**
+ * P1-5 — NNI des lignes d'une déclaration ENREGISTRÉE, relu de `employees` au
+ * moment de l'export (jamais persisté dans `data`). Une ligne héritée sans
+ * `employee_id` exploitable garde le NNI qu'elle porte encore (purgé par la
+ * migration paresseuse, donc vide au plus tard au passage suivant).
+ */
+async function nniActuels<T extends { employee_id?: string | null; nni?: string | null }>(
+  schema: string, lignes: T[],
+): Promise<Array<T & { nni: string }>> {
+  const ids = [...new Set(lignes.map((l) => l.employee_id ?? '').filter((id) => UUID_RE.test(id)))]
+  const live = new Map<string, string>()
+  if (ids.length > 0) {
+    const r = await rawPool.query<{ id: string; nni: string | null }>(
+      `SELECT id::text AS id, nni FROM "${schema}".employees WHERE id = ANY($1::uuid[])`, [ids],
+    )
+    for (const row of r.rows) live.set(row.id, decryptStoredValue(row.nni) ?? '')
+  }
+  return lignes.map((l) => {
+    const id = l.employee_id ?? ''
+    const nni = UUID_RE.test(id) ? (live.get(id) ?? '') : (decryptStoredValue(l.nni) ?? '')
+    return { ...l, nni }
+  })
+}
+
+/** Lignes à persister : sans le NNI (donnée chiffrée au repos dans `employees`). */
+function sansNni<T extends { nni?: unknown }>(lignes: T[]): Array<Omit<T, 'nni'>> {
+  return lignes.map(({ nni: _nni, ...rest }) => rest)
+}
+
 const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook('preHandler', ensureTenantSchemaHook)
 
@@ -372,6 +401,8 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
         totalMasseSalariale += parseInt(emp.gross_salary ?? '0')
       }
       const totalCotisations = totalSalarial + totalPatronal
+      // P1-5 — le NNI déchiffré n'est JAMAIS écrit dans `data` (relu à l'export).
+      const persisted = JSON.stringify(sansNni(employees))
 
       // Insérer ou mettre à jour la déclaration trimestrielle (scopée filiale)
       let declarationId: string
@@ -385,7 +416,7 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
            WHERE id = $10`,
           [
             totalSalarial, totalPatronal, totalCotisations, totalMasseSalariale,
-            employees.length, JSON.stringify(employees), JSON.stringify(months),
+            employees.length, persisted, JSON.stringify(months),
             periodType, periodMonth, existing.rows[0].id,
           ]
         )
@@ -403,7 +434,7 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
             year, quarter, periodType, periodMonth, JSON.stringify(months),
             totalSalarial, totalPatronal,
             totalCotisations, totalMasseSalariale,
-            employees.length, JSON.stringify(employees),
+            employees.length, persisted,
             legalEntityId ?? null,
           ]
         ).catch(async () => rawPool.query<{ id: string }>(
@@ -417,7 +448,7 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
             year, quarter, periodType, periodMonth, JSON.stringify(months),
             totalSalarial, totalPatronal,
             totalCotisations, totalMasseSalariale,
-            employees.length, JSON.stringify(employees),
+            employees.length, persisted,
           ],
         ))
         declarationId = insRes.rows[0]?.id ?? ''
@@ -547,9 +578,9 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
       const decl = res.rows[0]
       if (!decl) return reply.status(404).send({ error: 'Déclaration introuvable' })
 
-      const employees = normaliserNni(decl.data as Array<{
-        employee_id: string; first_name: string; last_name: string
-        cnps_number: string; nni: string
+      const employees = await nniActuels(schema, (Array.isArray(decl.data) ? decl.data : []) as Array<{
+        employee_id?: string; first_name: string; last_name: string
+        cnps_number: string; nni?: string
         gross_salary: string; total_cnps_sal: string; total_cnps_pat: string
       }>)
 
@@ -853,10 +884,19 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(500).send({ error: "Échec de l'export NEVA" })
       }
 
-      const employees = normaliserNni(d.data as Array<{
-        nni: string; last_name: string; first_name: string; cnps_number: string
+      let employees: Array<{
+        employee_id?: string; nni: string; last_name: string; first_name: string; cnps_number: string
         gross_salary: string; total_cnps_sal: string; total_cnps_pat: string
-      }>)
+      }>
+      try {
+        employees = await nniActuels(schema, (Array.isArray(d.data) ? d.data : []) as Array<{
+          employee_id?: string; nni?: string; last_name: string; first_name: string; cnps_number: string
+          gross_salary: string; total_cnps_sal: string; total_cnps_pat: string
+        }>)
+      } catch (err) {
+        fastify.log.error({ err: (err as Error).message }, '[cnps] NEVA export failed')
+        return reply.status(500).send({ error: "Échec de l'export NEVA" })
+      }
 
       const esc = (v: string) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       const dateDec = new Date().toISOString().split('T')[0]
