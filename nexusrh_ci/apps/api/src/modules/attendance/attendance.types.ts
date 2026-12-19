@@ -11,7 +11,8 @@ export interface FieldMapping {
   employeePath: string
   employeeMatchBy: 'matricule' | 'email' | 'badge_id'
   timestampPath: string
-  timestampFormat: 'iso8601' | 'epoch_s' | 'epoch_ms' | string
+  // `string & {}` : toute chaîne reste admise, les valeurs connues restent proposées.
+  timestampFormat: 'iso8601' | 'epoch_s' | 'epoch_ms' | (string & {})
   directionPath?: string
   directionInValue?: string
   directionOutValue?: string

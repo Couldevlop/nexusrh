@@ -44,7 +44,7 @@ export default function MobilityPage() {
     queryKey: ['mobility', 'request', open], enabled: !!open,
     queryFn: async () => (await api.get(`/mobility/requests/${open}`)).data.data as RequestDetail,
   })
-  const refresh = () => { qc.invalidateQueries({ queryKey: ['mobility', 'requests'] }); if (open) qc.invalidateQueries({ queryKey: ['mobility', 'request', open] }) }
+  const refresh = () => { void qc.invalidateQueries({ queryKey: ['mobility', 'requests'] }); if (open) void qc.invalidateQueries({ queryKey: ['mobility', 'request', open] }) }
   const createReq = useMutation({
     mutationFn: async () => { await api.post('/mobility/requests', { employeeId: form.employeeId, targetJobProfileId: form.targetJobProfileId, reason: form.reason || undefined }) },
     onSuccess: () => { setShowForm(false); setForm({ employeeId: '', targetJobProfileId: '', reason: '' }); refresh() },

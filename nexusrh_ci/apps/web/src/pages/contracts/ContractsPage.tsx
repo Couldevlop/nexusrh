@@ -83,7 +83,7 @@ function ContractDetailModal({ contract, onClose, canManage }: {
       comment: terminationComment || undefined,
     }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['contracts'] })
+      void queryClient.invalidateQueries({ queryKey: ['contracts'] })
       onClose()
     },
   })
@@ -91,7 +91,7 @@ function ContractDetailModal({ contract, onClose, canManage }: {
   const renewMut = useMutation({
     mutationFn: () => api.post(`/contracts/${contract.id}/renew`, { new_end_date: newEndDate }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['contracts'] })
+      void queryClient.invalidateQueries({ queryKey: ['contracts'] })
       setShowRenew(false)
     },
   })
@@ -312,7 +312,7 @@ function NewContractModal({ onClose }: { onClose: () => void }) {
       end_date: form.end_date || undefined,
     }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['contracts'] })
+      void queryClient.invalidateQueries({ queryKey: ['contracts'] })
       onClose()
     },
   })

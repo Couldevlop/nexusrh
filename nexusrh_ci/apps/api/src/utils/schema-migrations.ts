@@ -1,3 +1,4 @@
+import { platformClaudeModelStatements, tenantClaudeModelStatements } from '../db/claude-model-retirement.js'
 import { assertValidSchemaName } from './schema-name.js'
 import { onboardingTableStatements } from '../db/onboarding-tables.js'
 import { jobLevelBackfillSql } from '../db/job-level.js'
@@ -927,6 +928,8 @@ export async function ensureTenantSchema(schemaName: string): Promise<void> {
     // aux tenants has_subsidiaries, jamais d'écrasement ni d'arbitrage d'un
     // conflit employé/période. Placé après les ADD COLUMN legal_entity_id.
     payslipLegalEntityBackfillSql(schemaName),
+    // Modèle Claude retiré choisi par le tenant → successeur (après ai_settings).
+    ...tenantClaudeModelStatements(schemaName),
   ]
 
   for (const sql of alters) {
@@ -1152,6 +1155,13 @@ export async function ensurePlatformSchema(): Promise<void> {
     // générale du super_admin. false = ce tenant n'a l'IA que s'il configure sa
     // propre clé. La clé du tenant reste TOUJOURS prioritaire sur la clé plateforme.
     `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS ai_platform_key_enabled boolean NOT NULL DEFAULT true`,
+
+    // ── Double validation des paiements (Mobile Money, virements) ─────────────
+    // true (défaut, tenants existants compris) = l'exécution d'un paiement exige
+    // une personne distincte de l'initiateur de la paie. false = réglage du
+    // super_admin pour un client à administrateur unique ; la période clôturée
+    // reste exigée dans tous les cas (services/payment-release.service.ts).
+    `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS payment_dual_approval boolean NOT NULL DEFAULT true`,
 
     // ── Refresh tokens rotatifs (renouvellement silencieux du JWT) ────────────
     // Centralisé au schéma platform : le endpoint /auth/refresh-token valide le
@@ -1436,6 +1446,10 @@ export async function ensurePlatformSchema(): Promise<void> {
 
     // ── Renommage produit : met à jour les anciennes valeurs par défaut uniquement ──
     ...platformRenameStatements(),
+
+    // ── Modèles Claude retirés : catalogue, réglage plateforme (après la
+    // création de platform_settings ci-dessus) ──
+    ...platformClaudeModelStatements(),
   ]
   for (const sql of alters) {
     await pool.query(sql).catch(() => undefined)

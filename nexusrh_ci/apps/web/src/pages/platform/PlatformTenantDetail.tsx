@@ -20,6 +20,7 @@ interface Tenant {
   default_country_code?: string
   offline_message?: string | null
   ai_platform_key_enabled?: boolean
+  payment_dual_approval?: boolean
   partner_code_id?: string | null
 }
 
@@ -440,6 +441,29 @@ export default function PlatformTenantDetail() {
                   {(tenant.ai_platform_key_enabled ?? true)
                     ? t('tenantDetail.aiPlatformKey.hintOn')
                     : t('tenantDetail.aiPlatformKey.hintOff')}
+                </p>
+              </div>
+            </label>
+          </div>
+
+          {/* Double validation des paiements (séparation des tâches, super_admin) */}
+          <div className="rounded-xl border border-border bg-card p-6">
+            <h2 className="font-semibold mb-3">{t('tenantDetail.paymentDualApproval.title')}</h2>
+            <label className="flex items-start gap-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={tenant.payment_dual_approval ?? true}
+                onChange={(e) => api.patch(`/platform/tenants/${id}`, {
+                  payment_dual_approval: e.target.checked,
+                }).then(() => queryClient.invalidateQueries({ queryKey: ['tenant', id] }))}
+                className="mt-0.5 h-4 w-4 rounded border-input accent-primary"
+              />
+              <div className="flex-1">
+                <div className="text-sm font-medium">{t('tenantDetail.paymentDualApproval.toggleLabel')}</div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {(tenant.payment_dual_approval ?? true)
+                    ? t('tenantDetail.paymentDualApproval.hintOn')
+                    : t('tenantDetail.paymentDualApproval.hintOff')}
                 </p>
               </div>
             </label>

@@ -127,9 +127,9 @@ export function PayrollWorkflowModal({ target, onClose, onDone }: { target: Work
   })
 
   const refresh = () => {
-    queryClient.invalidateQueries({ queryKey: ['payroll-workflow', target.kind === 'multi' ? target.periodId : month] })
-    queryClient.invalidateQueries({ queryKey: [multi ? 'wf-periods' : 'payroll-periods'] })
-    queryClient.invalidateQueries({ queryKey: ['approvals-pending'] })
+    void queryClient.invalidateQueries({ queryKey: ['payroll-workflow', target.kind === 'multi' ? target.periodId : month] })
+    void queryClient.invalidateQueries({ queryKey: [multi ? 'wf-periods' : 'payroll-periods'] })
+    void queryClient.invalidateQueries({ queryKey: ['approvals-pending'] })
   }
 
   const approveMut = useMutation({

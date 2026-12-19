@@ -59,7 +59,7 @@ export default function MobileMoneyPage() {
       api.post(`/mobile-money/campaigns/${params.reference}/execute`, { paySlipIds: params.paySlipIds }),
     onSuccess: () => {
       setCampaignResult(null)
-      refetch()
+      void refetch()
     },
   })
 

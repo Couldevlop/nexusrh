@@ -272,7 +272,7 @@ const careersRoutes: FastifyPluginAsync = async (fastify) => {
       }
       if (employee_id) { sql += ` AND ev.employee_id = $${idx++}`; params.push(employee_id) }
       if (year)        { sql += ` AND ev.year = $${idx++}`; params.push(parseInt(year)) }
-      if (status)      { sql += ` AND ev.status = $${idx++}`; params.push(status) }
+      if (status)      { sql += ` AND ev.status = $${idx}`; params.push(status) }
       sql += ` ORDER BY ev.year DESC, ev.created_at DESC`
       try {
         const res = await pool.query(sql, params)

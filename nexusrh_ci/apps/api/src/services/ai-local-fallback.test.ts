@@ -258,7 +258,8 @@ describe('Garde anti-SSRF sur l’adresse du modèle', () => {
       const v = await verifierAdresseModele('http://10.42.0.17:8000/v1')
       expect(v.ok).toBe(false)
     } finally {
-      cfg.aiLocal.allowedHosts = garde
+      // Restauration de la configuration partagée entre les tests.
+      Object.assign(cfg.aiLocal, { allowedHosts: garde })
     }
   })
 })

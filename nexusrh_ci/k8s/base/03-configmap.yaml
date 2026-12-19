@@ -31,5 +31,5 @@ data:
   FEATURE_ELECTRONIC_SIGNATURE: "true"
   FEATURE_MULTI_COUNTRY: "false"
   FEATURE_KIOSK_MODE: "true"
-  AI_MODEL: "claude-sonnet-4-20250514"
+  AI_MODEL: "claude-sonnet-5-5"
   AI_MAX_TOKENS: "4096"

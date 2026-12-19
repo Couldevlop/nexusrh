@@ -30,7 +30,7 @@ export default function AgencyMembers() {
     onSuccess: (res: { tempPassword: string }) => {
       setResult(res); setError(null)
       setForm({ email: '', firstName: '', lastName: '', role: 'agency_member' })
-      qc.invalidateQueries({ queryKey: ['agency-members'] })
+      void qc.invalidateQueries({ queryKey: ['agency-members'] })
     },
     onError: (err: unknown) => {
       const ax = err as { response?: { data?: { error?: string } } }
@@ -41,7 +41,7 @@ export default function AgencyMembers() {
   const update = useMutation({
     mutationFn: ({ id, body }: { id: string; body: { role?: string; isActive?: boolean } }) =>
       api.patch(`/agency/members/${id}`, body).then((r) => r.data),
-    onSuccess: () => { setRowError(null); qc.invalidateQueries({ queryKey: ['agency-members'] }) },
+    onSuccess: () => { setRowError(null); void qc.invalidateQueries({ queryKey: ['agency-members'] }) },
     onError: (err: unknown) => {
       const ax = err as { response?: { data?: { error?: string } } }
       setRowError(ax.response?.data?.error ?? t('members.updateError'))

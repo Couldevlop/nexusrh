@@ -41,7 +41,7 @@ export default function LeavePolicyCard({ qc }: { qc: QueryClient }) {
     mutationFn: (policy: Record<string, unknown> | null) => api.put('/settings/leave-policy', { policy }),
     onSuccess: () => {
       setSaved(true)
-      qc.invalidateQueries({ queryKey: ['settings-leave-policy'] })
+      void qc.invalidateQueries({ queryKey: ['settings-leave-policy'] })
     },
   })
 

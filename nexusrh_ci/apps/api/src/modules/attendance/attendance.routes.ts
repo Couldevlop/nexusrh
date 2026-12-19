@@ -1042,7 +1042,7 @@ export async function attendanceRoutes(fastify: FastifyInstance) {
           actorEmployeeSql(schema), [request.user.email],
         )
         if (!emp.rows[0]) return reply.send({ data: [] }) // fail-closed
-        sql += ` AND ${managerScopeSql(schema, 'e', `$${idx++}`)}`; params.push(emp.rows[0].id)
+        sql += ` AND ${managerScopeSql(schema, 'e', `$${idx}`)}`; params.push(emp.rows[0].id)
       }
 
       sql += ` ORDER BY p.punched_at DESC LIMIT 500`
@@ -1145,7 +1145,7 @@ export async function attendanceRoutes(fastify: FastifyInstance) {
           actorEmployeeSql(schema), [request.user.email],
         )
         if (!emp.rows[0]) return reply.send({ data: [] }) // fail-closed
-        sql += ` AND ${managerScopeSql(schema, 'e', `$${idx++}`)}`; params.push(emp.rows[0].id)
+        sql += ` AND ${managerScopeSql(schema, 'e', `$${idx}`)}`; params.push(emp.rows[0].id)
       }
 
       sql += ` ORDER BY d.work_date DESC LIMIT 500`
@@ -1251,7 +1251,7 @@ export async function attendanceRoutes(fastify: FastifyInstance) {
         employeeIds = inScope.rows.map((r) => r.id)
       }
 
-      let recomputed = 0
+      let recomputed: number
       try {
         recomputed = await recomputeAttendanceDays(schema, employeeIds, dates)
       } catch {
@@ -1326,7 +1326,7 @@ export async function attendanceRoutes(fastify: FastifyInstance) {
           actorEmployeeSql(schema), [request.user.email],
         )
         if (!emp.rows[0]) return reply.send({ data: [] }) // fail-closed
-        sql += ` AND ${managerScopeSql(schema, 'e', `$${idx++}`)}`; params.push(emp.rows[0].id)
+        sql += ` AND ${managerScopeSql(schema, 'e', `$${idx}`)}`; params.push(emp.rows[0].id)
       }
 
       sql += ' ORDER BY w.created_at DESC LIMIT 500'

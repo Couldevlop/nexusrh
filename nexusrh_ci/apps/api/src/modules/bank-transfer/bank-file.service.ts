@@ -103,8 +103,8 @@ export interface BankFilePad { width: number; align: 'left' | 'right'; char: str
 
 export interface BankFileSegment {
   label?: string
-  /** Clé du catalogue, ou 'unmapped' tant que l'admin n'a pas choisi. */
-  source: SourceKey | 'unmapped'
+  /** Clé du catalogue, ou 'unmapped' tant que l'admin n'a pas choisi (`SourceKey` est une chaîne). */
+  source: SourceKey
   literal?: string
   transform?: Transform[]
   pad?: BankFilePad

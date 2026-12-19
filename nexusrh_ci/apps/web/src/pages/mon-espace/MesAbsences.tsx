@@ -95,16 +95,16 @@ export default function MesAbsences() {
       // Solde de congés payés dépassé en mode « avertissement » : demande créée, signalée
       if (res?.data?.warning) setFeedback({ type: 'error', message: res.data.warning })
       setShowForm(false)
-      queryClient.invalidateQueries({ queryKey: ['my-absences'] })
-      queryClient.invalidateQueries({ queryKey: ['my-balances'] })
+      void queryClient.invalidateQueries({ queryKey: ['my-absences'] })
+      void queryClient.invalidateQueries({ queryKey: ['my-balances'] })
     },
   })
 
   const cancelMut = useMutation({
     mutationFn: (id: string) => api.patch(`/absences/${id}/cancel`),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['my-absences'] })
-      queryClient.invalidateQueries({ queryKey: ['my-balances'] })
+      void queryClient.invalidateQueries({ queryKey: ['my-absences'] })
+      void queryClient.invalidateQueries({ queryKey: ['my-balances'] })
       setFeedback({ type: 'success', message: t('absences.cancelSuccess') })
     },
     onError: (err: { response?: { data?: { error?: string } } }) => {

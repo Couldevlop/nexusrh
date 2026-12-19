@@ -66,7 +66,7 @@ export async function streamMistralChat(a: MistralChatArgs): Promise<MistralChat
   const usage = { input_tokens: 0, output_tokens: 0 }
   const toolsUsed: string[] = []
   let rounds = 0
-  let stopReason = 'stop'
+  let stopReason: string
 
   for (;;) {
     const res = await fetch(`${a.apiUrl}/chat/completions`, {
@@ -154,7 +154,7 @@ export async function streamMistralChat(a: MistralChatArgs): Promise<MistralChat
       for (let i = 0; i < calls.length; i++) {
         const c = calls[i]!
         toolsUsed.push(c.name)
-        let input: unknown = {}
+        let input: unknown
         try { input = c.args ? JSON.parse(c.args) : {} } catch { input = {} }
         const result = await executeAiTool(a.pool, a.toolCtx, c.name, input)
         convo.push({

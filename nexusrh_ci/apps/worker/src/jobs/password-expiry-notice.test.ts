@@ -48,6 +48,12 @@ beforeEach(() => {
 // ─────────────────────────────────────────────────────────────────────────────
 // Le calcul : il doit s'accorder avec le login, pas avec l'intuition
 // ─────────────────────────────────────────────────────────────────────────────
+/** Remet une variable d'environnement dans son état d'avant le test (absente comprise). */
+function restaurerEnv(nom: string, valeur: string | undefined): void {
+  if (valeur === undefined) delete process.env[nom]
+  else process.env[nom] = valeur
+}
+
 describe('joursAvantExpiration', () => {
   const now = new Date('2026-11-25T12:00:00Z')
   const ilYA = (j: number) => new Date(now.getTime() - j * 86_400_000).toISOString()
@@ -380,8 +386,8 @@ describe('processPasswordExpiryNoticeJob', () => {
       expect(addMock).not.toHaveBeenCalled()
       expect(loggerMock.error).toHaveBeenCalled()
     } finally {
-      if (env === undefined) delete process.env['NODE_ENV']; else process.env['NODE_ENV'] = env
-      if (url === undefined) delete process.env['APP_URL']; else process.env['APP_URL'] = url
+      restaurerEnv('NODE_ENV', env)
+      restaurerEnv('APP_URL', url)
     }
   })
 

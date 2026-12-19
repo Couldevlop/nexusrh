@@ -77,8 +77,13 @@ function summarizeChanges(changes: Record<string, unknown> | null): string {
       } catch {
         rendered = '[…]'
       }
-    } else {
+    } else if (typeof value === 'string') {
+      rendered = value
+    } else if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
       rendered = String(value)
+    } else {
+      // fonction ou symbole : n'arrive pas d'un JSON d'audit, rien de lisible à montrer.
+      rendered = '[…]'
     }
     if (rendered.length > 60) rendered = `${rendered.slice(0, 60)}…`
     parts.push(`${key}: ${rendered}`)

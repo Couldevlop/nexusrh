@@ -240,7 +240,7 @@ export default function LoginPage() {
           res.data.tenantConfig ?? null,
           res.data.agencyConfig ?? null,
         );
-        navigate("/mfa-setup", { replace: true });
+        void navigate("/mfa-setup", { replace: true });
         return;
       }
 
@@ -271,7 +271,7 @@ export default function LoginPage() {
       // Compte à rebours avant expiration : alimente le bandeau d'avertissement.
       // À poser APRÈS setAuth, qui remet le champ à null pour la session neuve.
       setPasswordExpiry(res.data.passwordExpiresInDays ?? null);
-      navigate(res.data.redirectTo ?? "/", { replace: true });
+      void navigate(res.data.redirectTo ?? "/", { replace: true });
     } catch (err: unknown) {
       // OWASP A07 — message d'erreur générique pour éviter l'énumération
       // d'emails ("user introuvable" vs "mot de passe incorrect" trahit
@@ -343,7 +343,7 @@ export default function LoginPage() {
 
       setAuth(res.data.user, res.data.token, "", res.data.tenantConfig, res.data.agencyConfig ?? null);
       setPasswordExpiry(res.data.passwordExpiresInDays ?? null);
-      navigate(res.data.redirectTo ?? "/", { replace: true });
+      void navigate(res.data.redirectTo ?? "/", { replace: true });
     } catch (err: unknown) {
       const e = err as { response?: { status?: number; data?: { error?: string } } };
       // OWASP A07 — le limiteur de /auth/mfa/login-verify (10 essais / 15 min)
@@ -405,7 +405,7 @@ export default function LoginPage() {
           pendingAuth.refreshToken,
           pendingAuth.tenantConfig,
         );
-        navigate(pendingAuth.redirectTo ?? "/", { replace: true });
+        void navigate(pendingAuth.redirectTo ?? "/", { replace: true });
       }
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };

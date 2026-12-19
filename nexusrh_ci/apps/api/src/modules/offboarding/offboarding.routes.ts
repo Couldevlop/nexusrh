@@ -189,7 +189,7 @@ const offboardingRoutes: FastifyPluginAsync = async (fastify) => {
       const params: unknown[] = []
       let i = 1
       if (employeeId) { sql += ` AND o.employee_id = $${i++}`; params.push(employeeId) }
-      if (status)     { sql += ` AND o.status = $${i++}`; params.push(status) }
+      if (status)     { sql += ` AND o.status = $${i}`; params.push(status) }
       sql += ` ORDER BY o.departure_date DESC, o.created_at DESC`
       const res = await rawPool.query(sql, params)
       const maskCtx = await requestSensitiveCtx(request)

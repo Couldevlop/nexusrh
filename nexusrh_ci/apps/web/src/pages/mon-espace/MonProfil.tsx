@@ -95,7 +95,7 @@ export default function MonProfil() {
       setTimeout(() => {
         try { sessionStorage.setItem('nexusrh:password-changed', '1') } catch { /* navigation privée */ }
         logout()
-        navigate('/login', { replace: true })
+        void navigate('/login', { replace: true })
       }, 1500)
     },
     onError: (err: unknown) =>
@@ -156,7 +156,7 @@ export default function MonProfil() {
     mutationFn: (updates: Record<string, unknown>) =>
       api.patch(`/employees/${data?.data?.id}`, updates),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['my-profile'] })
+      void queryClient.invalidateQueries({ queryKey: ['my-profile'] })
       setEditPhone(false)
       setEditMM(false)
     },

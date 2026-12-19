@@ -19,7 +19,7 @@ export function ActingAsBanner() {
 
   const onLeave = () => {
     deactivateTenant()
-    navigate('/agency/dashboard', { replace: true })
+    void navigate('/agency/dashboard', { replace: true })
   }
 
   return (

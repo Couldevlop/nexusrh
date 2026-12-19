@@ -60,7 +60,7 @@ async function cancelQuietly(response: CappedReadable): Promise<void> {
  * en flux reste la garantie réelle.
  */
 async function assertContentLengthWithin(response: CappedReadable, maxBytes: number): Promise<void> {
-  let declared: string | null = null
+  let declared: string | null
   try {
     declared = response.headers?.get('content-length') ?? null
   } catch {

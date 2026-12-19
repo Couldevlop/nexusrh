@@ -80,7 +80,7 @@ const disciplineRoutes: FastifyPluginAsync = async (fastify) => {
       let i = 1
       if (employeeId) { sql += ` AND d.employee_id = $${i++}`; params.push(employeeId) }
       if (status)     { sql += ` AND d.status = $${i++}`; params.push(status) }
-      if (type)       { sql += ` AND d.type = $${i++}`; params.push(type) }
+      if (type)       { sql += ` AND d.type = $${i}`; params.push(type) }
       sql += ` ORDER BY d.action_date DESC, d.created_at DESC`
       const res = await rawPool.query(sql, params)
       return reply.send({ data: res.rows })

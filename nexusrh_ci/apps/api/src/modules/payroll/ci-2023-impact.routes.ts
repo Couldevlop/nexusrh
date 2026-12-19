@@ -38,6 +38,7 @@
  *
  * Accès : admin, hr_manager. Isolation : schéma du JWT uniquement.
  */
+import { scalarText } from '../../utils/scalar-text.js'
 import type { FastifyPluginAsync } from 'fastify'
 import { pool as rawPool } from '../../db/pool.js'
 import { CIV_2024 } from '../../services/legislation-packs.js'
@@ -153,10 +154,10 @@ function toLines(raw: unknown): SlipLine[] {
     if (typeof l !== 'object' || l === null) continue
     const o = l as Record<string, unknown>
     out.push({
-      code: String(o.code ?? ''),
+      code: scalarText(o.code ?? ''),
       base: Number(o.base ?? 0) || 0,
       amount: Number(o.amount ?? 0) || 0,
-      label: String(o.label ?? ''),
+      label: scalarText(o.label ?? ''),
     })
   }
   return out

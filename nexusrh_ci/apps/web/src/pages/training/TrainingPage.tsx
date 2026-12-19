@@ -90,7 +90,7 @@ export default function TrainingPage() {
     onSuccess: () => {
       setShowNewTraining(false)
       setNewTraining({ title: '', description: '', duration: '', duration_unit: 'hours', format: 'presentiel', category: '', is_fdfp_eligible: false })
-      queryClient.invalidateQueries({ queryKey: ['training-catalog'] })
+      void queryClient.invalidateQueries({ queryKey: ['training-catalog'] })
     },
   })
 
@@ -108,8 +108,8 @@ export default function TrainingPage() {
       setShowNewSession(false)
       setNewSession({ training_id: '', start_date: '', end_date: '', location: '', trainer: '', max_places: '20' })
       setSessionEmployees([])
-      queryClient.invalidateQueries({ queryKey: ['training-sessions'] })
-      queryClient.invalidateQueries({ queryKey: ['training-enrollments'] })
+      void queryClient.invalidateQueries({ queryKey: ['training-sessions'] })
+      void queryClient.invalidateQueries({ queryKey: ['training-enrollments'] })
     },
   })
 
@@ -118,8 +118,8 @@ export default function TrainingPage() {
     onSuccess: () => {
       setParticipantsSession(null)
       setParticipantsPick([])
-      queryClient.invalidateQueries({ queryKey: ['training-sessions'] })
-      queryClient.invalidateQueries({ queryKey: ['training-enrollments'] })
+      void queryClient.invalidateQueries({ queryKey: ['training-sessions'] })
+      void queryClient.invalidateQueries({ queryKey: ['training-enrollments'] })
     },
   })
 

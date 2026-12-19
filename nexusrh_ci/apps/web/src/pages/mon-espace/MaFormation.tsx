@@ -33,8 +33,8 @@ export default function MaFormation() {
     mutationFn: (sessionId: string) =>
       api.post('/training/enroll', { session_id: sessionId }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['training-my-enrollments'] })
-      queryClient.invalidateQueries({ queryKey: ['training-sessions-emp'] })
+      void queryClient.invalidateQueries({ queryKey: ['training-my-enrollments'] })
+      void queryClient.invalidateQueries({ queryKey: ['training-sessions-emp'] })
       setFeedback({ type: 'success', text: t('training.enrollSuccess') })
     },
     onError: (err: unknown) => {
@@ -49,8 +49,8 @@ export default function MaFormation() {
   const unenrollMut = useMutation({
     mutationFn: (enrollmentId: string) => api.delete(`/training/enroll/${enrollmentId}`),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['training-my-enrollments'] })
-      queryClient.invalidateQueries({ queryKey: ['training-sessions-emp'] })
+      void queryClient.invalidateQueries({ queryKey: ['training-my-enrollments'] })
+      void queryClient.invalidateQueries({ queryKey: ['training-sessions-emp'] })
       setFeedback({ type: 'success', text: t('training.unenrollSuccess', { defaultValue: 'Désinscription enregistrée.' }) })
     },
     onError: (err: unknown) => {

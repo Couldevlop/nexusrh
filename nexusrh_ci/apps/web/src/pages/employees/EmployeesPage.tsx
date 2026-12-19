@@ -408,7 +408,7 @@ function DeleteModal({
                   <li key={a.type} className="flex items-center justify-between gap-3">
                     <span className="text-sm text-amber-700">{a.label}</span>
                     <button
-                      onClick={() => { onClose(); navigate(a.path) }}
+                      onClick={() => { onClose(); void navigate(a.path) }}
                       className="flex items-center gap-1 text-xs font-medium text-primary hover:underline shrink-0"
                     >
                       {tCommon('actions.view')} <ExternalLink className="h-3 w-3" />

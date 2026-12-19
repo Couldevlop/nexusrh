@@ -361,7 +361,7 @@ export function evalFormule(formula: string, vars: Record<string, number>): numb
   if (formula === 'ITS') return vars['ITS'] ?? 0
 
   // Whitelist caractères autorisés
-  if (!/^[A-Z0-9_\s\+\-\*\/\.\(\)]+$/.test(formula)) return 0
+  if (!/^[A-Z0-9_\s+\-*/.()]+$/.test(formula)) return 0
 
   // Substitution des variables connues
   let expr = formula

@@ -210,9 +210,9 @@ const trainingRoutes: FastifyPluginAsync = async (fastify) => {
                  LEFT JOIN "${schema}".training_enrollments te ON te.session_id = ts.id
                  WHERE t.is_active = true`
       const params: unknown[] = []
-      let idx = 1
       if (is_fdfp_eligible === 'true') sql += ` AND t.is_fdfp_eligible = true`
-      if (category) { sql += ` AND t.category = $${idx++}`; params.push(category) }
+      // Seul paramètre lié de la requête : toujours `$1`.
+      if (category) { sql += ` AND t.category = $1`; params.push(category) }
       sql += ` GROUP BY t.id ORDER BY t.title`
       try {
         const res = await pool.query(sql, params)
@@ -279,7 +279,7 @@ const trainingRoutes: FastifyPluginAsync = async (fastify) => {
       const params: unknown[] = []
       let idx = 1
       if (status)      { sql += ` AND ${EFFECTIVE_SESSION_STATUS_SQL} = $${idx++}`; params.push(status) }
-      if (training_id) { sql += ` AND ts.training_id = $${idx++}`; params.push(training_id) }
+      if (training_id) { sql += ` AND ts.training_id = $${idx}`; params.push(training_id) }
       sql += ` GROUP BY ts.id, t.id ORDER BY ts.start_date DESC`
       try {
         const res = await pool.query<Record<string, unknown> & { effective_status?: string }>(sql, params)
@@ -388,7 +388,7 @@ const trainingRoutes: FastifyPluginAsync = async (fastify) => {
       const params: unknown[] = []
       let idx = 1
       if (session_id)  { sql += ` AND te.session_id = $${idx++}`; params.push(session_id) }
-      if (employee_id) { sql += ` AND te.employee_id = $${idx++}`; params.push(employee_id) }
+      if (employee_id) { sql += ` AND te.employee_id = $${idx}`; params.push(employee_id) }
       sql += ` ORDER BY te.created_at DESC`
       try {
         const res = await pool.query(sql, params)
@@ -409,7 +409,6 @@ const trainingRoutes: FastifyPluginAsync = async (fastify) => {
     handler: async (request, reply) => {
       const schema = request.user.schemaName
       try {
-        let employeeId: string
         if (request.user.role === 'employee') {
           // OWASP A01 — auto-inscription : on n'accepte QUE session_id ; l'employee_id
           // est TOUJOURS celui du token (jamais un id forgé dans le body).
@@ -444,7 +443,7 @@ const trainingRoutes: FastifyPluginAsync = async (fastify) => {
           })
         }
         const body = parsed.data
-        employeeId = body.employee_id
+        const employeeId = body.employee_id
         // Périmètre filiale : inscription d'un salarié hors périmètre = introuvable.
         if (!(await employeeInHrScope(schema, employeeId, await requestHrScope(request, 'e')))) {
           return reply.status(404).send({ error: 'Employé introuvable' })

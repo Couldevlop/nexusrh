@@ -35,7 +35,9 @@ async function main(): Promise<void> {
 
   try {
     await client.connect()
-    const pong = await client.ping()
+    // Annoté `string` : le type renvoyé est le littéral 'PONG', que la garde
+    // ci-dessous réduisait à `never` dans le message d'erreur.
+    const pong: string = await client.ping()
     if (pong !== 'PONG') {
       throw new Error(`Réponse Redis inattendue: ${pong}`)
     }

@@ -130,7 +130,7 @@ export async function loadPayslipCountryLabels(
   schema: string,
   slipId: string,
 ): Promise<PayslipCountryLabels> {
-  let legalEntityId: string | null = null
+  let legalEntityId: string | null
   try {
     const r = await db.query<{ legal_entity_id: string | null }>(
       `SELECT legal_entity_id FROM "${schema}".pay_slips WHERE id = $1 LIMIT 1`, [slipId],
