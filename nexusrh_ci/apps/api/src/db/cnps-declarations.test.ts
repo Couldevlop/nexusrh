@@ -5,7 +5,7 @@
  * sûre : idempotence, absence de DROP/DELETE, garde du type jsonb.
  */
 import { describe, it, expect } from 'vitest'
-import { cnpsDeclarationStatements, cnpsNniPurgeStatements } from './cnps-declarations.js'
+import { cnpsDeclarationStatements, cnpsNniPurgeStatements, disaLifecycleStatements } from './cnps-declarations.js'
 
 describe('cnpsNniPurgeStatements (P1-5)', () => {
   const [decl, disa] = cnpsNniPurgeStatements('tenant_x')
@@ -31,6 +31,16 @@ describe('cnpsNniPurgeStatements (P1-5)', () => {
       expect(sql).toContain('ORDER BY x.ord')
       expect(sql).toContain("'[]'::jsonb)")
     }
+  })
+})
+
+describe('disaLifecycleStatements (P1-3)', () => {
+  it('colonnes de dépôt ajoutées sans valeur par défaut (aucune DISA ne devient déposée)', () => {
+    const sql = disaLifecycleStatements('tenant_x')
+    expect(sql).toEqual([
+      'ALTER TABLE "tenant_x".disa_records ADD COLUMN IF NOT EXISTS filed_at timestamptz',
+      'ALTER TABLE "tenant_x".disa_records ADD COLUMN IF NOT EXISTS filed_by uuid',
+    ])
   })
 })
 

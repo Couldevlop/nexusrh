@@ -39,9 +39,26 @@ export function cnpsNniPurgeStatements(schemaName: string): string[] {
     `UPDATE ${s}.${table} SET data = ${stripNniExpr('data')} WHERE ${hasNniExpr('data')}`)
 }
 
+/** Statut d'une DISA déposée à la CNPS : figée, plus régénérable. */
+export const DISA_STATUS_FILED = 'filed'
+
+/**
+ * P1-3 — cycle de vie de la DISA : `draft` (générée, régénérable) → `filed`
+ * (déposée à la CNPS). Date et auteur du dépôt tracés. Colonnes ajoutées
+ * vides : aucune DISA existante ne devient « déposée » par la migration.
+ */
+export function disaLifecycleStatements(schemaName: string): string[] {
+  const s = `"${schemaName}"`
+  return [
+    `ALTER TABLE ${s}.disa_records ADD COLUMN IF NOT EXISTS filed_at timestamptz`,
+    `ALTER TABLE ${s}.disa_records ADD COLUMN IF NOT EXISTS filed_by uuid`,
+  ]
+}
+
 /** Toutes les migrations du module, dans l'ordre d'application. */
 export function cnpsDeclarationStatements(schemaName: string): string[] {
   return [
     ...cnpsNniPurgeStatements(schemaName),
+    ...disaLifecycleStatements(schemaName),
   ]
 }

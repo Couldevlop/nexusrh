@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import { pool as rawPool } from '../../db/pool.js'
 import { decryptStoredValue } from '@nexusrhci/shared/crypto'
+import { DISA_STATUS_FILED } from '../../db/cnps-declarations.js'
 import { encodeField } from '../sage/sage.service.js'
 import { auditTenant } from '../../utils/audit-log.js'
 import {
@@ -202,6 +203,10 @@ async function nniActuels<T extends { employee_id?: string | null; nni?: string 
     return { ...l, nni }
   })
 }
+
+/** Refus de régénérer / redéposer une DISA déjà déposée (P1-3). */
+const disaFiledError = (year: number) =>
+  `La DISA ${year} est marquée comme déposée à la CNPS : elle n'est plus régénérable. Une correction se fait auprès de la CNPS (DISA rectificative).`
 
 /** Lignes à persister : sans le NNI (donnée chiffrée au repos dans `employees`). */
 function sansNni<T extends { nni?: unknown }>(lignes: T[]): Array<Omit<T, 'nni'>> {
@@ -645,6 +650,58 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
     },
   })
 
+  // POST /cnps/disa/:id/file — marquer la DISA comme déposée à la CNPS (P1-3).
+  // Transition unique draft → filed, date et auteur tracés ; la DISA devient
+  // figée (plus de régénération). Réservé au DRH (admin, hr_manager).
+  fastify.post('/disa/:id/file', {
+    preHandler: [fastify.authorize('admin', 'hr_manager')],
+    schema: { tags: ['cnps'], summary: 'Marquer la DISA comme déposée à la CNPS' },
+    handler: async (request, reply) => {
+      const { id } = request.params as { id: string }
+      if (!UUID_RE.test(id)) return reply.status(400).send({ error: 'id invalide (UUID requis)' })
+      const schema = request.user.schemaName
+      try {
+        const disaScope = await declarationScope(request, 'd')
+        const cur = await rawPool.query<{
+          id: string; year: number; status: string | null; data: unknown; legal_entity_id: string | null
+        }>(
+          `SELECT d.id, d.year, d.status, d.data, d.legal_entity_id
+             FROM "${schema}".disa_records d WHERE d.id = $1 AND ${disaScope} LIMIT 1`, [id],
+        )
+        const row = cur.rows[0]
+        if (!row) return reply.status(404).send({ error: 'DISA introuvable' })
+        if (row.status === DISA_STATUS_FILED) {
+          return reply.status(409).send({ error: disaFiledError(row.year), code: 'DISA_FILED' })
+        }
+        // Une DISA d'un ancien format n'est pas le formulaire EN-GIC-11 : on ne
+        // la déclare pas déposée, il faut la régénérer d'abord.
+        if (!isDisaFormat(row.data)) {
+          return reply.status(409).send({
+            error: `La DISA ${row.year} a été produite dans un ancien format — régénérez-la avant de la marquer comme déposée`,
+            code: 'DISA_OBSOLETE_FORMAT',
+          })
+        }
+        // Colonnes filed_* exigées : schéma non migré → erreur → 500 (jamais
+        // un dépôt sans date ni auteur).
+        const upd = await rawPool.query<{ id: string; year: number; status: string; filed_at: string; filed_by: string }>(
+          `UPDATE "${schema}".disa_records d
+              SET status = '${DISA_STATUS_FILED}', filed_at = now(), filed_by = $2, updated_at = now()
+            WHERE d.id = $1 AND d.status IS DISTINCT FROM '${DISA_STATUS_FILED}' AND ${disaScope}
+            RETURNING d.id, d.year, d.status, d.filed_at, d.filed_by`,
+          [id, request.user.sub],
+        )
+        const filed = upd.rows[0]
+        if (!filed) return reply.status(409).send({ error: disaFiledError(row.year), code: 'DISA_FILED' })
+        auditLogCnps(schema, request.user.sub, 'cnps.disa_filed', id,
+          { year: filed.year, legalEntityId: row.legal_entity_id ?? null }, request.ip ?? null)
+        return reply.send({ data: filed, message: `DISA ${filed.year} marquée comme déposée` })
+      } catch (err) {
+        fastify.log.error({ err: (err as Error).message }, '[cnps] DISA filing failed')
+        return reply.status(500).send({ error: 'Impossible de marquer la DISA comme déposée' })
+      }
+    },
+  })
+
   // POST /cnps/disa/generate — générer la déclaration DISA annuelle
   fastify.post('/disa/generate', {
     preHandler: [fastify.authorize('admin', 'hr_manager')],
@@ -662,14 +719,23 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
 
       // Multi-filiales : si has_subsidiaries=true, legalEntityId obligatoire
       // (chaque filiale a son numéro CNPS distinct et sa DISA propre).
+      // `disa_status` : statut de la DISA déjà enregistrée pour (exercice,
+      // filiale), lu dans la même requête — une DISA déposée n'est pas
+      // régénérée (P1-3), refus avant toute lecture des bulletins.
       const tenantRes = await rawPool.query<{
         has_subsidiaries: boolean; default_country_code?: string | null; at_rate?: string | null
-        cnps_number?: string | null
+        cnps_number?: string | null; disa_status?: string | null
       }>(
-        `SELECT has_subsidiaries, default_country_code, at_rate::text AS at_rate, cnps_number
-           FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema],
+        `SELECT has_subsidiaries, default_country_code, at_rate::text AS at_rate, cnps_number,
+                (SELECT d.status FROM "${schema}".disa_records d
+                  WHERE d.year = $2 AND d.legal_entity_id IS NOT DISTINCT FROM $3::uuid
+                  LIMIT 1) AS disa_status
+           FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema, year, legalEntityId ?? null],
       )
       const tenantRow = tenantRes.rows[0]
+      if (tenantRow?.disa_status === DISA_STATUS_FILED) {
+        return reply.status(409).send({ error: disaFiledError(year), code: 'DISA_FILED' })
+      }
       const hasSubs = tenantRow?.has_subsidiaries === true
       if (hasSubs && !legalEntityId) {
         return reply.status(400).send({
@@ -749,8 +815,9 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
       // Clé d'unicité = index unique (year, legal_entity_id) NULLS NOT DISTINCT
       // (NULL = tenant mono-entité) : la DISA d'une filiale n'écrase plus celle
       // d'une autre filiale de la même année.
+      let filedMeanwhile = false
       try {
-        await rawPool.query(
+        const up = await rawPool.query(
           `INSERT INTO "${schema}".disa_records
              (year, employees_count, masse_salariale, total_cnps, total_its, data, status, legal_entity_id)
            VALUES ($1,$2,$3,$4,$5,$6,'draft',$7)
@@ -761,9 +828,12 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
              total_its        = EXCLUDED.total_its,
              data             = EXCLUDED.data,
              status           = 'draft',
-             updated_at       = now()`,
+             updated_at       = now()
+           WHERE disa_records.status IS DISTINCT FROM '${DISA_STATUS_FILED}'`,
           [year, employees.length, masseSalariale, totalCnps, totalIts, JSON.stringify(employees), legalEntityId ?? null]
         )
+        // Déposée entre la lecture du statut et l'écriture : rien n'est écrasé.
+        if (up.rowCount === 0) filedMeanwhile = true
       } catch (err) {
         // Schéma pas encore migré (ancienne contrainte UNIQUE(year)). Le repli
         // ON CONFLICT (year) n'est sûr que pour un tenant mono-entité : en
@@ -773,7 +843,7 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
           return reply.status(500).send({ error: 'Enregistrement de la DISA impossible (schéma non migré) — réessayez dans un instant' })
         }
         try {
-          await rawPool.query(
+          const up = await rawPool.query(
             `INSERT INTO "${schema}".disa_records
                (year, employees_count, masse_salariale, total_cnps, total_its, data, status)
              VALUES ($1,$2,$3,$4,$5,$6,'draft')
@@ -784,13 +854,18 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
                total_its        = EXCLUDED.total_its,
                data             = EXCLUDED.data,
                status           = 'draft',
-               updated_at       = now()`,
+               updated_at       = now()
+             WHERE disa_records.status IS DISTINCT FROM '${DISA_STATUS_FILED}'`,
             [year, employees.length, masseSalariale, totalCnps, totalIts, JSON.stringify(employees)],
           )
+          if (up.rowCount === 0) filedMeanwhile = true
         } catch (fallbackErr) {
           fastify.log.error({ err: (fallbackErr as Error).message }, '[cnps] DISA upsert failed')
           return reply.status(500).send({ error: 'Enregistrement de la DISA impossible' })
         }
+      }
+      if (filedMeanwhile) {
+        return reply.status(409).send({ error: disaFiledError(year), code: 'DISA_FILED' })
       }
 
       // OWASP A09 — traçabilité génération DISA annuelle (loi 99-477)

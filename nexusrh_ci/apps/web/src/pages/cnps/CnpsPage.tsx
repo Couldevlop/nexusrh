@@ -101,6 +101,23 @@ function employeeList(refs: DisaEmployeeRef[], max = 10): { names: string; more:
   }
 }
 
+/** DISA enregistrée (GET /cnps/disa) — cycle de vie draft → filed (P1-3). */
+interface DisaRecord {
+  id: string; year: number; status: string | null
+  employees_count?: number | null; updated_at?: string | null
+  filed_at?: string | null
+}
+
+function isDisaRecordList(v: unknown): v is DisaRecord[] {
+  return Array.isArray(v) && v.every(r => !!r && typeof (r as DisaRecord).id === 'string' && typeof (r as DisaRecord).year === 'number')
+}
+
+/** Date ISO → JJ/MM/AAAA (fuseau Abidjan = UTC). */
+function frDay(iso: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? '')
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : ''
+}
+
 interface ValidationResult {
   valid: boolean
   year: number; quarter: number
@@ -116,6 +133,9 @@ export default function CnpsPage() {
   const queryClient = useQueryClient()
   const tenantConfig = useAuthStore(s => s.tenantConfig)
   const hasSubsidiaries = tenantConfig?.hasSubsidiaries === true
+  // Dépôt de la DISA : réservé au DRH (admin, hr_manager), comme côté API.
+  const role = useAuthStore(s => s.user?.role ?? '')
+  const canFileDisa = role === 'admin' || role === 'hr_manager'
 
   const currentYear = new Date().getFullYear()
   const [year, setYear] = useState(currentYear)
@@ -138,6 +158,8 @@ export default function CnpsPage() {
   const [disaMsg, setDisaMsg] = useState<string | null>(null)
   // P1-4 — salariés sans n° CNPS / date de naissance (avertissement non bloquant).
   const [disaChecks, setDisaChecks] = useState<DisaChecks | null>(null)
+  // Dépôt en deux temps (bouton puis confirmation) : l'action est irréversible.
+  const [disaFileConfirm, setDisaFileConfirm] = useState(false)
 
   // Charge les filiales SEULEMENT en multi-filiales (cf. Palier 3)
   const { data: entitiesData } = useQuery<{ data: LegalEntity[] }>({
@@ -178,6 +200,30 @@ export default function CnpsPage() {
   const excludedMonths = closure
     ? [...closure.openMonths, ...closure.partialMonths, ...closure.emptyMonths].sort().join(', ')
     : ''
+
+  // DISA déjà enregistrées (statut draft / filed) de la filiale choisie.
+  const { data: disaListData } = useQuery<{ data?: unknown }>({
+    queryKey: ['cnps-disa', scopedEntityId],
+    queryFn: () => api.get('/cnps/disa', { params: entityParams }).then(r => r.data),
+    enabled: !subsidiaryMissing,
+  })
+  const disaRecord = isDisaRecordList(disaListData?.data)
+    ? disaListData.data.find(r => r.year === disaYear) ?? null
+    : null
+  const disaFiled = disaRecord?.status === 'filed'
+
+  const fileDisaMut = useMutation({
+    mutationFn: (id: string) => api.post(`/cnps/disa/${id}/file`),
+    onSuccess: () => {
+      setDisaFileConfirm(false)
+      setDisaMsg(t('disa.lifecycle.filedOk', { year: disaYear }))
+      void queryClient.invalidateQueries({ queryKey: ['cnps-disa'] })
+    },
+    onError: async (e: unknown) => {
+      setDisaFileConfirm(false)
+      setDisaMsg(await apiErrorMessage(e, t('disa.lifecycle.fileError')))
+    },
+  })
 
   const { data: summaryData } = useQuery<{ data: unknown[]; totals: Record<string, number>; year: number; unclosedMonths?: string[] }>({
     queryKey: ['cnps-summary', year, scopedEntityId],
@@ -278,6 +324,7 @@ export default function CnpsPage() {
         employeesCount?: number; unclosedPeriodsIgnored?: number; unclosedMonthsIgnored?: string[]; checks?: unknown
       } })?.data
       if (isDisaChecks(d?.checks)) setDisaChecks(d.checks)
+      void queryClient.invalidateQueries({ queryKey: ['cnps-disa'] })
       const n = d?.employeesCount ?? 0
       const generated = t('disa.generated', { count: n, year: disaYear, defaultValue: `DISA ${disaYear} générée (${n} salariés).` })
       // Bulletins de périodes non clôturées : écartés par l'API, signalés ici.
@@ -437,11 +484,12 @@ export default function CnpsPage() {
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <select value={disaYear} onChange={e => { setDisaYear(parseInt(e.target.value)); setDisaChecks(null) }}
+            <select value={disaYear} onChange={e => { setDisaYear(parseInt(e.target.value)); setDisaChecks(null); setDisaFileConfirm(false) }}
               className="rounded-lg border border-input bg-background px-3 py-2 text-sm font-semibold focus:ring-2 focus:ring-ring outline-none">
               {[currentYear - 1, currentYear - 2, currentYear].map(y => <option key={y} value={y}>{y}</option>)}
             </select>
-            <button onClick={() => void handleDisaGenerate()} disabled={disaLoading !== null || subsidiaryMissing}
+            <button onClick={() => void handleDisaGenerate()} disabled={disaLoading !== null || subsidiaryMissing || disaFiled}
+              title={disaFiled ? t('disa.lifecycle.locked') : undefined}
               className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:opacity-90 disabled:opacity-50">
               {disaLoading === 'generate' ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               {t('disa.generate', 'Générer la DISA')}
@@ -458,6 +506,37 @@ export default function CnpsPage() {
             </button>
           </div>
         </div>
+        {disaRecord && (
+          <div data-testid="disa-status" className={`mt-3 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+            disaFiled ? 'border-green-200 bg-green-50 text-green-800' : 'border-border bg-muted/40 text-muted-foreground'}`}>
+            {disaFiled ? <CheckCircle className="h-3.5 w-3.5" /> : <FileText className="h-3.5 w-3.5" />}
+            <span className="font-semibold">
+              {disaFiled
+                ? t('disa.lifecycle.filed', { year: disaYear, date: frDay(disaRecord.filed_at) })
+                : t('disa.lifecycle.draft', { year: disaYear, date: frDay(disaRecord.updated_at) })}
+            </span>
+            {disaFiled && <span>{t('disa.lifecycle.locked')}</span>}
+            {!disaFiled && canFileDisa && !disaFileConfirm && (
+              <button type="button" onClick={() => setDisaFileConfirm(true)}
+                className="ml-auto rounded-md border border-primary px-2.5 py-1 font-semibold text-primary hover:bg-primary/5">
+                {t('disa.lifecycle.markFiled')}
+              </button>
+            )}
+            {!disaFiled && canFileDisa && disaFileConfirm && (
+              <span className="ml-auto flex items-center gap-2">
+                <span>{t('disa.lifecycle.confirm')}</span>
+                <button type="button" onClick={() => fileDisaMut.mutate(disaRecord.id)} disabled={fileDisaMut.isPending}
+                  className="rounded-md bg-primary px-2.5 py-1 font-semibold text-primary-foreground disabled:opacity-50">
+                  {fileDisaMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : t('disa.lifecycle.confirmYes')}
+                </button>
+                <button type="button" onClick={() => setDisaFileConfirm(false)}
+                  className="rounded-md border border-border px-2.5 py-1 font-semibold">
+                  {t('disa.lifecycle.confirmNo')}
+                </button>
+              </span>
+            )}
+          </div>
+        )}
         {disaMsg && <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">{disaMsg}</p>}
         {disaChecks && (disaChecks.missingCnps.length > 0 || disaChecks.missingBirthDate.length > 0) && (
           <div data-testid="disa-checks" className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 space-y-1">

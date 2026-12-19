@@ -242,6 +242,17 @@
       "missingCnps": "{{count}} employee(s) without a CNPS number: {{names}}",
       "missingBirthDate": "{{count}} employee(s) without a date of birth: {{names}}",
       "more": "and {{count}} more."
+    },
+    "lifecycle": {
+      "draft": "DISA {{year}}: draft (generated on {{date}}) — can be regenerated",
+      "filed": "DISA {{year}} filed with the CNPS on {{date}}",
+      "locked": "Filed: it can no longer be regenerated (corrections go through the CNPS).",
+      "markFiled": "Mark as filed",
+      "confirm": "Confirm filing with the CNPS? The DISA can no longer be regenerated.",
+      "confirmYes": "Confirm",
+      "confirmNo": "Cancel",
+      "filedOk": "DISA {{year}} marked as filed.",
+      "fileError": "Unable to mark the DISA as filed."
     }
   }
 }

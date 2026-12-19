@@ -418,6 +418,131 @@ describe('GET /cnps/disa — liste DISA annuelles', () => {
 })
 
 // ───────────────────────────────────────────────────────────────────────────
+// P1-3 — cycle de vie DISA : draft → filed
+// ───────────────────────────────────────────────────────────────────────────
+describe('POST /cnps/disa/:id/file — DISA déposée (P1-3)', () => {
+  const ROW = { format: 'EN-GIC-11-v04', employee_id: UUID_A, numero_ordre: 1 }
+
+  it.each(['hr_officer', 'readonly', 'manager', 'employee'])('refuse %s (403)', async (role) => {
+    const res = await app.inject({ method: 'POST', url: `/cnps/disa/${UUID_A}/file`, headers: authHeaders(app, role) })
+    expect(res.statusCode).toBe(403)
+    expect(queryMock).not.toHaveBeenCalled()
+  })
+
+  it('id non UUID → 400', async () => {
+    const res = await app.inject({ method: 'POST', url: '/cnps/disa/abc/file', headers: authHeaders(app, 'admin') })
+    expect(res.statusCode).toBe(400)
+  })
+
+  it('introuvable → 404', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [] })
+    const res = await app.inject({ method: 'POST', url: `/cnps/disa/${UUID_A}/file`, headers: authHeaders(app, 'admin') })
+    expect(res.statusCode).toBe(404)
+  })
+
+  it('déjà déposée → 409 DISA_FILED, aucune écriture', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ id: UUID_A, year: 2024, status: 'filed', data: [ROW], legal_entity_id: null }] })
+    const res = await app.inject({ method: 'POST', url: `/cnps/disa/${UUID_A}/file`, headers: authHeaders(app, 'hr_manager') })
+    expect(res.statusCode).toBe(409)
+    expect(JSON.parse(res.body).code).toBe('DISA_FILED')
+    expect(queryMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('ancien format → 409 DISA_OBSOLETE_FORMAT', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ id: UUID_A, year: 2023, status: 'generated', data: [{ nom: 'X' }], legal_entity_id: null }] })
+    const res = await app.inject({ method: 'POST', url: `/cnps/disa/${UUID_A}/file`, headers: authHeaders(app, 'admin') })
+    expect(res.statusCode).toBe(409)
+    expect(JSON.parse(res.body).code).toBe('DISA_OBSOLETE_FORMAT')
+  })
+
+  it('draft → filed : date et auteur enregistrés, audit cnps.disa_filed', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A, year: 2024, status: 'draft', data: [ROW], legal_entity_id: null }] })
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A, year: 2024, status: 'filed', filed_at: '2025-03-10T10:00:00Z', filed_by: 'u-1' }] })
+      .mockResolvedValue({ rows: [] }) // audit
+    const res = await app.inject({ method: 'POST', url: `/cnps/disa/${UUID_A}/file`, headers: authHeaders(app, 'admin') })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(res.body).data.status).toBe('filed')
+    const upd = queryMock.mock.calls[1]!
+    expect(String(upd[0])).toContain("SET status = 'filed', filed_at = now(), filed_by = $2")
+    expect(String(upd[0])).toContain("d.status IS DISTINCT FROM 'filed'")
+    expect((upd[1] as unknown[])[0]).toBe(UUID_A)
+    const audit = queryMock.mock.calls.find((c) => String(c[0]).includes('audit_log'))
+    expect(audit?.[1]?.[1]).toBe('cnps.disa_filed')
+  })
+
+  it('déposée entre-temps (UPDATE sans ligne) → 409', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A, year: 2024, status: 'draft', data: [ROW], legal_entity_id: null }] })
+      .mockResolvedValueOnce({ rows: [] })
+    const res = await app.inject({ method: 'POST', url: `/cnps/disa/${UUID_A}/file`, headers: authHeaders(app, 'admin') })
+    expect(res.statusCode).toBe(409)
+  })
+
+  it('colonnes filed_* absentes (schéma non migré) → 500, jamais un dépôt sans trace', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A, year: 2024, status: 'draft', data: [ROW], legal_entity_id: null }] })
+      .mockRejectedValueOnce(new Error('column "filed_at" does not exist'))
+    const res = await app.inject({ method: 'POST', url: `/cnps/disa/${UUID_A}/file`, headers: authHeaders(app, 'admin') })
+    expect(res.statusCode).toBe(500)
+  })
+})
+
+describe('POST /cnps/disa/generate — DISA déposée non régénérable (P1-3)', () => {
+  it('statut filed lu avec le tenant → 409 DISA_FILED avant toute lecture des bulletins', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ has_subsidiaries: false, cnps_number: 'CI-T', disa_status: 'filed' }] })
+    const res = await app.inject({
+      method: 'POST', url: '/cnps/disa/generate', headers: authHeaders(app, 'admin'), payload: { year: 2024 },
+    })
+    expect(res.statusCode).toBe(409)
+    expect(JSON.parse(res.body).code).toBe('DISA_FILED')
+    expect(queryMock).toHaveBeenCalledTimes(1)
+    const [sql, params] = queryMock.mock.calls[0]!
+    expect(String(sql)).toContain('d.legal_entity_id IS NOT DISTINCT FROM $3::uuid')
+    expect(params).toEqual([TENANT, 2024, null])
+  })
+
+  it('statut generated (seed de démo) ou draft → régénérable', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false, cnps_number: 'CI-T', disa_status: 'generated' }] })
+      .mockResolvedValueOnce({ rows: [] }) // bulletins
+      .mockResolvedValue({ rows: [] })
+    const res = await app.inject({
+      method: 'POST', url: '/cnps/disa/generate', headers: authHeaders(app, 'admin'), payload: { year: 2024 },
+    })
+    expect(res.statusCode).toBe(200)
+  })
+
+  it('upsert gardé : déposée entre la lecture et l\'écriture (0 ligne) → 409, rien n\'est écrasé', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false, cnps_number: 'CI-T' }] })
+      .mockResolvedValueOnce({ rows: [] }) // bulletins
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 }) // upsert bloqué par WHERE status <> filed
+    const res = await app.inject({
+      method: 'POST', url: '/cnps/disa/generate', headers: authHeaders(app, 'admin'), payload: { year: 2024 },
+    })
+    expect(res.statusCode).toBe(409)
+    const ups = queryMock.mock.calls.find((c) => String(c[0]).includes('INSERT INTO "tenant_sotra".disa_records'))!
+    expect(String(ups[0])).toContain("WHERE disa_records.status IS DISTINCT FROM 'filed'")
+  })
+
+  it('repli ON CONFLICT (year) gardé lui aussi', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false, cnps_number: 'CI-T' }] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockRejectedValueOnce(new Error('no unique constraint'))
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+    const res = await app.inject({
+      method: 'POST', url: '/cnps/disa/generate', headers: authHeaders(app, 'admin'), payload: { year: 2024 },
+    })
+    expect(res.statusCode).toBe(409)
+    const fb = queryMock.mock.calls.filter((c) => String(c[0]).includes('ON CONFLICT (year) DO UPDATE'))
+    expect(fb).toHaveLength(1)
+    expect(String(fb[0]![0])).toContain("WHERE disa_records.status IS DISTINCT FROM 'filed'")
+  })
+})
+
+// ───────────────────────────────────────────────────────────────────────────
 // POST /cnps/disa/generate — branches restantes
 // ───────────────────────────────────────────────────────────────────────────
 describe('POST /cnps/disa/generate — branches restantes', () => {

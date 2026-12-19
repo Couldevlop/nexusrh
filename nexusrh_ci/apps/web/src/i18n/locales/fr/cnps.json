@@ -242,6 +242,17 @@
       "missingCnps": "{{count}} salarié(s) sans n° CNPS : {{names}}",
       "missingBirthDate": "{{count}} salarié(s) sans date de naissance : {{names}}",
       "more": "et {{count}} autre(s)."
+    },
+    "lifecycle": {
+      "draft": "DISA {{year}} : brouillon (générée le {{date}}) — régénérable",
+      "filed": "DISA {{year}} déposée à la CNPS le {{date}}",
+      "locked": "Déposée : elle n'est plus régénérable (correction auprès de la CNPS).",
+      "markFiled": "Marquer comme déposée",
+      "confirm": "Confirmer le dépôt à la CNPS ? La DISA ne pourra plus être régénérée.",
+      "confirmYes": "Confirmer",
+      "confirmNo": "Annuler",
+      "filedOk": "DISA {{year}} marquée comme déposée.",
+      "fileError": "Impossible de marquer la DISA comme déposée."
     }
   }
 }

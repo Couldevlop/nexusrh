@@ -13,7 +13,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 const { getMock, postMock, authState } = vi.hoisted(() => ({
   getMock: vi.fn(),
   postMock: vi.fn(),
-  authState: { tenantConfig: { hasSubsidiaries: true } as { hasSubsidiaries: boolean } },
+  authState: {
+    tenantConfig: { hasSubsidiaries: true } as { hasSubsidiaries: boolean },
+    user: undefined as { role: string } | undefined,
+  },
 }))
 vi.mock('@/lib/api', () => ({
   api: { get: getMock, post: postMock, patch: vi.fn(), delete: vi.fn(), put: vi.fn() },
@@ -71,6 +74,7 @@ function validateCalls() {
 beforeEach(() => {
   getMock.mockReset()
   postMock.mockReset()
+  authState.user = undefined
 })
 afterEach(() => cleanup())
 
@@ -303,5 +307,54 @@ describe('CnpsPage — DISA : contrôles préalables (P1-4)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Générer la DISA/ }))
     expect(await screen.findByText('N° CNPS employeur manquant')).toBeTruthy()
     expect(screen.queryByTestId('disa-checks')).toBeNull()
+  })
+})
+
+describe('CnpsPage — DISA : cycle de vie draft → déposée (P1-3)', () => {
+  const YEAR = new Date().getFullYear() - 1
+  const DISA_ID = '55555555-5555-4555-8555-555555555555'
+  function setupDisa(status: string, role = 'admin') {
+    authState.tenantConfig = { hasSubsidiaries: false }
+    authState.user = { role }
+    getMock.mockImplementation((url: string) => {
+      if (url === '/cnps/disa') {
+        return Promise.resolve({ data: { data: [{
+          id: DISA_ID, year: YEAR, status, updated_at: `${YEAR + 1}-01-15T08:00:00Z`,
+          filed_at: status === 'filed' ? `${YEAR + 1}-03-10T09:00:00Z` : null,
+        }] } })
+      }
+      if (url === '/cnps/summary') return Promise.resolve({ data: { data: [], totals: {}, year: YEAR } })
+      return Promise.resolve({ data: { data: [] } })
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    return render(<QueryClientProvider client={qc}><CnpsPage /></QueryClientProvider>)
+  }
+
+  it('brouillon : « Marquer comme déposée » en deux temps, POST /cnps/disa/:id/file', async () => {
+    setupDisa('draft')
+    const box = await screen.findByTestId('disa-status')
+    expect(box.textContent).toContain('disa.lifecycle.draft')
+    expect(box.textContent).toContain(`15/01/${YEAR + 1}`)
+    postMock.mockResolvedValue({ data: { data: { id: DISA_ID, status: 'filed' } } })
+    fireEvent.click(screen.getByRole('button', { name: 'disa.lifecycle.markFiled' }))
+    expect(postMock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'disa.lifecycle.confirmYes' }))
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith(`/cnps/disa/${DISA_ID}/file`))
+    expect(await screen.findByText(/disa\.lifecycle\.filedOk/)).toBeTruthy()
+  })
+
+  it('déposée : date de dépôt affichée, « Générer la DISA » désactivé, pas de bouton de dépôt', async () => {
+    setupDisa('filed')
+    const box = await screen.findByTestId('disa-status')
+    expect(box.textContent).toContain('disa.lifecycle.filed')
+    expect(box.textContent).toContain(`10/03/${YEAR + 1}`)
+    expect((screen.getByRole('button', { name: /Générer la DISA/ }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'disa.lifecycle.markFiled' })).toBeNull()
+  })
+
+  it.each(['hr_officer', 'readonly'])('%s : statut visible, aucun bouton de dépôt', async (role) => {
+    setupDisa('draft', role)
+    await screen.findByTestId('disa-status')
+    expect(screen.queryByRole('button', { name: 'disa.lifecycle.markFiled' })).toBeNull()
   })
 })
