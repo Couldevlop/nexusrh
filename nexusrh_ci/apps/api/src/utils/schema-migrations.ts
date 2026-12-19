@@ -1,3 +1,4 @@
+import { platformClaudeModelStatements, tenantClaudeModelStatements } from '../db/claude-model-retirement.js'
 import { assertValidSchemaName } from './schema-name.js'
 import { onboardingTableStatements } from '../db/onboarding-tables.js'
 import { jobLevelBackfillSql } from '../db/job-level.js'
@@ -925,6 +926,8 @@ export async function ensureTenantSchema(schemaName: string): Promise<void> {
     // aux tenants has_subsidiaries, jamais d'écrasement ni d'arbitrage d'un
     // conflit employé/période. Placé après les ADD COLUMN legal_entity_id.
     payslipLegalEntityBackfillSql(schemaName),
+    // Modèle Claude retiré choisi par le tenant → successeur (après ai_settings).
+    ...tenantClaudeModelStatements(schemaName),
   ]
 
   for (const sql of alters) {
@@ -1432,6 +1435,10 @@ export async function ensurePlatformSchema(): Promise<void> {
 
     // ── Renommage produit : met à jour les anciennes valeurs par défaut uniquement ──
     ...platformRenameStatements(),
+
+    // ── Modèles Claude retirés : catalogue, réglage plateforme (après la
+    // création de platform_settings ci-dessus) ──
+    ...platformClaudeModelStatements(),
   ]
   for (const sql of alters) {
     await pool.query(sql).catch(() => undefined)

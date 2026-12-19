@@ -9,6 +9,7 @@
  * Conformité OWASP A02 : aucune clé/credential ici, uniquement de la config
  * métier paramétrable par le super_admin.
  */
+import { DEFAULT_CLAUDE_MODEL_LABEL, resolveClaudeModel } from './claude-models.js'
 import { pool } from '../db/pool.js'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -75,11 +76,12 @@ export interface SourcingSettings {
 
 const DEFAULT_MODELS: AiModelRow[] = [
   {
-    id: 'default-claude-sonnet-4', provider: 'claude',
-    model_id: process.env['AI_MODEL'] ?? 'claude-sonnet-4-20250514',
-    display_name: 'Claude Sonnet 4 (par défaut)',
+    id: 'default-claude', provider: 'claude',
+    model_id: resolveClaudeModel(process.env['AI_MODEL']),
+    display_name: `${DEFAULT_CLAUDE_MODEL_LABEL} (par défaut)`,
     max_tokens: 4000,
-    input_cost_per_1m_eur: 2.76, output_cost_per_1m_eur: 13.80, // 3$ / 15$ × 0.92
+    // Sonnet 5.5 : 2 $ / 10 $ par million de jetons (page Pricing, 19/12/2026) × 0.92
+    input_cost_per_1m_eur: 1.84, output_cost_per_1m_eur: 9.20,
     is_active: true, sort_order: 10,
   },
   {

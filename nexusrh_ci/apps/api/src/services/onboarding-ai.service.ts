@@ -111,7 +111,7 @@ Retourne le JSON du parcours.`
   const msg = await client.messages.create({
     model:       creds.claude.model,
     max_tokens:  Math.min(config.ai.maxTokens, 4096),
-    temperature: 0.4,
+    // Pas de `temperature` : refusée en 400 par Claude 4.7 et suivants (claude-models.ts).
     system:      SYSTEM_PROMPT,
     messages:    [{ role: 'user', content: userPrompt }],
   })

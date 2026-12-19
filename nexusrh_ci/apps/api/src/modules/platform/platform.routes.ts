@@ -1,3 +1,4 @@
+import { DEFAULT_CLAUDE_MODEL } from '../../services/claude-models.js'
 import type { FastifyPluginAsync } from 'fastify'
 import bcrypt from 'bcryptjs'
 import { randomBytes } from 'crypto'
@@ -1083,7 +1084,7 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
             smtp_port       int,
             smtp_user       varchar(255),
             default_trial_days int       DEFAULT 30,
-            ai_model        varchar(100) DEFAULT 'claude-sonnet-4-20250514',
+            ai_model        varchar(100) DEFAULT '${DEFAULT_CLAUDE_MODEL}',
             ai_enabled      boolean      DEFAULT true,
             legal_name      varchar(255) DEFAULT 'OpenLab Consulting',
             legal_address   text         DEFAULT 'Cocody, Rivièra Faya Lauriers 8, Abidjan',

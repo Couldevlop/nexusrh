@@ -163,7 +163,7 @@ api:
     FEATURE_OHADA_CONTRACTS: "true"
     FEATURE_MULTI_SITES: "false"
     FEATURE_OFFLINE_PWA: "true"
-    AI_MODEL: claude-sonnet-4-20250514
+    AI_MODEL: claude-sonnet-5-5
     AI_MAX_TOKENS: "4096"
     AI_TEMPERATURE: "0.3"
     # Fournisseur IA plateforme par défaut (repli quand le tenant n'a pas sa
