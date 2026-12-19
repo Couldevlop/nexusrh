@@ -6,6 +6,9 @@
  * table dédiée → aucune migration). Deux vues :
  *   - /org-chart/departments : organigramme par direction / service.
  *   - /org-chart/reporting    : hiérarchie « qui reporte à qui » (manager_id).
+ *   - /org-chart/pyramid      : pyramide de l'organisation (entreprise → DG →
+ *     directions/services → responsables → équipes), avec rattachements
+ *     DÉDUITS marqués et la liste des données à compléter. Rien n'est écrit.
  * Exports : SVG (image) et PDF — exigence DAO « export PDF/image ».
  *
  * SÉCURITÉ
@@ -24,6 +27,9 @@ import { pool as rawPool } from '../../db/pool.js'
 import {
   buildDepartmentTree,
   buildReportingTree,
+  buildPyramid,
+  toExportTree,
+  pyramidLines,
   layoutForest,
   renderSvg,
   deptLines,
@@ -32,6 +38,8 @@ import {
   type EmpRow,
   type DeptNode,
   type EmpNode,
+  type PyramidNode,
+  type Layout,
 } from './org-chart.service.js'
 import { renderOrgChartPdf } from './org-chart-pdf.js'
 import { requestHrScope } from '../../utils/hr-scope.js'
@@ -41,7 +49,7 @@ import { ensureTenantSchemaHook } from '../../utils/tenant-schema-hook.js'
 const READ_ROLES = ['admin', 'hr_manager', 'hr_officer', 'manager', 'readonly'] as const
 
 const exportQuerySchema = z.object({
-  type: z.enum(['departments', 'reporting']).default('departments'),
+  type: z.enum(['pyramid', 'departments', 'reporting']).default('pyramid'),
   rootEmployeeId: z.guid().optional(),
 })
 
@@ -51,7 +59,8 @@ const SELECT_DEPTS = (schema: string) =>
 // OWASP A02 — aucun champ sensible (base_salary, nni, iban…) n'est sélectionné.
 // Habilitations : `scopeSql` = périmètre filiale de l'utilisateur (alias `e`).
 const SELECT_EMPS = (schema: string, scopeSql: string) =>
-  `SELECT e.id, e.first_name, e.last_name, e.job_title, e.department_id, e.manager_id, e.profile_photo_url
+  `SELECT e.id, e.first_name, e.last_name, e.job_title, e.job_level, e.department_id, e.manager_id,
+          e.profile_photo_url, e.user_id
    FROM "${schema}".employees e
    WHERE e.is_active = true AND e.deleted_at IS NULL AND ${scopeSql}`
 
@@ -65,14 +74,75 @@ function auditExport(
   auditTenant(schema, { userId: userId ?? null, action: 'orgchart.export', entity: 'org_chart', entityId: null, changes: { format, type }, ip: ip })
 }
 
-async function fetchData(request: FastifyRequest): Promise<{ depts: DeptRow[]; emps: EmpRow[] }> {
+async function fetchData(request: FastifyRequest): Promise<{ depts: DeptRow[]; emps: EmpRow[]; scoped: boolean }> {
   const schema = request.user.schemaName
   const scopeSql = await requestHrScope(request, 'e')
   const [d, e] = await Promise.all([
     rawPool.query<DeptRow>(SELECT_DEPTS(schema)),
     rawPool.query<EmpRow>(SELECT_EMPS(schema, scopeSql)),
   ])
-  return { depts: d.rows, emps: e.rows }
+  return { depts: d.rows, emps: e.rows, scoped: scopeSql.trim() !== 'TRUE' }
+}
+
+/**
+ * Périmètre restreint (habilitations) : la pyramide ne montre que les services
+ * qui contiennent au moins un salarié visible, et leurs services parents. Ne
+ * jamais élargir la visibilité (OWASP A01).
+ */
+function departmentsInScope(depts: DeptRow[], emps: EmpRow[]): DeptRow[] {
+  const byId = new Map(depts.map((d) => [d.id, d]))
+  const keep = new Set<string>()
+  for (const e of emps) {
+    let cursor = e.department_id
+    const seen = new Set<string>()
+    while (cursor && byId.has(cursor) && !seen.has(cursor)) {
+      seen.add(cursor)
+      keep.add(cursor)
+      cursor = byId.get(cursor)?.parent_id ?? null
+    }
+  }
+  return depts.filter((d) => keep.has(d.id))
+}
+
+async function companyName(schema: string): Promise<string> {
+  try {
+    const r = await rawPool.query<{ name: string }>(
+      'SELECT name FROM platform.tenants WHERE schema_name = $1 LIMIT 1', [schema],
+    )
+    return r.rows[0]?.name ?? 'Entreprise'
+  } catch {
+    return 'Entreprise'
+  }
+}
+
+async function pyramidFor(request: FastifyRequest) {
+  const { depts, emps, scoped } = await fetchData(request)
+  const visibleDepts = scoped ? departmentsInScope(depts, emps) : depts
+  return buildPyramid(visibleDepts, emps, await companyName(request.user.schemaName))
+}
+
+const EXPORT_TITLES = {
+  pyramid: 'Organigramme pyramidal',
+  departments: 'Organigramme par service',
+  reporting: 'Organigramme hierarchique',
+} as const
+
+/** Même structure pyramidale pour PDF et SVG (sommet unique, frères répartis). */
+async function exportLayout(
+  request: FastifyRequest,
+  type: 'pyramid' | 'departments' | 'reporting',
+  rootEmployeeId: string | null,
+): Promise<Layout> {
+  if (type === 'pyramid') {
+    const p = await pyramidFor(request)
+    return layoutForest(toExportTree<PyramidNode>([p.root], pyramidLines, p.root.name, (n) => n.inferred))
+  }
+  const { depts, emps } = await fetchData(request)
+  const name = await companyName(request.user.schemaName)
+  if (type === 'reporting') {
+    return layoutForest(toExportTree<EmpNode>(buildReportingTree(emps, rootEmployeeId, deptNameMap(depts)), empLines, name))
+  }
+  return layoutForest(toExportTree<DeptNode>(buildDepartmentTree(depts, emps), deptLines, name))
 }
 
 function deptNameMap(depts: DeptRow[]): Map<string, string> {
@@ -108,6 +178,15 @@ const orgChartRoutes: FastifyPluginAsync = async (fastify) => {
     },
   })
 
+  // GET /org-chart/pyramid — pyramide de l'organisation + données à compléter.
+  fastify.get('/pyramid', {
+    preHandler: [fastify.authorize(...READ_ROLES)],
+    schema: { tags: ['org-chart'], summary: "Organigramme pyramidal (organisation de l'entreprise)" },
+    handler: async (request, reply) => {
+      return reply.send({ data: await pyramidFor(request) })
+    },
+  })
+
   // GET /org-chart/export.svg
   fastify.get('/export.svg', {
     preHandler: [fastify.authorize(...READ_ROLES)],
@@ -115,10 +194,7 @@ const orgChartRoutes: FastifyPluginAsync = async (fastify) => {
     handler: async (request, reply) => {
       const schema = request.user.schemaName
       const q = exportQuerySchema.parse(request.query)
-      const { depts, emps } = await fetchData(request)
-      const svg = q.type === 'reporting'
-        ? renderSvg(layoutForest<EmpNode>(buildReportingTree(emps, q.rootEmployeeId ?? null, deptNameMap(depts)), empLines), 'Organigramme hierarchique')
-        : renderSvg(layoutForest<DeptNode>(buildDepartmentTree(depts, emps), deptLines), 'Organigramme par service')
+      const svg = renderSvg(await exportLayout(request, q.type, q.rootEmployeeId ?? null), EXPORT_TITLES[q.type])
       auditExport(schema, request.user.sub, 'svg', q.type, request.ip ?? null)
       reply.header('Content-Type', 'image/svg+xml; charset=utf-8')
       reply.header('Content-Disposition', 'attachment; filename="organigramme.svg"')
@@ -133,11 +209,8 @@ const orgChartRoutes: FastifyPluginAsync = async (fastify) => {
     handler: async (request, reply: FastifyReply) => {
       const schema = request.user.schemaName
       const q = exportQuerySchema.parse(request.query)
-      const { depts, emps } = await fetchData(request)
-      const layout = q.type === 'reporting'
-        ? layoutForest<EmpNode>(buildReportingTree(emps, q.rootEmployeeId ?? null, deptNameMap(depts)), empLines)
-        : layoutForest<DeptNode>(buildDepartmentTree(depts, emps), deptLines)
-      const title = q.type === 'reporting' ? 'Organigramme hierarchique' : 'Organigramme par service'
+      const layout = await exportLayout(request, q.type, q.rootEmployeeId ?? null)
+      const title = EXPORT_TITLES[q.type]
       const bytes = await renderOrgChartPdf(layout, title)
       auditExport(schema, request.user.sub, 'pdf', q.type, request.ip ?? null)
       reply.header('Content-Type', 'application/pdf')
