@@ -8,6 +8,7 @@ import { employeeNumberStatements } from '../db/employee-number.js'
 import { payrollReminderTableStatements } from '../db/payroll-reminders.js'
 import { ciCmuEmployeeColumnMigrations, ciOvertimeRuleMigrations } from '../db/payroll-rules-ci-2023.js'
 import { disaPerEntityStatements } from '../db/disa-records.js'
+import { cnpsDeclarationStatements } from '../db/cnps-declarations.js'
 import { payslipLegalEntityBackfillSql } from '../db/payslip-legal-entity.js'
 import { employeeDocumentsTableStatements } from '../db/employee-documents.js'
 import { platformRenameStatements } from '../db/platform-rename.js'
@@ -305,6 +306,7 @@ export async function ensureTenantSchema(schemaName: string): Promise<void> {
     `CREATE INDEX IF NOT EXISTS "${schemaName}_cnps_decl_le_idx"    ON "${schemaName}".cnps_declarations(legal_entity_id)`,
     `CREATE INDEX IF NOT EXISTS "${schemaName}_disa_records_le_idx" ON "${schemaName}".disa_records(legal_entity_id)`,
     ...disaPerEntityStatements(schemaName),
+    ...cnpsDeclarationStatements(schemaName),
     `CREATE INDEX IF NOT EXISTS idx_${schemaName}_pp_parent ON "${schemaName}".pay_periods(parent_period_id) WHERE parent_period_id IS NOT NULL`,
     // Bascule de la clé d'unicité paie : UNIQUE(month) plein → (month, legal_entity_id)
     // NULLS NOT DISTINCT. Indispensable pour insérer parent + déclinaisons site
@@ -1134,6 +1136,8 @@ export async function ensurePlatformSchema(): Promise<void> {
     `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS termination_rules jsonb`,
     // Politique de congés payés du tenant (paid-leave.service) : null = règles du pays
     `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS leave_policy jsonb`,
+    // Date d'affiliation de l'employeur à la CNPS (RNS) : NULL = non renseignée.
+    `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS cnps_affiliation_date date`,
     // Seuil d'anonymat des enquêtes climat social (nb minimal de réponses avant
     // restitution des résultats). NULL = défaut applicatif (5, climate.service).
     `ALTER TABLE platform.tenants ADD COLUMN IF NOT EXISTS climate_min_responses int CHECK (climate_min_responses IS NULL OR climate_min_responses BETWEEN 2 AND 100)`,

@@ -114,6 +114,12 @@ async function checkEmployeeLinkable(
   return null
 }
 
+// Date d'affiliation CNPS (RNS) : AAAA-MM-JJ, passée ; '' = effacer (NULL).
+const cnpsAffiliationDateSchema = z.union([
+  z.iso.date().refine((d) => d >= '1950-01-01' && d <= new Date().toISOString().slice(0, 10), 'Date d\'affiliation invalide'),
+  z.literal('').transform(() => null),
+]).optional().nullable()
+
 // OWASP A03 — schémas Zod stricts
 const patchTenantSchema = z.object({
   name:            z.string().min(1).max(200).optional(),
@@ -129,6 +135,7 @@ const patchTenantSchema = z.object({
   logo_url:        z.string().regex(URL_OR_DATA_RE, 'URL http(s) ou data:image requise').max(1_500_000).optional().nullable(),
   city:            z.string().min(1).max(100).optional(),
   cnps_number:     z.string().regex(CNPS_NUMBER_RE).optional().nullable(),
+  cnps_affiliation_date: cnpsAffiliationDateSchema,
   dgi_number:      z.string().regex(DGI_NUMBER_RE).optional().nullable(),
   rccm:            z.string().regex(RCCM_RE).optional().nullable(),
   // coerce : le formulaire « Général » envoie le taux AT en chaîne ("0.03").
@@ -158,6 +165,7 @@ const createLegalEntitySchema = z.object({
   name:                  z.string().min(1).max(200),
   rccm:                  z.string().regex(RCCM_RE).optional().nullable(),
   cnps_number:           z.string().regex(CNPS_NUMBER_RE).optional().nullable(),
+  cnps_affiliation_date: cnpsAffiliationDateSchema,
   dgi_number:            z.string().regex(DGI_NUMBER_RE).optional().nullable(),
   address:               z.string().max(500).optional().nullable(),
   city:                  z.string().max(100).optional(),
@@ -306,6 +314,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       try {
         const res = await pool.query(
           `SELECT id, slug, name, plan_type, status, sector, city, cnps_number,
+                  TO_CHAR(cnps_affiliation_date, 'YYYY-MM-DD') AS cnps_affiliation_date,
                   dgi_number, rccm, at_rate, max_users, max_employees,
                   primary_color, secondary_color, logo_url, trial_ends_at,
                   COALESCE(mfa_required, false) AS mfa_required,
@@ -343,7 +352,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(400).send({ error: 'Validation', issues: parsed.error.flatten() })
       }
       const body = parsed.data as Record<string, unknown>
-      const allowed = ['name','sector','primary_color','secondary_color','logo_url','city','cnps_number','dgi_number','rccm','at_rate','mfa_required','manager_scope','employee_contract_access','manager_contract_upload','contract_generation_enabled','sender_email','sender_name','climate_min_responses']
+      const allowed = ['name','sector','primary_color','secondary_color','logo_url','city','cnps_number','cnps_affiliation_date','dgi_number','rccm','at_rate','mfa_required','manager_scope','employee_contract_access','manager_contract_upload','contract_generation_enabled','sender_email','sender_name','climate_min_responses']
       const updates: string[] = []
       const values: unknown[] = []
       const changedFields: Record<string, unknown> = {}
@@ -2043,7 +2052,12 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       await ensureMigrated(schema)
       try {
         const res = await pool.query(`
-          SELECT le.*, COUNT(e.id)::int AS employees_count
+          SELECT le.*,
+                 -- Chaîne AAAA-MM-JJ (le dernier champ homonyme l'emporte sur le.*) :
+                 -- un objet Date serait sérialisé en UTC et reculerait d'un jour
+                 -- hors fuseau UTC à chaque enregistrement du formulaire.
+                 TO_CHAR(le.cnps_affiliation_date, 'YYYY-MM-DD') AS cnps_affiliation_date,
+                 COUNT(e.id)::int AS employees_count
           FROM "${schema}".legal_entities le
           LEFT JOIN "${schema}".employees e ON e.legal_entity_id = le.id AND e.is_active = true AND e.deleted_at IS NULL
           GROUP BY le.id ORDER BY le.name
@@ -2084,8 +2098,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             INSERT INTO "${schema}".legal_entities
               (name, rccm, cnps_number, dgi_number, address, city, legal_form,
                collective_agreement, at_rate, country_code, legislation_pack_code, raf_user_id,
-               is_head_office)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *
+               is_head_office, cnps_affiliation_date)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$16) RETURNING *
           ), sg AS (
             INSERT INTO "${schema}".hab_subgroups (group_id, name, kind, legal_entity_id)
             SELECT g.id, left($15 || ins.name, 150), 'entity', ins.id
@@ -2099,7 +2113,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
             body.address ?? null, body.city ?? 'Abidjan', body.legal_form ?? 'SARL',
             body.collective_agreement ?? null, body.at_rate ?? 0.02,
             body.country_code ?? 'CIV', body.legislation_pack_code ?? null, body.raf_user_id ?? null,
-            body.isHeadOffice ?? false, HAB_GROUP_NAME, HAB_FILIALE_PREFIX])
+            body.isHeadOffice ?? false, HAB_GROUP_NAME, HAB_FILIALE_PREFIX, body.cnps_affiliation_date ?? null])
         const { _hab_group_ok: habGroupOk, ...created } = res.rows[0] ?? ({} as { id?: string; _hab_group_ok?: boolean })
         if (habGroupOk === false) {
           // Groupe racine absent ou renommé : la filiale est créée SANS sous-groupe
@@ -2156,7 +2170,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       const body = parsed.data as Record<string, unknown>
       // isHeadOffice (camelCase API) -> colonne is_head_office.
       if ('isHeadOffice' in body) { body.is_head_office = body.isHeadOffice; delete body.isHeadOffice }
-      const allowed = ['name','rccm','cnps_number','dgi_number','address','city',
+      const allowed = ['name','rccm','cnps_number','cnps_affiliation_date','dgi_number','address','city',
         'legal_form','collective_agreement','at_rate','country_code','legislation_pack_code','is_active',
         'raf_user_id','is_head_office']
       const updates: string[] = []

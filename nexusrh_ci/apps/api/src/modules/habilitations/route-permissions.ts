@@ -169,6 +169,9 @@ export const EXACT_ROUTES: Readonly<Record<string, RoutePermission>> = {
   'GET /payroll/ci-2023-impact': { fn: 'payroll', action: 'configure' },
   'GET /employer-brand/overview': { fn: 'climate', action: 'export' },
   'GET /cnps/declarations/:id/neva': { fn: 'declarations', action: 'validate' },
+  // Dépôt de la DISA à la CNPS : acte de clôture (comme la soumission d'une
+  // déclaration périodique), la DISA devient figée.
+  'POST /cnps/disa/:id/file': { fn: 'declarations', action: 'close' },
   'GET /cnps/rns/fields': { fn: 'declarations', action: 'validate' },
   'GET /employees/:id/check-delete': { fn: 'employees', action: 'delete' },
   'GET /settings/termination-rules': { fn: 'hr_settings', action: 'configure' },

@@ -2,6 +2,11 @@ import type { FastifyPluginAsync } from 'fastify'
 import { z } from 'zod'
 import { pool as rawPool } from '../../db/pool.js'
 import { decryptStoredValue } from '@nexusrhci/shared/crypto'
+import { DISA_STATUS_FILED } from '../../db/cnps-declarations.js'
+import {
+  declarationMonthTotals, parseMonthTotals, reconcileDisa,
+  type DeclarationSlipDetail, type ReconDeclaration,
+} from '../../services/cnps-reconciliation.js'
 import { encodeField } from '../sage/sage.service.js'
 import { auditTenant } from '../../utils/audit-log.js'
 import {
@@ -13,10 +18,14 @@ import {
   categoryLevel, completedSeniorityMonths, effectiveTerminationRules, resolveNotice, severanceAmount,
 } from '../../services/termination-rules.service.js'
 import { resolvePayrollContext } from '../../services/payroll-context-resolver.js'
-import { currencyLabel, type LegislationPack } from '../../services/legislation-packs.js'
+import { CIV_2024, currencyLabel, getPackByCountry, type LegislationPack } from '../../services/legislation-packs.js'
+import { buildDasc, buildDascXlsx } from '../../services/dasc.js'
 import { refuserExportSiClassifie, CATEGORIES } from '../../utils/classification-guard.js'
 import {
-  DISA_FORMAT, DISA_SLIPS_SQL, aggregateDisa, buildDisaCsv, buildDisaXlsx, isDisaFormat,
+  NO_CLOSED_PERIOD, closureMessage, periodClosure, quarterMonths,
+} from '../../services/cnps-period-closure.js'
+import {
+  DISA_FORMAT, buildDisaCsv, buildDisaXlsx, collectDisa, employmentPeriod, isDisaFormat,
   type DisaSlipInput,
 } from '../../services/disa-export.js'
 
@@ -31,6 +40,8 @@ interface CnpsEntityRow {
   id: string
   name?: string | null
   cnps_number?: string | null
+  /** JJ/MM/AAAA, NULL = non renseignée (RNS : imprimée vide). */
+  cnps_affiliation_date?: string | null
   dgi_number?: string | null
   rccm?: string | null
   city?: string | null
@@ -92,7 +103,8 @@ async function loadCnpsEntityScope(
 const fmtAmount = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
 
 const ENTITY_COLUMNS = `id, name, cnps_number, dgi_number, rccm, city, address,
-                        country_code, legislation_pack_code, at_rate::text AS at_rate`
+                        country_code, legislation_pack_code, at_rate::text AS at_rate,
+                        TO_CHAR(cnps_affiliation_date, 'DD/MM/YYYY') AS cnps_affiliation_date`
 // CNP-002 — anti-injection CSV (OWASP A03) : neutralise +/-/=/@ et quote.
 const csvCell = (v: unknown) => encodeField(v, ';')
 
@@ -117,6 +129,17 @@ const generateDeclarationSchema = z.object({
   legalEntityId: z.string().regex(UUID_RE, 'UUID requis').optional(),
 }).strict().refine((d) => (d.quarter != null) !== (d.month != null), {
   message: 'Fournir soit "quarter" (trimestriel) soit "month" (mensuel), pas les deux ni aucun',
+  path: ['month'],
+})
+
+// Lecture de la clôture d'une période : mêmes règles que la génération.
+const closureQuerySchema = z.object({
+  year:          z.coerce.number().int().min(2000).max(2100),
+  quarter:       z.coerce.number().int().min(1).max(4).optional(),
+  month:         z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Format AAAA-MM attendu').optional(),
+  legalEntityId: z.string().regex(UUID_RE, 'UUID requis').optional(),
+}).strict().refine((d) => (d.quarter != null) !== (d.month != null), {
+  message: 'Fournir soit "quarter" soit "month"',
   path: ['month'],
 })
 
@@ -147,11 +170,6 @@ function auditLogCnps(
 // à la volée, agrégations multi-mois). Cap : 10 req/min/IP.
 const HEAVY_EXPORT_RATE_LIMIT = { rateLimit: { max: 10, timeWindow: '1 minute' } }
 
-// OWASP A04 — cap anti-fraude sur les exports DISA agrégés annuels.
-// Une PME ivoirienne classique a < 500 employés ; un export > 2000 lignes
-// indique soit un tenant entreprise (à traiter par batch), soit un abus.
-const DISA_MAX_EMPLOYEES = 2_000
-
 /**
  * Rend lisible le NNI de chaque ligne avant de l'emettre.
  *
@@ -168,6 +186,60 @@ function normaliserNni<T extends { nni?: string | null }>(lignes: T[]): T[] {
     (l as { nni?: string | null }).nni = decryptStoredValue(l.nni) ?? ''
   }
   return lignes
+}
+
+/**
+ * P1-5 — NNI des lignes d'une déclaration ENREGISTRÉE, relu de `employees` au
+ * moment de l'export (jamais persisté dans `data`). Une ligne héritée sans
+ * `employee_id` exploitable garde le NNI qu'elle porte encore (purgé par la
+ * migration paresseuse, donc vide au plus tard au passage suivant).
+ */
+async function nniActuels<T extends { employee_id?: string | null; nni?: string | null }>(
+  schema: string, lignes: T[],
+): Promise<Array<T & { nni: string }>> {
+  const ids = [...new Set(lignes.map((l) => l.employee_id ?? '').filter((id) => UUID_RE.test(id)))]
+  const live = new Map<string, string>()
+  if (ids.length > 0) {
+    const r = await rawPool.query<{ id: string; nni: string | null }>(
+      `SELECT id::text AS id, nni FROM "${schema}".employees WHERE id = ANY($1::uuid[])`, [ids],
+    )
+    for (const row of r.rows) live.set(row.id, decryptStoredValue(row.nni) ?? '')
+  }
+  return lignes.map((l) => {
+    const id = l.employee_id ?? ''
+    const nni = UUID_RE.test(id) ? (live.get(id) ?? '') : (decryptStoredValue(l.nni) ?? '')
+    return { ...l, nni }
+  })
+}
+
+/** Colonnes du CSV RNS (e-CNPS), dans l'ordre. */
+const RNS_CSV_HEADER = [
+  'NNI', 'NOM', 'PRENOM', 'N_CNPS', 'POSTE', 'PERIODE_DU', 'PERIODE_AU', 'MOIS_TRAVAILLES',
+  'SALAIRE_BRUT_ANNUEL', 'SALAIRE_SOUMIS_AM_PF_AT', 'SALAIRE_SOUMIS_RETRAITE',
+  'COTIS_SAL_ANNUELLE', 'COTIS_PAT_ANNUELLE', 'ITS_ANNUEL', 'TOTAL_PRELEVEMENTS_SAL',
+] as const
+
+/**
+ * Ligne TOTAL GÉNÉRAL du CSV RNS, chaque total sous SA colonne (P1-6 : le
+ * brut tombait sous MOIS_TRAVAILLES). Construite depuis l'en-tête : une
+ * colonne ajoutée ne peut plus décaler les totaux.
+ */
+function rnsTotalLine(count: number, totals: Partial<Record<(typeof RNS_CSV_HEADER)[number], number>>): string {
+  return RNS_CSV_HEADER.map((col, i) => {
+    if (i === 0) return 'TOTAL GÉNÉRAL'
+    if (i === 1) return `${count} salariés`
+    const v = totals[col]
+    return v === undefined ? '' : String(v)
+  }).join(';')
+}
+
+/** Refus de régénérer / redéposer une DISA déjà déposée (P1-3). */
+const disaFiledError = (year: number) =>
+  `La DISA ${year} est marquée comme déposée à la CNPS : elle n'est plus régénérable. Une correction se fait auprès de la CNPS (DISA rectificative).`
+
+/** Lignes à persister : sans le NNI (donnée chiffrée au repos dans `employees`). */
+function sansNni<T extends { nni?: unknown }>(lignes: T[]): Array<Omit<T, 'nni'>> {
+  return lignes.map(({ nni: _nni, ...rest }) => rest)
 }
 
 const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
@@ -302,7 +374,9 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
         cnps_pf_pat: string; cnps_at_pat: string
         gross_salary: string; net_payable: string
         closed_slips: string
+        closed_months: string[] | null
         unclosed_months: string[] | null; unclosed_periods: string[] | null
+        closed_detail?: DeclarationSlipDetail[] | null
       }>(
         `SELECT e.id AS employee_id, e.first_name, e.last_name,
                 COALESCE(e.cnps_number,'') AS cnps_number,
@@ -316,8 +390,13 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
                 COALESCE(SUM(COALESCE(ps.gross_salary,0))      FILTER (WHERE ${CLOSED}), 0)::text AS gross_salary,
                 COALESCE(SUM(COALESCE(ps.net_payable,0))       FILTER (WHERE ${CLOSED}), 0)::text AS net_payable,
                 COUNT(*) FILTER (WHERE ${CLOSED})::text AS closed_slips,
+                ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE ${CLOSED}) AS closed_months,
                 ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE pp.status IS DISTINCT FROM 'closed') AS unclosed_months,
-                ARRAY_AGG(DISTINCT ps.period_id::text) FILTER (WHERE pp.status IS DISTINCT FROM 'closed') AS unclosed_periods
+                ARRAY_AGG(DISTINCT ps.period_id::text) FILTER (WHERE pp.status IS DISTINCT FROM 'closed') AS unclosed_periods,
+                JSONB_AGG(JSONB_BUILD_OBJECT(
+                  'month', ps.month, 'gross_salary', ps.gross_salary,
+                  'total_cnps_sal', ps.total_cnps_sal, 'total_cnps_pat', ps.total_cnps_pat, 'lines', ps.lines
+                )) FILTER (WHERE ${CLOSED}) AS closed_detail
          FROM "${schema}".pay_slips ps
          JOIN "${schema}".employees e ON e.id = ps.employee_id
          LEFT JOIN "${schema}".pay_periods pp ON pp.id = ps.period_id
@@ -328,16 +407,32 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
 
       const unclosedMonthSet = new Set<string>()
       const unclosedPeriodSet = new Set<string>()
+      const closedMonthSet = new Set<string>()
       for (const r of slipsRes.rows) {
         for (const m of r.unclosed_months ?? []) unclosedMonthSet.add(m)
         for (const id of r.unclosed_periods ?? []) unclosedPeriodSet.add(id)
+        for (const m of r.closed_months ?? []) closedMonthSet.add(m)
       }
       const unclosedMonthsIgnored = [...unclosedMonthSet].sort()
       const unclosedPeriodsIgnored = unclosedPeriodSet.size
+      // Aucun mois clôturé : rien de définitif à déclarer → refus explicite
+      // (plutôt qu'une déclaration vide qu'on pourrait soumettre par erreur).
+      const closure = periodClosure(months, closedMonthSet, unclosedMonthSet)
+      if (!closure.anyClosed) {
+        return reply.status(409).send({ error: closureMessage(closure), code: NO_CLOSED_PERIOD, closure })
+      }
+      // Cumuls mensuels (P1-2) : même calcul que la DISA (assiettes des lignes
+      // de bulletin, repli plafonné CNPS CI) pour un rapprochement sans écart
+      // de méthode. Déclarations CNPS = Côte d'Ivoire seulement.
+      const monthlyTotals = declarationMonthTotals(
+        slipsRes.rows.flatMap((r) => r.closed_detail ?? []), getPackByCountry('CIV') ?? CIV_2024,
+      )
       // Salariés sans aucun bulletin clôturé sur la période : hors déclaration.
       const employees = normaliserNni(slipsRes.rows
         .filter((r) => parseInt(r.closed_slips ?? '0', 10) > 0)
-        .map(({ closed_slips: _c, unclosed_months: _m, unclosed_periods: _p, ...rest }) => rest))
+        .map(({
+          closed_slips: _c, closed_months: _cm, unclosed_months: _m, unclosed_periods: _p, closed_detail: _d, ...rest
+        }) => rest))
       // Habilitations : une déclaration est un document unique pour sa filiale ; elle ne
       // peut pas être produite par un RH restreint si elle agrège d'autres filiales.
       if (await countEmployeesOutOfScope(schema, employees.map(e => e.employee_id), await requestHrScope(request, 'e')) > 0) {
@@ -353,6 +448,8 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
         totalMasseSalariale += parseInt(emp.gross_salary ?? '0')
       }
       const totalCotisations = totalSalarial + totalPatronal
+      // P1-5 — le NNI déchiffré n'est JAMAIS écrit dans `data` (relu à l'export).
+      const persisted = JSON.stringify(sansNni(employees))
 
       // Insérer ou mettre à jour la déclaration trimestrielle (scopée filiale)
       let declarationId: string
@@ -362,12 +459,13 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
            SET total_cotisations_salariales = $1, total_cotisations_patronales = $2,
                total_cotisations = $3, masse_salariale = $4,
                employees_count = $5, data = $6,
-               months = $7, period_type = $8, period_month = $9, status = 'draft', updated_at = now()
+               months = $7, period_type = $8, period_month = $9, status = 'draft', updated_at = now(),
+               monthly_totals = $11
            WHERE id = $10`,
           [
             totalSalarial, totalPatronal, totalCotisations, totalMasseSalariale,
-            employees.length, JSON.stringify(employees), JSON.stringify(months),
-            periodType, periodMonth, existing.rows[0].id,
+            employees.length, persisted, JSON.stringify(months),
+            periodType, periodMonth, existing.rows[0].id, JSON.stringify(monthlyTotals),
           ]
         )
         declarationId = existing.rows[0].id
@@ -377,15 +475,15 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
              (year, quarter, period_type, period_month, months,
               total_cotisations_salariales, total_cotisations_patronales,
               total_cotisations, masse_salariale, employees_count, data, status,
-              legal_entity_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'draft',$12)
+              legal_entity_id, monthly_totals)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'draft',$12,$13)
            RETURNING id`,
           [
             year, quarter, periodType, periodMonth, JSON.stringify(months),
             totalSalarial, totalPatronal,
             totalCotisations, totalMasseSalariale,
-            employees.length, JSON.stringify(employees),
-            legalEntityId ?? null,
+            employees.length, persisted,
+            legalEntityId ?? null, JSON.stringify(monthlyTotals),
           ]
         ).catch(async () => rawPool.query<{ id: string }>(
           `INSERT INTO "${schema}".cnps_declarations
@@ -398,7 +496,7 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
             year, quarter, periodType, periodMonth, JSON.stringify(months),
             totalSalarial, totalPatronal,
             totalCotisations, totalMasseSalariale,
-            employees.length, JSON.stringify(employees),
+            employees.length, persisted,
           ],
         ))
         declarationId = insRes.rows[0]?.id ?? ''
@@ -421,11 +519,54 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
           totalSalarial, totalPatronal, totalCotisations,
           totalMasseSalariale,
           // Bulletins de périodes non clôturées : écartés (non définitifs).
-          unclosedPeriodsIgnored, unclosedMonthsIgnored,
+          unclosedPeriodsIgnored, unclosedMonthsIgnored, closure,
           currency: 'XOF',
         },
         employees,
       })
+    },
+  })
+
+  // GET /cnps/declarations/closure — clôture des mois de la période à déclarer.
+  // Même source que la génération (bulletins × statut de leur période) : l'écran
+  // prévient AVANT « Générer » des mois non clôturés, qui seront exclus, et du
+  // refus 409 si aucun mois n'est clôturé.
+  fastify.get('/declarations/closure', {
+    preHandler: [fastify.authorize('admin', 'hr_manager', 'hr_officer')],
+    schema: { tags: ['cnps'], summary: 'Clôture des mois de la période déclarative (mois / trimestre)' },
+    handler: async (request, reply) => {
+      const parsed = closureQuerySchema.safeParse(request.query)
+      if (!parsed.success) {
+        return reply.status(400).send({
+          error: 'Paramètres invalides',
+          details: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+        })
+      }
+      const { year, quarter, month, legalEntityId } = parsed.data
+      if (month && month.slice(0, 4) !== String(year)) {
+        return reply.status(400).send({ error: `month invalide (année ${year} attendue)` })
+      }
+      const months = month ? [month] : quarterMonths(year, quarter ?? 1)
+      const schema = request.user.schemaName
+      const params: unknown[] = [months]
+      let filter = ''
+      if (legalEntityId) { params.push(legalEntityId); filter = ` AND ps.legal_entity_id = $${params.length}` }
+      try {
+        const res = await rawPool.query<{ closed_months: string[] | null; unclosed_months: string[] | null }>(
+          `SELECT ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE pp.status = 'closed') AS closed_months,
+                  ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE pp.status IS DISTINCT FROM 'closed') AS unclosed_months
+             FROM "${schema}".pay_slips ps
+             LEFT JOIN "${schema}".pay_periods pp ON pp.id = ps.period_id
+            WHERE ps.month = ANY($1::text[])${filter}
+              AND ${await requestEmployeeScope(request, 'ps.employee_id')}`,
+          params,
+        )
+        const row = res.rows[0]
+        return reply.send({ data: periodClosure(months, row?.closed_months, row?.unclosed_months) })
+      } catch (err) {
+        fastify.log.error({ err: (err as Error).message }, '[cnps] declaration closure failed')
+        return reply.status(500).send({ error: 'Lecture de la clôture de la période impossible' })
+      }
     },
   })
 
@@ -485,9 +626,9 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
       const decl = res.rows[0]
       if (!decl) return reply.status(404).send({ error: 'Déclaration introuvable' })
 
-      const employees = normaliserNni(decl.data as Array<{
-        employee_id: string; first_name: string; last_name: string
-        cnps_number: string; nni: string
+      const employees = await nniActuels(schema, (Array.isArray(decl.data) ? decl.data : []) as Array<{
+        employee_id?: string; first_name: string; last_name: string
+        cnps_number: string; nni?: string
         gross_salary: string; total_cnps_sal: string; total_cnps_pat: string
       }>)
 
@@ -552,6 +693,231 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
     },
   })
 
+  // GET /cnps/disa/:year/reconciliation — rapprochement DISA ↔ déclarations
+  // périodiques de l'exercice (P1-2). Lecture seule : écarts de brut,
+  // d'assiettes et de cotisations par mois. Côté DISA : les cumuls enregistrés
+  // à sa génération, sinon (DISA absente ou ancienne) les bulletins clôturés.
+  fastify.get('/disa/:year/reconciliation', {
+    preHandler: [fastify.authorize('admin', 'hr_manager', 'hr_officer', 'readonly')],
+    config: HEAVY_EXPORT_RATE_LIMIT,
+    schema: { tags: ['cnps'], summary: 'Rapprochement DISA ↔ déclarations périodiques' },
+    handler: async (request, reply) => {
+      const year = parseInt((request.params as { year: string }).year, 10)
+      if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+        return reply.status(400).send({ error: 'Année invalide' })
+      }
+      const { legalEntityId } = request.query as { legalEntityId?: string }
+      if (legalEntityId && !UUID_RE.test(legalEntityId)) {
+        return reply.status(400).send({ error: 'legalEntityId invalide (UUID requis)' })
+      }
+      const schema = request.user.schemaName
+      try {
+        const tenantRes = await rawPool.query<{
+          has_subsidiaries: boolean | null; default_country_code?: string | null; at_rate?: string | null
+        }>(
+          `SELECT has_subsidiaries, default_country_code, at_rate::text AS at_rate
+             FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema],
+        )
+        const tenantRow = tenantRes.rows[0]
+        const hasSubs = tenantRow?.has_subsidiaries === true
+        const scope = await loadCnpsEntityScope(schema, legalEntityId ?? null, hasSubs, 'DISA distincte par numéro CNPS')
+        if ('error' in scope) return reply.status(scope.status).send({ error: scope.error })
+        const entity = scope.entity
+        const entityId = entity?.id ?? null
+        const declScope = await declarationScope(request, 'd')
+
+        const disaRes = await rawPool.query<{ id: string; status: string | null; monthly_totals: unknown }>(
+          `SELECT d.id, d.status, d.monthly_totals FROM "${schema}".disa_records d
+            WHERE d.year = $1 AND d.legal_entity_id IS NOT DISTINCT FROM $2::uuid AND ${declScope} LIMIT 1`,
+          [year, entityId],
+        )
+        const disaRow = disaRes.rows[0] ?? null
+        let disaMonthly = parseMonthTotals(disaRow?.monthly_totals)
+        const disaSource = disaMonthly ? 'disa' : 'payslips'
+        if (!disaMonthly) {
+          const ctx = resolvePayrollContext({
+            tenant: {
+              id: '', hasSubsidiaries: hasSubs,
+              atRate: parseFloat(tenantRow?.at_rate ?? '0.020'),
+              defaultCountryCode: tenantRow?.default_country_code ?? null,
+            },
+            employee: { id: '', legalEntityId: entityId },
+            legalEntity: entity ? {
+              id: entity.id,
+              atRate: entity.at_rate ? parseFloat(entity.at_rate) : null,
+              legislationPackCode: entity.legislation_pack_code ?? null,
+              countryCode: entity.country_code ?? null,
+            } : null,
+          })
+          const months = Array.from({ length: 12 }, (_, i) => `${year}-${String(i + 1).padStart(2, '0')}`)
+          const live = await collectDisa(
+            (sql, params) => rawPool.query<DisaSlipInput>(sql, params),
+            schema, { months, legalEntityId: entityId, extraWhere: await requestHrScope(request, 'e') },
+            ctx.legislationPack, ctx.atRate, year,
+          )
+          disaMonthly = live.monthly
+        }
+
+        const declRes = await rawPool.query<ReconDeclaration>(
+          `SELECT d.id, d.period_type, d.period_month, d.months, d.status,
+                  COALESCE(d.masse_salariale, 0)::text AS masse_salariale,
+                  COALESCE(d.total_cotisations, 0)::text AS total_cotisations,
+                  d.monthly_totals
+             FROM "${schema}".cnps_declarations d
+            WHERE d.year = $1 AND d.legal_entity_id IS NOT DISTINCT FROM $2::uuid AND ${declScope}
+            ORDER BY d.period_month NULLS LAST, d.quarter`,
+          [year, entityId],
+        )
+        const recon = reconcileDisa(year, disaMonthly, declRes.rows)
+        return reply.send({
+          data: { ...recon, disaSource, disaStatus: disaRow?.status ?? null, legalEntityId: entityId, currency: 'XOF' },
+        })
+      } catch (err) {
+        fastify.log.error({ err: (err as Error).message }, '[cnps] DISA reconciliation failed')
+        return reply.status(500).send({ error: 'Rapprochement DISA impossible' })
+      }
+    },
+  })
+
+  // GET /cnps/disa/:year/dasc — DASC (formulaire CNPS EN-GRC-10 v05), pièce
+  // jointe à la DISA (P1-1). RÉCAPITULATIF PRÉPARATOIRE, une par n° CNPS
+  // employeur (filiale) : cotisations annuelles dues par régime (lignes des
+  // bulletins clôturés), cotisations déclarées (déclarations périodiques),
+  // solde. Paiements non suivis par NexusRH → « à compléter ».
+  // ?format=json (défaut) | xlsx.
+  fastify.get('/disa/:year/dasc', {
+    preHandler: [fastify.authorize('admin', 'hr_manager', 'hr_officer')],
+    config: HEAVY_EXPORT_RATE_LIMIT,
+    schema: { tags: ['cnps'], summary: 'DASC EN-GRC-10 — récapitulatif préparatoire (JSON ou XLSX)' },
+    handler: async (request, reply) => {
+      const yr = parseYearParam((request.params as { year: string }).year)
+      if (yr === null) return reply.status(400).send({ error: 'year hors plage' })
+      const { legalEntityId, format: formatParam } = request.query as { legalEntityId?: string; format?: string }
+      if (legalEntityId && !UUID_RE.test(legalEntityId)) {
+        return reply.status(400).send({ error: 'legalEntityId invalide (UUID requis)' })
+      }
+      const format = formatParam ?? 'json'
+      if (format !== 'json' && format !== 'xlsx') {
+        return reply.status(400).send({ error: 'format invalide (json ou xlsx)' })
+      }
+      const schema = request.user.schemaName
+      try {
+        const tenantRes = await rawPool.query<{
+          name: string | null; cnps_number: string | null; has_subsidiaries: boolean | null
+          default_country_code?: string | null; at_rate?: string | null
+        }>(
+          `SELECT name, cnps_number, has_subsidiaries, default_country_code, at_rate::text AS at_rate
+             FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema],
+        )
+        const tenantRow = tenantRes.rows[0]
+        const hasSubs = tenantRow?.has_subsidiaries === true
+        const scope = await loadCnpsEntityScope(schema, legalEntityId ?? null, hasSubs, 'DASC distincte par numéro CNPS')
+        if ('error' in scope) return reply.status(scope.status).send({ error: scope.error })
+        const entity = scope.entity
+        const entityId = entity?.id ?? null
+        const ctx = resolvePayrollContext({
+          tenant: {
+            id: '', hasSubsidiaries: hasSubs,
+            atRate: parseFloat(tenantRow?.at_rate ?? '0.020'),
+            defaultCountryCode: tenantRow?.default_country_code ?? null,
+          },
+          employee: { id: '', legalEntityId: entityId },
+          legalEntity: entity ? {
+            id: entity.id,
+            atRate: entity.at_rate ? parseFloat(entity.at_rate) : null,
+            legislationPackCode: entity.legislation_pack_code ?? null,
+            countryCode: entity.country_code ?? null,
+          } : null,
+        })
+        const months = Array.from({ length: 12 }, (_, i) => `${yr}-${String(i + 1).padStart(2, '0')}`)
+        const disa = await collectDisa(
+          (sql, params) => rawPool.query<DisaSlipInput>(sql, params),
+          schema, { months, legalEntityId: entityId, extraWhere: await requestHrScope(request, 'e') },
+          ctx.legislationPack, ctx.atRate, yr,
+        )
+        const declRes = await rawPool.query<ReconDeclaration>(
+          `SELECT d.id, d.period_type, d.period_month, d.months, d.status,
+                  COALESCE(d.masse_salariale, 0)::text AS masse_salariale,
+                  COALESCE(d.total_cotisations, 0)::text AS total_cotisations,
+                  d.monthly_totals
+             FROM "${schema}".cnps_declarations d
+            WHERE d.year = $1 AND d.legal_entity_id IS NOT DISTINCT FROM $2::uuid AND ${await declarationScope(request, 'd')}
+            ORDER BY d.period_month NULLS LAST, d.quarter`,
+          [yr, entityId],
+        )
+        const dasc = buildDasc(yr, disa, ctx.legislationPack, ctx.atRate, declRes.rows)
+        const employer = {
+          name: entity?.name ?? tenantRow?.name ?? '',
+          cnpsNumber: (entity ? entity.cnps_number : tenantRow?.cnps_number) ?? '',
+        }
+        if (format === 'json') {
+          return reply.send({ data: { ...dasc, employer, legalEntityId: entityId, currency: 'XOF', preparatory: true } })
+        }
+        auditLogCnps(schema, request.user.sub, 'cnps.dasc_xlsx_exported', null,
+          { year: yr, legalEntityId: entityId, totalDues: dasc.totals.dues }, request.ip ?? null)
+        const buf = await buildDascXlsx(dasc, employer)
+        reply.header('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        reply.header('Content-Disposition', `attachment; filename="DASC_${yr}_CNPS_preparatoire.xlsx"`)
+        return reply.send(buf)
+      } catch (err) {
+        fastify.log.error({ err: (err as Error).message }, '[cnps] DASC failed')
+        return reply.status(500).send({ error: 'Récapitulatif DASC impossible' })
+      }
+    },
+  })
+
+  // POST /cnps/disa/:id/file — marquer la DISA comme déposée à la CNPS (P1-3).
+  // Transition unique draft → filed, date et auteur tracés ; la DISA devient
+  // figée (plus de régénération). Réservé au DRH (admin, hr_manager).
+  fastify.post('/disa/:id/file', {
+    preHandler: [fastify.authorize('admin', 'hr_manager')],
+    schema: { tags: ['cnps'], summary: 'Marquer la DISA comme déposée à la CNPS' },
+    handler: async (request, reply) => {
+      const { id } = request.params as { id: string }
+      if (!UUID_RE.test(id)) return reply.status(400).send({ error: 'id invalide (UUID requis)' })
+      const schema = request.user.schemaName
+      try {
+        const disaScope = await declarationScope(request, 'd')
+        const cur = await rawPool.query<{
+          id: string; year: number; status: string | null; data: unknown; legal_entity_id: string | null
+        }>(
+          `SELECT d.id, d.year, d.status, d.data, d.legal_entity_id
+             FROM "${schema}".disa_records d WHERE d.id = $1 AND ${disaScope} LIMIT 1`, [id],
+        )
+        const row = cur.rows[0]
+        if (!row) return reply.status(404).send({ error: 'DISA introuvable' })
+        if (row.status === DISA_STATUS_FILED) {
+          return reply.status(409).send({ error: disaFiledError(row.year), code: 'DISA_FILED' })
+        }
+        // Une DISA d'un ancien format n'est pas le formulaire EN-GIC-11 : on ne
+        // la déclare pas déposée, il faut la régénérer d'abord.
+        if (!isDisaFormat(row.data)) {
+          return reply.status(409).send({
+            error: `La DISA ${row.year} a été produite dans un ancien format — régénérez-la avant de la marquer comme déposée`,
+            code: 'DISA_OBSOLETE_FORMAT',
+          })
+        }
+        // Colonnes filed_* exigées : schéma non migré → erreur → 500 (jamais
+        // un dépôt sans date ni auteur).
+        const upd = await rawPool.query<{ id: string; year: number; status: string; filed_at: string; filed_by: string }>(
+          `UPDATE "${schema}".disa_records d
+              SET status = '${DISA_STATUS_FILED}', filed_at = now(), filed_by = $2, updated_at = now()
+            WHERE d.id = $1 AND d.status IS DISTINCT FROM '${DISA_STATUS_FILED}' AND ${disaScope}
+            RETURNING d.id, d.year, d.status, d.filed_at, d.filed_by`,
+          [id, request.user.sub],
+        )
+        const filed = upd.rows[0]
+        if (!filed) return reply.status(409).send({ error: disaFiledError(row.year), code: 'DISA_FILED' })
+        auditLogCnps(schema, request.user.sub, 'cnps.disa_filed', id,
+          { year: filed.year, legalEntityId: row.legal_entity_id ?? null }, request.ip ?? null)
+        return reply.send({ data: filed, message: `DISA ${filed.year} marquée comme déposée` })
+      } catch (err) {
+        fastify.log.error({ err: (err as Error).message }, '[cnps] DISA filing failed')
+        return reply.status(500).send({ error: 'Impossible de marquer la DISA comme déposée' })
+      }
+    },
+  })
+
   // POST /cnps/disa/generate — générer la déclaration DISA annuelle
   fastify.post('/disa/generate', {
     preHandler: [fastify.authorize('admin', 'hr_manager')],
@@ -569,13 +935,23 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
 
       // Multi-filiales : si has_subsidiaries=true, legalEntityId obligatoire
       // (chaque filiale a son numéro CNPS distinct et sa DISA propre).
+      // `disa_status` : statut de la DISA déjà enregistrée pour (exercice,
+      // filiale), lu dans la même requête — une DISA déposée n'est pas
+      // régénérée (P1-3), refus avant toute lecture des bulletins.
       const tenantRes = await rawPool.query<{
         has_subsidiaries: boolean; default_country_code?: string | null; at_rate?: string | null
+        cnps_number?: string | null; disa_status?: string | null
       }>(
-        `SELECT has_subsidiaries, default_country_code, at_rate::text AS at_rate
-           FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema],
+        `SELECT has_subsidiaries, default_country_code, at_rate::text AS at_rate, cnps_number,
+                (SELECT d.status FROM "${schema}".disa_records d
+                  WHERE d.year = $2 AND d.legal_entity_id IS NOT DISTINCT FROM $3::uuid
+                  LIMIT 1) AS disa_status
+           FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema, year, legalEntityId ?? null],
       )
       const tenantRow = tenantRes.rows[0]
+      if (tenantRow?.disa_status === DISA_STATUS_FILED) {
+        return reply.status(409).send({ error: disaFiledError(year), code: 'DISA_FILED' })
+      }
       const hasSubs = tenantRow?.has_subsidiaries === true
       if (hasSubs && !legalEntityId) {
         return reply.status(400).send({
@@ -596,6 +972,19 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
         if (!isCivEntity(entity)) return reply.status(400).send({ error: nonCivError(entity.name) })
       }
 
+      // P1-4 — contrôle préalable BLOQUANT : l'en-tête du formulaire EN-GIC-11
+      // porte le n° CNPS de l'employeur (celui de la filiale en multi-filiales,
+      // jamais celui du siège à sa place). Sans lui, la DISA est irrecevable.
+      const employerCnps = (entity ? entity.cnps_number : tenantRow?.cnps_number)?.trim() ?? ''
+      if (!employerCnps) {
+        return reply.status(422).send({
+          error: entity
+            ? `N° CNPS employeur de la filiale « ${entity.name ?? ''} » manquant — à renseigner dans Paramètres → Entités juridiques avant de générer la DISA`
+            : 'N° CNPS employeur manquant — à renseigner dans Paramètres → Entreprise avant de générer la DISA',
+          code: 'EMPLOYER_CNPS_MISSING',
+        })
+      }
+
       // Plafonds et taux du pack applicable (filiale, sinon pays du tenant) :
       // repli de calcul des assiettes des bulletins importés sans lignes.
       const payrollCtx = resolvePayrollContext({
@@ -613,28 +1002,22 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
         } : null,
       })
 
-      // Bulletins de l'année, un par ligne (scope filiale si applicable) ;
-      // seuls ceux des périodes CLÔTURÉES sont retenus par aggregateDisa.
+      // Bulletins de l'année (scope filiale si applicable), lus par pages
+      // (P1-7 : aucun plafond d'effectif, mémoire bornée à une page) ; seuls
+      // ceux des périodes CLÔTURÉES sont retenus par l'agrégation.
       const months = Array.from({ length: 12 }, (_, i) =>
         `${year}-${String(i + 1).padStart(2, '0')}`
       )
-      const slipsRes = await rawPool.query<DisaSlipInput>(
-        DISA_SLIPS_SQL(schema, Boolean(legalEntityId)),
-        legalEntityId ? [months, legalEntityId] : [months],
+      const disa = await collectDisa(
+        (sql, params) => rawPool.query<DisaSlipInput>(sql, params),
+        schema, { months, legalEntityId: legalEntityId ?? null },
+        payrollCtx.legislationPack, payrollCtx.atRate, year,
       )
-      const disa = aggregateDisa(slipsRes.rows, payrollCtx.legislationPack, payrollCtx.atRate, year)
       const employees = disa.rows
 
       // Habilitations : DISA = document unique de la filiale (409 si d'autres filiales y figurent).
       if (await countEmployeesOutOfScope(schema, employees.map(e => e.employee_id), await requestHrScope(request, 'e')) > 0) {
         return reply.status(409).send({ error: SHARED_PERIOD_ERROR })
-      }
-
-      // OWASP A04 — cap anti-fraude : refuser les exports DISA gigantesques.
-      if (employees.length > DISA_MAX_EMPLOYEES) {
-        return reply.status(413).send({
-          error: `Trop d'employés pour un export DISA en un lot (${employees.length}). Maximum ${DISA_MAX_EMPLOYEES} par génération.`,
-        })
       }
 
       // Colonnes historiques de disa_records : masse salariale = brut annuel ;
@@ -648,21 +1031,27 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
       // Clé d'unicité = index unique (year, legal_entity_id) NULLS NOT DISTINCT
       // (NULL = tenant mono-entité) : la DISA d'une filiale n'écrase plus celle
       // d'une autre filiale de la même année.
+      let filedMeanwhile = false
       try {
-        await rawPool.query(
+        const up = await rawPool.query(
           `INSERT INTO "${schema}".disa_records
-             (year, employees_count, masse_salariale, total_cnps, total_its, data, status, legal_entity_id)
-           VALUES ($1,$2,$3,$4,$5,$6,'draft',$7)
+             (year, employees_count, masse_salariale, total_cnps, total_its, data, status, legal_entity_id, monthly_totals)
+           VALUES ($1,$2,$3,$4,$5,$6,'draft',$7,$8)
            ON CONFLICT (year, legal_entity_id) DO UPDATE SET
+             monthly_totals  = EXCLUDED.monthly_totals,
              employees_count = EXCLUDED.employees_count,
              masse_salariale  = EXCLUDED.masse_salariale,
              total_cnps       = EXCLUDED.total_cnps,
              total_its        = EXCLUDED.total_its,
              data             = EXCLUDED.data,
              status           = 'draft',
-             updated_at       = now()`,
-          [year, employees.length, masseSalariale, totalCnps, totalIts, JSON.stringify(employees), legalEntityId ?? null]
+             updated_at       = now()
+           WHERE disa_records.status IS DISTINCT FROM '${DISA_STATUS_FILED}'`,
+          [year, employees.length, masseSalariale, totalCnps, totalIts, JSON.stringify(employees), legalEntityId ?? null,
+            JSON.stringify(disa.monthly)]
         )
+        // Déposée entre la lecture du statut et l'écriture : rien n'est écrasé.
+        if (up.rowCount === 0) filedMeanwhile = true
       } catch (err) {
         // Schéma pas encore migré (ancienne contrainte UNIQUE(year)). Le repli
         // ON CONFLICT (year) n'est sûr que pour un tenant mono-entité : en
@@ -672,7 +1061,7 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
           return reply.status(500).send({ error: 'Enregistrement de la DISA impossible (schéma non migré) — réessayez dans un instant' })
         }
         try {
-          await rawPool.query(
+          const up = await rawPool.query(
             `INSERT INTO "${schema}".disa_records
                (year, employees_count, masse_salariale, total_cnps, total_its, data, status)
              VALUES ($1,$2,$3,$4,$5,$6,'draft')
@@ -683,13 +1072,18 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
                total_its        = EXCLUDED.total_its,
                data             = EXCLUDED.data,
                status           = 'draft',
-               updated_at       = now()`,
+               updated_at       = now()
+             WHERE disa_records.status IS DISTINCT FROM '${DISA_STATUS_FILED}'`,
             [year, employees.length, masseSalariale, totalCnps, totalIts, JSON.stringify(employees)],
           )
+          if (up.rowCount === 0) filedMeanwhile = true
         } catch (fallbackErr) {
           fastify.log.error({ err: (fallbackErr as Error).message }, '[cnps] DISA upsert failed')
           return reply.status(500).send({ error: 'Enregistrement de la DISA impossible' })
         }
+      }
+      if (filedMeanwhile) {
+        return reply.status(409).send({ error: disaFiledError(year), code: 'DISA_FILED' })
       }
 
       // OWASP A09 — traçabilité génération DISA annuelle (loi 99-477)
@@ -712,6 +1106,9 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
           // Bulletins de périodes non clôturées : écartés (non définitifs).
           unclosedPeriodsIgnored: disa.unclosed.periods,
           unclosedMonthsIgnored: disa.unclosed.months,
+          // P1-4 — avertissements non bloquants (repris en « Observations »).
+          employerCnps,
+          checks: disa.checks,
           format: DISA_FORMAT,
           deadline: `${year + 1}-03-31`,
           currency: 'XOF',
@@ -780,10 +1177,19 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(500).send({ error: "Échec de l'export NEVA" })
       }
 
-      const employees = normaliserNni(d.data as Array<{
-        nni: string; last_name: string; first_name: string; cnps_number: string
+      let employees: Array<{
+        employee_id?: string; nni: string; last_name: string; first_name: string; cnps_number: string
         gross_salary: string; total_cnps_sal: string; total_cnps_pat: string
-      }>)
+      }>
+      try {
+        employees = await nniActuels(schema, (Array.isArray(d.data) ? d.data : []) as Array<{
+          employee_id?: string; nni?: string; last_name: string; first_name: string; cnps_number: string
+          gross_salary: string; total_cnps_sal: string; total_cnps_pat: string
+        }>)
+      } catch (err) {
+        fastify.log.error({ err: (err as Error).message }, '[cnps] NEVA export failed')
+        return reply.status(500).send({ error: "Échec de l'export NEVA" })
+      }
 
       const esc = (v: string) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       const dateDec = new Date().toISOString().split('T')[0]
@@ -954,17 +1360,24 @@ ${salaries}
         params.push(legalEntityId)
         entityFilter = ` AND ps.legal_entity_id = $${params.length}`
       }
+      // Comme la génération des déclarations et la DISA : seuls les bulletins
+      // des périodes CLÔTURÉES comptent. Les mois portant des bulletins non
+      // clôturés sont signalés (`unclosedMonths`), jamais additionnés.
+      const CLOSED = `pp.status = 'closed'`
       const res = await rawPool.query<{
         month: string
         gross: string; cnps_sal: string; cnps_pat: string; its: string; net: string
+        unclosed_slips?: string | null
       }>(
         `SELECT ps.month,
-                SUM(ps.gross_salary)::text AS gross,
-                SUM(ps.total_cnps_sal)::text AS cnps_sal,
-                SUM(ps.total_cnps_pat)::text AS cnps_pat,
-                SUM(ps.its)::text AS its,
-                SUM(ps.net_payable)::text AS net
+                COALESCE(SUM(ps.gross_salary)   FILTER (WHERE ${CLOSED}), 0)::text AS gross,
+                COALESCE(SUM(ps.total_cnps_sal) FILTER (WHERE ${CLOSED}), 0)::text AS cnps_sal,
+                COALESCE(SUM(ps.total_cnps_pat) FILTER (WHERE ${CLOSED}), 0)::text AS cnps_pat,
+                COALESCE(SUM(ps.its)            FILTER (WHERE ${CLOSED}), 0)::text AS its,
+                COALESCE(SUM(ps.net_payable)    FILTER (WHERE ${CLOSED}), 0)::text AS net,
+                COUNT(*) FILTER (WHERE pp.status IS DISTINCT FROM 'closed')::text AS unclosed_slips
          FROM "${schema}".pay_slips ps
+         LEFT JOIN "${schema}".pay_periods pp ON pp.id = ps.period_id
          WHERE ps.month LIKE $1
            AND ${civPayslipFilter(schema)}${entityFilter}
            AND ${await requestEmployeeScope(request, 'ps.employee_id')}
@@ -973,7 +1386,10 @@ ${salaries}
         params,
       )
 
-      const rows = res.rows
+      const unclosedMonths = res.rows
+        .filter((r) => parseInt(r.unclosed_slips ?? '0', 10) > 0)
+        .map((r) => r.month)
+      const rows = res.rows.map(({ unclosed_slips: _u, ...r }) => r)
       const totals = rows.reduce(
         (acc, r) => ({
           gross:   acc.gross   + parseInt(r.gross ?? '0'),
@@ -985,7 +1401,7 @@ ${salaries}
         { gross: 0, cnpsSal: 0, cnpsPat: 0, its: 0, net: 0 }
       )
 
-      return reply.send({ data: rows, totals, year: parseInt(year), currency: 'XOF' })
+      return reply.send({ data: rows, totals, unclosedMonths, closedOnly: true, year: parseInt(year), currency: 'XOF' })
     },
   })
 
@@ -1092,14 +1508,34 @@ ${salaries}
       // Habilitations : seuls les bulletins des salariés du périmètre sont contrôlés.
       slipFilter += ` AND ${await requestEmployeeScope(request, 'ps.employee_id')}`
 
-      // 3. Vérifier bulletins de la période existent
-      const slipCountRes = await rawPool.query<{ cnt: string }>(
-        `SELECT COUNT(*)::text AS cnt FROM "${schema}".pay_slips ps WHERE ps.month = ANY($1::text[])${slipFilter}`, slipParams
+      // 3. Bulletins de la période et clôture de leurs mois : seuls les
+      // bulletins des périodes CLÔTURÉES sont déclarés (comme la génération).
+      const slipCountRes = await rawPool.query<{
+        cnt: string; all_cnt?: string | null
+        closed_months?: string[] | null; unclosed_months?: string[] | null
+      }>(
+        `SELECT COUNT(*) FILTER (WHERE pp.status = 'closed')::text AS cnt,
+                COUNT(*)::text AS all_cnt,
+                ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE pp.status = 'closed') AS closed_months,
+                ARRAY_AGG(DISTINCT ps.month) FILTER (WHERE pp.status IS DISTINCT FROM 'closed') AS unclosed_months
+           FROM "${schema}".pay_slips ps
+           LEFT JOIN "${schema}".pay_periods pp ON pp.id = ps.period_id
+          WHERE ps.month = ANY($1::text[])${slipFilter}`, slipParams
       )
-      const slipCount = parseInt(slipCountRes.rows[0]?.cnt ?? '0')
-      if (slipCount === 0) {
+      const slipRow = slipCountRes.rows[0]
+      const slipCount = parseInt(slipRow?.cnt ?? '0')
+      const allSlips = parseInt(slipRow?.all_cnt ?? slipRow?.cnt ?? '0')
+      const closure = periodClosure(months, slipRow?.closed_months, slipRow?.unclosed_months)
+      if (allSlips === 0) {
         errors.push({ code: 'NO_PAYSLIPS', severity: 'blocking', message: `Aucun bulletin de paie trouvé pour ${periodLabel}${entity ? ` (filiale « ${entity.name ?? ''} »)` : ''} — clôturez d'abord la paie` })
+      } else if (slipCount === 0) {
+        errors.push({ code: NO_CLOSED_PERIOD, severity: 'blocking', message: `Aucun mois de ${periodLabel} n'est clôturé — la déclaration ne retient que les bulletins des périodes clôturées` })
+      } else if (!closure.complete) {
+        const excluded = [...closure.openMonths, ...closure.partialMonths, ...closure.emptyMonths].sort()
+        warnings.push({ code: 'UNCLOSED_MONTHS', message: `${closure.closedMonths.length}/${closure.totalMonths} mois clôturé(s) — bulletins non clôturés exclus de la déclaration (${excluded.join(', ')})` })
       }
+      // Les contrôles suivants ne portent que sur ce qui sera déclaré.
+      slipFilter += ` AND EXISTS (SELECT 1 FROM "${schema}".pay_periods ppc WHERE ppc.id = ps.period_id AND ppc.status = 'closed')`
 
       // 4. Employés sans numéro CNPS avec bulletins sur la période
       const noCnpsRes = await rawPool.query<{ id: string; first_name: string; last_name: string }>(
@@ -1204,6 +1640,7 @@ ${salaries}
         smigReference: smig,
         legislationPackCode: pack.code,
         totalPayslips: totalEmps,
+        closure,
         errors,
         warnings,
         summary: {
@@ -1266,7 +1703,9 @@ ${salaries}
         `SELECT name,
                 COALESCE(cnps_number,'') AS cnps_number,
                 COALESCE(city,'Abidjan') AS city,
-                TO_CHAR(created_at, 'DD/MM/YYYY') AS cnps_affiliation_date,
+                -- P1-6 : vraie date d'affiliation (paramètres), vide si non
+                -- renseignée — jamais la date de création du tenant.
+                COALESCE(TO_CHAR(cnps_affiliation_date, 'DD/MM/YYYY'), '') AS cnps_affiliation_date,
                 COALESCE(city,'Abidjan') || ', Côte d''Ivoire' AS address
          FROM platform.tenants WHERE schema_name = $1 LIMIT 1`, [schema]
       )
@@ -1311,12 +1750,31 @@ ${salaries}
       empSql += ` GROUP BY e.id ORDER BY e.last_name, e.first_name`
 
       const empsRes = await rawPool.query<{
-        first_name: string; last_name: string; cnps_number: string
+        id: string; first_name: string; last_name: string; cnps_number: string
         hire_date: string; exit_date: string | null
         annual_salary: number; months_worked: number
       }>(empSql, params)
 
       if (!empsRes.rows.length) return reply.status(404).send({ error: 'Aucun employé trouvé' })
+
+      // P1-6 — salaires SOUMIS (assiette retraite plafonnée) et durée travaillée
+      // de la DISA : bulletins des périodes clôturées seulement, même calcul
+      // que le formulaire EN-GIC-11 (et plus le brut de tous les bulletins).
+      const rnsDisa = await collectDisa(
+        (sql, p) => rawPool.query<DisaSlipInput>(sql, p),
+        schema,
+        {
+          months,
+          legalEntityId: entity?.id ?? null,
+          extraWhere: [
+            entity ? '' : civPayslipFilter(schema),
+            await requestHrScope(request, 'e'),
+            employeeId ? `e.id = '${employeeId}'::uuid` : '',
+          ].filter(Boolean).join(' AND '),
+        },
+        getPackByCountry('CIV') ?? CIV_2024, 0, yr,
+      )
+      const rnsByEmployee = new Map(rnsDisa.rows.map((r) => [r.employee_id, r]))
 
       const { generateRnsPdf } = await import('../../services/rns-pdf.js')
 
@@ -1328,7 +1786,9 @@ ${salaries}
             name:            entity.name ?? tenant.name,
             address:         entity.address?.trim() || `${entity.city?.trim() || tenant.city}, Côte d'Ivoire`,
             cnpsNumber:      entity.cnps_number ?? '',
-            affiliationDate: tenant.cnps_affiliation_date,
+            // La filiale a son propre n° employeur, donc sa propre date :
+            // jamais celle du siège à sa place.
+            affiliationDate: entity.cnps_affiliation_date ?? '',
             city:            entity.city?.trim() || tenant.city,
           } : {
             name:            tenant.name,
@@ -1337,16 +1797,22 @@ ${salaries}
             affiliationDate: tenant.cnps_affiliation_date,
             city:            tenant.city,
           },
-          empsRes.rows.map(e => ({
-            lastName:     e.last_name,
-            firstName:    e.first_name,
-            cnpsNumber:   e.cnps_number,
-            hireDate:     e.hire_date,
-            exitDate:     e.exit_date,
-            annualSalary: e.annual_salary,
-            monthsWorked: e.months_worked,
-            year:         yr,
-          })),
+          empsRes.rows.map(e => {
+            const d = rnsByEmployee.get(e.id)
+            const period = employmentPeriod(yr, e.hire_date || null, e.exit_date)
+            return {
+              lastName:     e.last_name,
+              firstName:    e.first_name,
+              cnpsNumber:   e.cnps_number,
+              hireDate:     e.hire_date,
+              exitDate:     e.exit_date,
+              annualSalary: d?.salaire_soumis_retraite ?? 0,
+              monthsWorked: d?.duree_travaillee ?? 0,
+              year:         yr,
+              periodFrom:   period.from,
+              periodTo:     period.to,
+            }
+          }),
         )
       } catch (err) {
         // OWASP A10 — masquer les détails internes (template manquant, font fail)
@@ -1418,6 +1884,7 @@ ${salaries}
       const empsRes = await rawPool.query<{
         employee_id: string; first_name: string; last_name: string
         cnps_number: string; nni: string; job_title: string
+        hire_date: string | null; exit_date: string | null
         mois_travailles: string; salaire_brut_annuel: string
         cotis_sal_annuelle: string; cotis_pat_annuelle: string; its_annuel: string
       }>(
@@ -1425,6 +1892,8 @@ ${salaries}
                 COALESCE(e.cnps_number,'') AS cnps_number,
                 COALESCE(e.nni,'') AS nni,
                 COALESCE(e.job_title,'') AS job_title,
+                TO_CHAR(e.hire_date, 'YYYY-MM-DD') AS hire_date,
+                TO_CHAR(e.exit_date, 'YYYY-MM-DD') AS exit_date,
                 COUNT(ps.id)::text AS mois_travailles,
                 SUM(ps.gross_salary)::text AS salaire_brut_annuel,
                 SUM(ps.total_cnps_sal)::text AS cotis_sal_annuelle,
@@ -1435,6 +1904,8 @@ ${salaries}
          WHERE ps.month = ANY($1::text[])
            AND ${rnsScope}
            AND ${await requestHrScope(request, 'e')}
+           -- Données définitives : périodes de paie clôturées seulement (comme la DISA).
+           AND EXISTS (SELECT 1 FROM "${schema}".pay_periods ppc WHERE ppc.id = ps.period_id AND ppc.status = 'closed')
          GROUP BY e.id, e.first_name, e.last_name, e.cnps_number, e.nni, e.job_title
          ORDER BY e.last_name, e.first_name`,
         rnsParams,
@@ -1445,12 +1916,29 @@ ${salaries}
         return reply.status(404).send({ error: `Aucun bulletin pour l'année ${yr}` })
       }
 
+      // P1-6 — assiettes soumises et durée travaillée : accumulateur de la DISA.
+      const rnsDisa = await collectDisa(
+        (sql, p) => rawPool.query<DisaSlipInput>(sql, p),
+        schema,
+        {
+          months,
+          legalEntityId: entity?.id ?? null,
+          extraWhere: [entity ? '' : civPayslipFilter(schema), await requestHrScope(request, 'e')]
+            .filter(Boolean).join(' AND '),
+        },
+        getPackByCountry('CIV') ?? CIV_2024, 0, yr,
+      )
+      const rnsByEmployee = new Map(rnsDisa.rows.map((r) => [r.employee_id, r]))
+
       let totalBrut = 0; let totalCotisSal = 0; let totalCotisPat = 0; let totalIts = 0
+      let totalAmPfAt = 0; let totalRetraite = 0
       for (const emp of employees) {
         totalBrut     += parseInt(emp.salaire_brut_annuel ?? '0')
         totalCotisSal += parseInt(emp.cotis_sal_annuelle ?? '0')
         totalCotisPat += parseInt(emp.cotis_pat_annuelle ?? '0')
         totalIts      += parseInt(emp.its_annuel ?? '0')
+        totalAmPfAt   += rnsByEmployee.get(emp.employee_id)?.salaire_soumis_am_pf_at ?? 0
+        totalRetraite += rnsByEmployee.get(emp.employee_id)?.salaire_soumis_retraite ?? 0
       }
 
       const headerLines = [
@@ -1462,19 +1950,25 @@ ${salaries}
         `Date de génération : ${new Date().toLocaleDateString('fr-CI')}`,
         `Nombre de salariés : ${employees.length}`,
         '',
-        'NNI;NOM;PRENOM;N_CNPS;POSTE;MOIS_TRAVAILLES;SALAIRE_BRUT_ANNUEL;COTIS_SAL_ANNUELLE;COTIS_PAT_ANNUELLE;ITS_ANNUEL;TOTAL_PRELEVEMENTS_SAL',
+        RNS_CSV_HEADER.join(';'),
       ]
 
       const dataLines = employees.map(e => {
         const totalPrelevements = parseInt(e.cotis_sal_annuelle ?? '0') + parseInt(e.its_annuel ?? '0')
+        const d = rnsByEmployee.get(e.employee_id)
+        const period = employmentPeriod(yr, e.hire_date, e.exit_date)
         return [
           csvCell(e.nni),
           csvCell(e.last_name.toUpperCase()),
           csvCell(e.first_name),
           csvCell(e.cnps_number),
           csvCell(e.job_title),
-          csvCell(e.mois_travailles),
+          csvCell(period.from),
+          csvCell(period.to),
+          csvCell(String(d?.duree_travaillee ?? parseInt(e.mois_travailles ?? '0', 10))),
           csvCell(e.salaire_brut_annuel),
+          csvCell(String(d?.salaire_soumis_am_pf_at ?? 0)),
+          csvCell(String(d?.salaire_soumis_retraite ?? 0)),
           csvCell(e.cotis_sal_annuelle),
           csvCell(e.cotis_pat_annuelle),
           csvCell(e.its_annuel),
@@ -1484,7 +1978,11 @@ ${salaries}
 
       const footerLines = [
         '',
-        `TOTAL GÉNÉRAL;${employees.length} salariés;;;;${totalBrut};${totalCotisSal};${totalCotisPat};${totalIts};${totalCotisSal + totalIts}`,
+        rnsTotalLine(employees.length, {
+          SALAIRE_BRUT_ANNUEL: totalBrut, SALAIRE_SOUMIS_AM_PF_AT: totalAmPfAt, SALAIRE_SOUMIS_RETRAITE: totalRetraite,
+          COTIS_SAL_ANNUELLE: totalCotisSal, COTIS_PAT_ANNUELLE: totalCotisPat, ITS_ANNUEL: totalIts,
+          TOTAL_PRELEVEMENTS_SAL: totalCotisSal + totalIts,
+        }),
       ]
 
       const csv = [...headerLines, ...dataLines, ...footerLines].join('\r\n')

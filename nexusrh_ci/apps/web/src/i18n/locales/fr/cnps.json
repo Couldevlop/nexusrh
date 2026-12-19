@@ -19,7 +19,8 @@
     "grossPayroll": "Masse salariale",
     "totalEmployeeCnps": "CNPS salarial total",
     "totalEmployerCnps": "CNPS patronal total",
-    "totalIts": "ITS total"
+    "totalIts": "ITS total",
+    "closedOnly": "Périodes de paie clôturées uniquement. Mois non clôturés exclus : {{months}}."
   },
   "validator": {
     "title": "Validateur pré-DSN",
@@ -46,7 +47,12 @@
     "moreEmployees": "+ {{count}} autre(s) employé(s) à corriger",
     "warnings": "Avertissements ({{count}})",
     "generateSuccess": "Déclaration générée avec succès.",
-    "generateError": "Erreur de génération"
+    "generateError": "Erreur de génération",
+    "closure": {
+      "none": "Aucun mois de la période n'est clôturé ({{months}}) : la génération est refusée. Clôturez d'abord la paie — seuls les bulletins des périodes clôturées sont déclarés.",
+      "partial": "{{closed}}/{{total}} mois clôturé(s). Les bulletins des mois non clôturés ({{months}}) seront exclus de la déclaration.",
+      "complete": "Tous les mois de la période sont clôturés ({{total}}/{{total}})."
+    }
   },
   "declarations": {
     "title": "Déclarations {{year}}",
@@ -230,6 +236,56 @@
     "generated": "DISA {{year}} générée ({{count}} salariés).",
     "unclosedIgnored": "{{count}} période(s) de paie non clôturée(s) ignorée(s) : {{months}}.",
     "error": "Échec de la génération DISA.",
-    "exportError": "Aucune DISA pour cette année — générez-la d'abord."
+    "exportError": "Aucune DISA pour cette année — générez-la d'abord.",
+    "checks": {
+      "title": "Contrôles préalables — à corriger avant le dépôt (la DISA est produite, les manques figurent en « Observations »)",
+      "missingCnps": "{{count}} salarié(s) sans n° CNPS : {{names}}",
+      "missingBirthDate": "{{count}} salarié(s) sans date de naissance : {{names}}",
+      "more": "et {{count}} autre(s)."
+    },
+    "lifecycle": {
+      "draft": "DISA {{year}} : brouillon (générée le {{date}}) — régénérable",
+      "filed": "DISA {{year}} déposée à la CNPS le {{date}}",
+      "locked": "Déposée : elle n'est plus régénérable (correction auprès de la CNPS).",
+      "markFiled": "Marquer comme déposée",
+      "confirm": "Confirmer le dépôt à la CNPS ? La DISA ne pourra plus être régénérée.",
+      "confirmYes": "Confirmer",
+      "confirmNo": "Annuler",
+      "filedOk": "DISA {{year}} marquée comme déposée.",
+      "fileError": "Impossible de marquer la DISA comme déposée."
+    },
+    "recon": {
+      "button": "Rapprocher avec les déclarations",
+      "error": "Rapprochement impossible.",
+      "balanced": "DISA et déclarations périodiques concordent sur tous les mois comparables.",
+      "unbalanced": "Écarts entre la DISA et les déclarations périodiques (brut : {{gap}}) — à régulariser avant le dépôt.",
+      "sourceDisa": "Côté DISA : cumuls de la DISA générée.",
+      "sourcePayslips": "Côté DISA : aucune DISA générée pour cet exercice, cumuls recalculés des bulletins clôturés.",
+      "overlap": "déclaré en mensuel et en trimestriel (mensuel retenu)",
+      "legacy": "Déclaration ancienne ({{months}}) comparée à sa maille : écart brut {{gross}}, cotisations {{contributions}} (assiettes non disponibles).",
+      "legacyPartial": "Déclaration ancienne ({{months}}) en partie couverte par une déclaration mensuelle : non comparée.",
+      "col": {
+        "month": "Mois",
+        "disaGross": "Brut DISA",
+        "declaredGross": "Brut déclaré",
+        "gapGross": "Écart brut",
+        "gapAmPfAt": "Écart AM/PF/AT",
+        "gapRetraite": "Écart retraite",
+        "gapCotisations": "Écart cotisations",
+        "status": "Statut"
+      },
+      "status": {
+        "ok": "Concordant",
+        "gap": "Écart",
+        "missing": "Non déclaré",
+        "legacy": "Déclaration ancienne",
+        "empty": "Aucun bulletin"
+      }
+    },
+    "dasc": {
+      "export": "DASC (Excel)",
+      "hint": "DASC (formulaire EN-GRC-10) : récapitulatif préparatoire — cotisations dues par régime (bulletins clôturés), cotisations déclarées (déclarations périodiques) et solde, à reporter sur le formulaire officiel signé et cacheté. Les paiements effectués sont à compléter.",
+      "error": "Échec de l'export de la DASC."
+    }
   }
 }
