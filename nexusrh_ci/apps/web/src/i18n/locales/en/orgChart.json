@@ -20,7 +20,8 @@
     "company": "Company",
     "companyFallback": "Company",
     "head": "Head",
-    "inferred": "Inferred link"
+    "inferred": "Inferred link",
+    "headInferred": "Inferred head"
   },
   "empty": "No org chart data yet. Add departments and assign employees to see the org chart.",
   "loadError": "Unable to load the org chart.",
@@ -39,7 +40,12 @@
     "hint": "Click a card to centre on it; drag the background to move around.",
     "expand": "Expand",
     "collapse": "Collapse",
-    "focusNode": "Centre on this node"
+    "focusNode": "Centre on this node",
+    "fit": "Fit to screen",
+    "showTeam_one": "Show team ({{count}} person)",
+    "showTeam_other": "Show team ({{count}} people)",
+    "hiddenCount_one": "{{count}} person folded",
+    "hiddenCount_other": "{{count}} people folded"
   },
   "nav": {
     "breadcrumb": "Path to the top",

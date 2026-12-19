@@ -46,15 +46,35 @@ export interface VNode {
   headcount: number
   inferred: boolean
   isHead: boolean
+  /** Responsable de service déduit (non désigné dans les données). */
+  headInferred?: boolean
   children: VNode[]
 }
 
-/** Au-delà de ce nombre d'enfants, ils sont répartis en rangées sous un bus. */
-export const WRAP_THRESHOLD = 6
-/** Nombre de frères par rangée en mode réparti. */
+/** Au-delà de ce nombre de managers frères, ils se replient sur plusieurs rangées. */
+export const WRAP_THRESHOLD = 4
+/** Nombre de managers par rangée en mode réparti. */
 export const WRAP_COLUMNS = 4
 
+/**
+ * Pyramide → rendu COMPACT : un service et son responsable forment une seule
+ * carte (le responsable, avec le nom du service), et l'entreprise n'est
+ * affichée que si elle a plusieurs branches. Moitié moins de niveaux.
+ */
 export function fromPyramid(n: PyramidNode): VNode {
+  if (n.kind === 'company' && n.children.length === 1 && n.children[0]) return fromPyramid(n.children[0])
+  if (n.kind === 'department') {
+    const head = n.children.find((c) => c.kind === 'employee' && c.isHead)
+    if (head) {
+      const others = n.children.filter((c) => c !== head)
+      return {
+        id: head.id, kind: 'employee', refId: head.refId, name: head.name,
+        subtitle: head.title, departmentName: n.name,
+        headcount: n.headcount - 1, inferred: n.inferred, isHead: true, headInferred: head.inferred,
+        children: [...head.children, ...others].map(fromPyramid),
+      }
+    }
+  }
   return {
     id: n.id, kind: n.kind, refId: n.refId, name: n.name,
     subtitle: n.title, departmentName: n.departmentName,
@@ -126,6 +146,47 @@ export function siblingRows<T>(children: T[]): T[][] {
   const rows: T[][] = []
   for (let i = 0; i < children.length; i += WRAP_COLUMNS) rows.push(children.slice(i, i + WRAP_COLUMNS))
   return rows
+}
+
+/**
+ * Feuilles (personne sous elles) empilées en colonnes compactes :
+ * jusqu'à 8 → 1 colonne, jusqu'à 20 → 2, au-delà 3 (jamais plus).
+ */
+export function leafColumns<T>(leaves: T[]): T[][] {
+  if (leaves.length === 0) return []
+  const cols = leaves.length <= 8 ? 1 : leaves.length <= 20 ? 2 : 3
+  const perCol = Math.ceil(leaves.length / cols)
+  const out: T[][] = []
+  for (let i = 0; i < leaves.length; i += perCol) out.push(leaves.slice(i, i + perCol))
+  return out
+}
+
+/** Sépare encadrants (qui ont des subordonnés) et feuilles. */
+export function splitChildren(n: VNode): { managers: VNode[]; leaves: VNode[] } {
+  return {
+    managers: n.children.filter((c) => c.children.length > 0),
+    leaves: n.children.filter((c) => c.children.length === 0),
+  }
+}
+
+/**
+ * Repli par défaut : on voit le sommet, ses directs et leurs encadrants.
+ *  - `collapsed` : encadrants à partir du niveau 2 (équipe ouverte au clic) ;
+ *  - `leavesHidden` : équipes « feuilles » des directs (niveau 1), résumées par un compteur.
+ */
+export function defaultFolding(root: VNode | null): { collapsed: Set<string>; leavesHidden: Set<string> } {
+  const collapsed = new Set<string>()
+  const leavesHidden = new Set<string>()
+  if (!root) return { collapsed, leavesHidden }
+  const walk = (n: VNode, depth: number) => {
+    if (n.children.length > 0) {
+      if (depth >= 2) collapsed.add(n.id)
+      if (depth === 1 && n.children.some((c) => c.children.length === 0)) leavesHidden.add(n.id)
+    }
+    n.children.forEach((c) => walk(c, depth + 1))
+  }
+  walk(root, 0)
+  return { collapsed, leavesHidden }
 }
 
 /** Salariés de l'arbre, pour la recherche (nom + poste). */

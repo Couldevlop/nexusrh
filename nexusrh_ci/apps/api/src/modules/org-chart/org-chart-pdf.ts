@@ -72,11 +72,11 @@ export async function renderOrgChartPdf(layout: Layout, title: string): Promise<
       borderWidth: 1.2,
     })
     n.lines.forEach((rawLine, i) => {
-      const fy = toPdfY(n.y + off + 18 + i * 14)
+      const fy = toPdfY(n.y + off + (n.compact ? 14 + i * 12 : 18 + i * 14))
       page.drawText(pdfSafe(rawLine), {
-        x: n.x + 10,
+        x: n.x + 8,
         y: fy,
-        size: i === 0 ? 10.5 : 9,
+        size: n.compact ? (i === 0 ? 9 : 8) : (i === 0 ? 10.5 : 9),
         font: i === 0 ? fontBold : font,
         color: i === 0 ? navy : slate,
       })

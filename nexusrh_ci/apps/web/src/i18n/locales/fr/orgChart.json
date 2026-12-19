@@ -20,7 +20,8 @@
     "company": "Entreprise",
     "companyFallback": "Entreprise",
     "head": "Responsable",
-    "inferred": "Rattachement déduit"
+    "inferred": "Rattachement déduit",
+    "headInferred": "Responsable déduit"
   },
   "empty": "Aucune donnée d'organigramme. Ajoutez des services et rattachez des employés pour voir l'organigramme.",
   "loadError": "Impossible de charger l'organigramme.",
@@ -39,7 +40,12 @@
     "hint": "Cliquez sur une carte pour la centrer ; faites glisser le fond pour vous déplacer.",
     "expand": "Déplier",
     "collapse": "Replier",
-    "focusNode": "Centrer sur ce nœud"
+    "focusNode": "Centrer sur ce nœud",
+    "fit": "Ajuster à l'écran",
+    "showTeam_one": "Voir l'équipe ({{count}} personne)",
+    "showTeam_other": "Voir l'équipe ({{count}} personnes)",
+    "hiddenCount_one": "{{count}} personne repliée",
+    "hiddenCount_other": "{{count}} personnes repliées"
   },
   "nav": {
     "breadcrumb": "Chemin jusqu'au sommet",

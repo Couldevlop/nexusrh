@@ -28,6 +28,7 @@ import {
   buildDepartmentTree,
   buildReportingTree,
   buildPyramid,
+  compactPyramid,
   toExportTree,
   pyramidLines,
   layoutForest,
@@ -135,7 +136,7 @@ async function exportLayout(
 ): Promise<Layout> {
   if (type === 'pyramid') {
     const p = await pyramidFor(request)
-    return layoutForest(toExportTree<PyramidNode>([p.root], pyramidLines, p.root.name, (n) => n.inferred))
+    return layoutForest(toExportTree<PyramidNode>([compactPyramid(p.root)], pyramidLines, p.root.name, (n) => n.inferred))
   }
   const { depts, emps } = await fetchData(request)
   const name = await companyName(request.user.schemaName)

@@ -70,29 +70,39 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
-describe('OrgChartPage — pyramide', () => {
-  it('affiche un sommet unique (l\'entreprise) et la pyramide par défaut', async () => {
+describe('OrgChartPage — pyramide resserrée', () => {
+  it('le sommet est la Direction Générale (service + responsable fusionnés en une carte)', async () => {
     renderPage()
-    expect(await screen.findByText('SOTRA', { selector: 'span' })).toBeTruthy()
+    expect((await screen.findAllByText('Nadege Coulibaly')).length).toBeGreaterThan(0)
     expect(getMock).toHaveBeenCalledWith('/org-chart/pyramid')
-    expect(screen.getByText('Nadege Coulibaly')).toBeTruthy()
+    // Une seule branche : l'entreprise n'ajoute pas de niveau inutile.
+    expect(screen.queryByText('SOTRA', { selector: 'span' })).toBeNull()
+    expect(screen.getByText('Direction Générale')).toBeTruthy()
   })
 
-  it('répartit 30 subordonnés en plusieurs rangées (jamais une ligne droite)', async () => {
+  it('repli par défaut : l\'équipe d\'un direct est résumée par un compteur, ouverte au clic', async () => {
     renderPage()
-    await screen.findByText('Chauffeur 0')
-    const wrapped = screen.getByTestId('org-wrapped')
-    const rows = within(wrapped).getAllByTestId('org-row')
-    expect(rows.length).toBeGreaterThan(1)
-    for (const r of rows) {
-      const cards = Array.from(r.children).filter((c) => c.querySelector('[data-org-card]'))
-      expect(cards.length).toBeLessThanOrEqual(6)
-    }
+    await screen.findByText('Chef Depot')
+    expect(screen.queryByText('Chauffeur 0')).toBeNull()
+    fireEvent.click(screen.getByTestId('org-leaves-folded'))
+    expect(await screen.findByText('Chauffeur 0')).toBeTruthy()
+  })
+
+  it('les feuilles sont empilées en colonnes (3 au plus), jamais en rangée', async () => {
+    renderPage()
+    await screen.findByText('Chef Depot')
+    fireEvent.click(screen.getByTestId('org-leaves-folded'))
+    const last = await screen.findByText('Chauffeur 29')
+    const group = last.closest('[data-testid="org-leaves"]') as HTMLElement
+    const cols = within(group).getAllByTestId('org-leaf-column')
+    expect(cols.length).toBeLessThanOrEqual(3)
+    expect(cols.length).toBeGreaterThan(1)
+    for (const c of cols) expect(c.querySelectorAll('[data-org-card="leaf"]').length).toBeLessThanOrEqual(10)
   })
 
   it('marque les rattachements déduits (trait pointillé + badge)', async () => {
     renderPage()
-    await screen.findByText('Awa Diallo', { selector: 'span' })
+    await screen.findByText('Awa Diallo')
     expect(screen.getAllByTestId('org-link-inferred').length).toBeGreaterThan(0)
     expect(screen.getAllByText('node.inferred').length).toBeGreaterThan(0)
   })
@@ -106,20 +116,17 @@ describe('OrgChartPage — pyramide', () => {
 
   it('cliquer un nœud le recentre ; fil d\'Ariane et « remonter » ramènent au sommet', async () => {
     renderPage()
-    fireEvent.click(await screen.findByText('Exploitation', { selector: 'span' }))
+    fireEvent.click(await screen.findByText('Chef Depot'))
     const nav = screen.getByRole('navigation', { name: 'nav.breadcrumb' })
-    expect(within(nav).getByText('Exploitation')).toBeTruthy()
-    expect(screen.queryByText('Awa Diallo', { selector: 'span' })).toBeNull() // Finance hors du sous-arbre
+    expect(within(nav).getByText('Chef Depot')).toBeTruthy()
+    expect(screen.queryByText('Awa Diallo')).toBeNull() // Finance hors du sous-arbre
     fireEvent.click(screen.getByText('nav.up'))
-    fireEvent.click(screen.getByText('nav.up'))
-    fireEvent.click(screen.getByText('nav.up'))
-    await waitFor(() => expect(screen.getByText('Awa Diallo', { selector: 'span' })).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Awa Diallo')).toBeTruthy())
   })
 
   it('la recherche ouvre et met en évidence le chemin jusqu\'au sommet', async () => {
     renderPage()
-    await screen.findByText('Chauffeur 7')
-    fireEvent.click(screen.getByText('controls.collapseAll'))
+    await screen.findByText('Chef Depot')
     expect(screen.queryByText('Chauffeur 7')).toBeNull()
     fireEvent.change(screen.getByLabelText('search.label'), { target: { value: 'chauffeur 7' } })
     fireEvent.click(screen.getByText('search.submit'))
@@ -127,9 +134,16 @@ describe('OrgChartPage — pyramide', () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
   })
 
+  it('« Tout déployer » ouvre toutes les équipes', async () => {
+    renderPage()
+    await screen.findByText('Chef Depot')
+    fireEvent.click(screen.getByText('controls.expandAll'))
+    expect(await screen.findByText('Chauffeur 12')).toBeTruthy()
+  })
+
   it('la hiérarchie réelle à plusieurs racines est regroupée sous un sommet', async () => {
     renderPage()
-    await screen.findByText('Nadege Coulibaly')
+    await screen.findAllByText('Nadege Coulibaly')
     fireEvent.click(screen.getByText('tabs.reporting'))
     expect(await screen.findByText('Racine A')).toBeTruthy()
     expect(screen.getAllByText('SOTRA').length).toBeGreaterThan(0)

@@ -333,14 +333,12 @@ export function buildPyramid(depts: DeptRow[], emps: EmpRow[], companyName: stri
     }
   }
 
-  // 4. Liens hiérarchiques réels valides (hors responsables placés, sans cycle).
-  const managerOfCut = new Map<string, string | null>()
-  for (const e of emps) {
-    managerOfCut.set(e.id, headOfEmp.has(e.id) ? null : e.manager_id)
-  }
+  // 4. Liens hiérarchiques réels valides (manager actif, pas soi-même, sans cycle).
+  const rawManager = new Map<string, string | null>()
+  for (const e of emps) rawManager.set(e.id, e.manager_id)
   const validManager = (e: EmpRow): boolean =>
     Boolean(e.manager_id) && e.manager_id !== e.id && empById.has(e.manager_id as string)
-    && !wouldCycle(e.id, e.manager_id as string, managerOfCut)
+    && !wouldCycle(e.id, e.manager_id as string, rawManager)
 
   // 5. Nœuds.
   const deptNodes = new Map<string, PyramidNode>()
@@ -367,47 +365,71 @@ export function buildPyramid(depts: DeptRow[], emps: EmpRow[], companyName: stri
     id: 'company', kind: 'company', refId: null, name: companyName, title: null, code: null,
     departmentName: null, headcount: emps.length, inferred: false, isHead: false, children: [],
   }
+  const nodeById = new Map<string, PyramidNode>([[company.id, company]])
+  for (const n of deptNodes.values()) nodeById.set(n.id, n)
+  for (const n of empNodes.values()) nodeById.set(n.id, n)
 
   // Point d'ancrage d'un service : son responsable placé, sinon le nœud service.
-  const anchorOf = (deptId: string): PyramidNode => {
+  const anchorOf = (deptId: string): string => {
     const h = placedHead.get(deptId)
-    const node = h ? empNodes.get(h.empId) : undefined
-    return node ?? (deptNodes.get(deptId) as PyramidNode)
+    return h ? `e:${h.empId}` : `d:${deptId}`
   }
-  const topAnchor: PyramidNode = dgDept ? anchorOf(dgDept.id) : company
+  const topAnchor = dgDept ? anchorOf(dgDept.id) : company.id
 
-  // 6. Rattachement des services.
+  // 6. Parent proposé pour chaque nœud. La hiérarchie RÉELLE prime : un
+  //    service dont le responsable a un manager valide se place sous ce
+  //    manager (lien réel) ; sinon sous son service parent, sinon (déduit)
+  //    sous la Direction Générale.
+  const parent = new Map<string, { id: string; inferred: boolean }>()
   for (const d of depts) {
-    const node = deptNodes.get(d.id) as PyramidNode
-    const parentId = deptParent.get(d.id)
-    if (parentId) {
-      anchorOf(parentId).children.push(node)
+    const head = placedHead.get(d.id)
+    const headRow = head ? empById.get(head.empId) : undefined
+    const parentDept = deptParent.get(d.id)
+    if (headRow && validManager(headRow)) {
+      parent.set(`d:${d.id}`, { id: `e:${headRow.manager_id as string}`, inferred: false })
+    } else if (parentDept) {
+      parent.set(`d:${d.id}`, { id: anchorOf(parentDept), inferred: false })
     } else if (dgDept && d.id !== dgDept.id) {
-      node.inferred = true
-      topAnchor.children.push(node)
+      parent.set(`d:${d.id}`, { id: topAnchor, inferred: true })
     } else {
-      company.children.push(node)
+      parent.set(`d:${d.id}`, { id: company.id, inferred: false })
     }
   }
-
-  // 7. Rattachement des salariés.
-  let inferredLinks = depts.filter((d) => deptNodes.get(d.id)?.inferred).length
   for (const e of emps) {
-    const node = empNodes.get(e.id) as PyramidNode
     const headDept = headOfEmp.get(e.id)
     if (headDept) {
-      node.inferred = placedHead.get(headDept)?.inferred ?? false
-      ;(deptNodes.get(headDept) as PyramidNode).children.push(node)
+      parent.set(`e:${e.id}`, { id: `d:${headDept}`, inferred: placedHead.get(headDept)?.inferred ?? false })
     } else if (validManager(e)) {
-      (empNodes.get(e.manager_id as string) as PyramidNode).children.push(node)
+      parent.set(`e:${e.id}`, { id: `e:${e.manager_id as string}`, inferred: false })
     } else if (e.department_id && deptById.has(e.department_id)) {
-      node.inferred = true
-      anchorOf(e.department_id).children.push(node)
+      parent.set(`e:${e.id}`, { id: anchorOf(e.department_id), inferred: true })
     } else {
-      node.inferred = true
-      ;(topAnchor === node ? company : topAnchor).children.push(node)
+      parent.set(`e:${e.id}`, { id: topAnchor === `e:${e.id}` ? company.id : topAnchor, inferred: true })
     }
-    if (node.inferred) inferredLinks++
+  }
+
+  // 7. Garde-fou : toute boucle résiduelle (données contradictoires entre
+  //    services et managers) est rompue en rattachant le nœud à l'entreprise.
+  for (const start of parent.keys()) {
+    const seen = new Set<string>()
+    let cursor: string | undefined = start
+    while (cursor && cursor !== company.id) {
+      if (seen.has(cursor)) {
+        parent.set(cursor, { id: company.id, inferred: true })
+        break
+      }
+      seen.add(cursor)
+      cursor = parent.get(cursor)?.id
+    }
+  }
+  let inferredLinks = 0
+  for (const [childId, link] of parent) {
+    const child = nodeById.get(childId)
+    const host = nodeById.get(link.id) ?? company
+    if (!child) continue
+    child.inferred = link.inferred
+    if (link.inferred) inferredLinks++
+    host.children.push(child)
   }
 
   // 8. Effectifs + tri (services, puis encadrants, puis équipe ; alphabétique).
@@ -449,6 +471,26 @@ export function buildPyramid(depts: DeptRow[], emps: EmpRow[], companyName: stri
     gaps: { employeesWithoutManager, departmentsWithoutManager },
     stats: { employees: emps.length, departments: depts.length, inferredLinks },
   }
+}
+
+/**
+ * Pyramide RESSERRÉE (même rendu que l'écran) : un service et son responsable
+ * forment un seul nœud, et l'entreprise n'est gardée que si elle a plusieurs
+ * branches. Utilisée par les exports PDF/SVG.
+ */
+export function compactPyramid(n: PyramidNode): PyramidNode {
+  if (n.kind === 'company' && n.children.length === 1 && n.children[0]) return compactPyramid(n.children[0])
+  if (n.kind === 'department') {
+    const head = n.children.find((c) => c.kind === 'employee' && c.isHead)
+    if (head) {
+      const others = n.children.filter((c) => c !== head)
+      return {
+        ...head, departmentName: n.name, inferred: n.inferred, headcount: n.headcount - 1,
+        children: [...head.children, ...others].map(compactPyramid),
+      }
+    }
+  }
+  return { ...n, children: n.children.map(compactPyramid) }
 }
 
 export function pyramidLines(n: PyramidNode): string[] {
@@ -496,16 +538,26 @@ export function toExportTree<T extends { id: string; children: T[] }>(
 }
 
 // ─── Mise en page (layout) pour rendu SVG / PDF ──────────────────────────────
-export const BOX_W = 196
-export const BOX_H = 60
-const H_GAP = 26
-const V_GAP = 48
-const MARGIN = 28
-/** Au-delà de ce nombre d'enfants, les frères sont répartis en plusieurs rangées. */
-export const WRAP_THRESHOLD = 6
-/** Nombre de frères par rangée en mode réparti. */
+//
+// Même grammaire que l'écran (organigramme RESSERRÉ) :
+//  - les feuilles (personne sous elles) sont EMPILÉES en colonnes compactes
+//    sous leur chef (1 à 3 colonnes), un connecteur latéral par personne ;
+//  - les branches horizontales sont réservées aux encadrants ; au-delà de
+//    WRAP_THRESHOLD, la rangée se replie sur plusieurs lignes sous un bus.
+export const BOX_W = 176
+export const BOX_H = 56
+export const LEAF_W = 150
+export const LEAF_H = 34
+const H_GAP = 14
+const V_GAP = 30
+const LEAF_GAP = 6
+const LEAF_BUS = 14
+const MARGIN = 24
+/** Au-delà de ce nombre de cases (encadrants + équipe), la rangée se replie. */
+export const WRAP_THRESHOLD = 4
+/** Nombre de cases par rangée en mode réparti. */
 export const WRAP_COLUMNS = 4
-const BUS_INDENT = 24
+const BUS_INDENT = 16
 
 export interface PositionedNode {
   id: string
@@ -515,11 +567,13 @@ export interface PositionedNode {
   h: number
   lines: string[]
   inferred: boolean
+  /** Carte compacte (feuille) : nom + poste seulement. */
+  compact: boolean
 }
 export interface Point { x: number; y: number }
 /**
  * Segment orthogonal. `trunk` = descente depuis le parent, `bar` = barre
- * horizontale d'une rangée, `drop` = branche vers UN enfant (pointillée si le
+ * ou bus partagé, `drop` = branche vers UN enfant (pointillée si le
  * rattachement est déduit).
  */
 export interface Edge { kind: 'trunk' | 'bar' | 'drop'; points: Point[]; dashed: boolean }
@@ -527,11 +581,11 @@ export interface Layout { nodes: PositionedNode[]; edges: Edge[]; width: number;
 
 interface TreeLike { id: string; children: TreeLike[] }
 
-/**
- * Layout d'arbre pyramidal. Jusqu'à WRAP_THRESHOLD enfants : une rangée centrée
- * sous le parent. Au-delà : rangées de WRAP_COLUMNS reliées par un bus
- * vertical à gauche (organigramme classique), jamais une ligne droite.
- */
+/** Colonnes de feuilles : ≤ 8 → 1, ≤ 20 → 2, au-delà 3. */
+export function leafColumnCount(n: number): number {
+  return n <= 8 ? 1 : n <= 20 ? 2 : 3
+}
+
 export function layoutForest<T extends TreeLike>(
   roots: T[],
   label: (n: T) => string[] = (n) => (n as unknown as { lines?: string[] }).lines ?? [n.id],
@@ -541,56 +595,113 @@ export function layoutForest<T extends TreeLike>(
   const edges: Edge[] = []
   let cursorX = MARGIN
 
-  /** Place le sous-arbre ; renvoie le centre X du nœud et le bas du sous-arbre. */
-  const place = (node: T, y: number): { center: number; bottom: number } => {
+  interface Placed { center: number; bottom: number; topY: number; inferred: boolean }
+
+  /** Équipe feuille posée à partir de cursorX, haut des colonnes à `topY`. */
+  const placeLeaves = (leaves: T[], topY: number): Placed => {
+    const cols = leafColumnCount(leaves.length)
+    const per = Math.ceil(leaves.length / cols)
+    const left = cursorX
+    const busXs: number[] = []
+    let bottom = topY
+    for (let c = 0; c < cols; c++) {
+      const col = leaves.slice(c * per, (c + 1) * per)
+      if (col.length === 0) continue
+      const busX = cursorX + LEAF_BUS / 2
+      busXs.push(busX)
+      let y = topY + LEAF_GAP
+      let lastMid = y
+      for (const leaf of col) {
+        const x = cursorX + LEAF_BUS
+        nodes.push({ id: leaf.id, x, y, w: LEAF_W, h: LEAF_H, lines: label(leaf).slice(0, 2), inferred: isInferred(leaf), compact: true })
+        lastMid = y + LEAF_H / 2
+        edges.push({ kind: 'drop', dashed: isInferred(leaf), points: [{ x: busX, y: lastMid }, { x, y: lastMid }] })
+        y += LEAF_H + LEAF_GAP
+      }
+      edges.push({ kind: 'bar', dashed: false, points: [{ x: busX, y: topY }, { x: busX, y: lastMid }] })
+      bottom = Math.max(bottom, y - LEAF_GAP)
+      cursorX += LEAF_BUS + LEAF_W + H_GAP
+    }
+    const right = cursorX - H_GAP
+    const center = (left + right) / 2
+    const firstBus = busXs[0] ?? center
+    const lastBus = busXs[busXs.length - 1] ?? center
+    edges.push({ kind: 'bar', dashed: false, points: [{ x: Math.min(firstBus, center), y: topY }, { x: Math.max(lastBus, center), y: topY }] })
+    return { center, bottom, topY, inferred: false }
+  }
+
+  /** Place le sous-arbre d'un nœud à la hauteur y. */
+  const place = (node: T, y: number): Placed => {
     const kids = node.children as T[]
     const push = (x: number) => nodes.push({
-      id: node.id, x, y, w: BOX_W, h: BOX_H, lines: label(node), inferred: isInferred(node),
+      id: node.id, x, y, w: BOX_W, h: BOX_H, lines: label(node), inferred: isInferred(node), compact: false,
     })
     if (kids.length === 0) {
       const x = cursorX
       cursorX += BOX_W + H_GAP
       push(x)
-      return { center: x + BOX_W / 2, bottom: y + BOX_H }
+      return { center: x + BOX_W / 2, bottom: y + BOX_H, topY: y, inferred: isInferred(node) }
+    }
+    const managers = kids.filter((k) => k.children.length > 0)
+    const leaves = kids.filter((k) => k.children.length === 0)
+    const childY = y + BOX_H + V_GAP
+    const barOffset = V_GAP / 2
+
+    // Seulement une équipe : la colonne part directement du tronc.
+    if (managers.length === 0) {
+      const start = cursorX
+      const g = placeLeaves(leaves, y + BOX_H + barOffset)
+      const centerX = Math.max(start + BOX_W / 2, g.center)
+      if (cursorX < centerX + BOX_W / 2 + H_GAP) cursorX = centerX + BOX_W / 2 + H_GAP
+      push(centerX - BOX_W / 2)
+      edges.push({ kind: 'trunk', dashed: false, points: [{ x: centerX, y: y + BOX_H }, { x: centerX, y: g.topY }] })
+      if (Math.abs(centerX - g.center) > 0.5) {
+        edges.push({ kind: 'bar', dashed: false, points: [{ x: g.center, y: g.topY }, { x: centerX, y: g.topY }] })
+      }
+      return { center: centerX, bottom: g.bottom, topY: y, inferred: isInferred(node) }
     }
 
-    const childY = y + BOX_H + V_GAP
-    if (kids.length <= WRAP_THRESHOLD) {
-      const placed = kids.map((c) => ({ c, ...place(c, childY) }))
-      const first = placed[0]?.center ?? cursorX
+    type Slot = { kind: 'leaves' } | { kind: 'node'; n: T }
+    const slots: Slot[] = [...(leaves.length > 0 ? [{ kind: 'leaves' as const }] : []), ...managers.map((n) => ({ kind: 'node' as const, n }))]
+    const placeSlot = (s: Slot, rowY: number): Placed =>
+      s.kind === 'leaves' ? placeLeaves(leaves, rowY - barOffset) : place(s.n, rowY)
+    const dropTo = (p: Placed, rowY: number, barY: number) => {
+      // Une équipe feuille se raccroche à son propre bus ; un encadrant à sa carte.
+      const endY = p.topY < rowY ? p.topY : rowY
+      if (endY > barY) edges.push({ kind: 'drop', dashed: p.inferred, points: [{ x: p.center, y: barY }, { x: p.center, y: endY }] })
+    }
+
+    if (slots.length <= WRAP_THRESHOLD) {
+      const startX = cursorX
+      const placed = slots.map((s) => placeSlot(s, childY))
+      const first = placed[0]?.center ?? startX
       const last = placed[placed.length - 1]?.center ?? first
       const centerX = (first + last) / 2
       push(centerX - BOX_W / 2)
-      const barY = y + BOX_H + V_GAP / 2
+      const barY = y + BOX_H + barOffset
       edges.push({ kind: 'trunk', dashed: false, points: [{ x: centerX, y: y + BOX_H }, { x: centerX, y: barY }] })
-      if (placed.length > 1) {
-        edges.push({ kind: 'bar', dashed: false, points: [{ x: first, y: barY }, { x: last, y: barY }] })
-      }
-      for (const p of placed) {
-        edges.push({ kind: 'drop', dashed: isInferred(p.c), points: [{ x: p.center, y: barY }, { x: p.center, y: childY }] })
-      }
-      return { center: centerX, bottom: Math.max(y + BOX_H, ...placed.map((p) => p.bottom)) }
+      if (placed.length > 1) edges.push({ kind: 'bar', dashed: false, points: [{ x: first, y: barY }, { x: last, y: barY }] })
+      for (const p of placed) dropTo(p, childY, barY)
+      return { center: centerX, bottom: Math.max(y + BOX_H, ...placed.map((p) => p.bottom)), topY: y, inferred: isInferred(node) }
     }
 
-    // Mode réparti : rangées sous un bus vertical.
+    // Mode réparti : rangées sous un bus vertical à gauche.
     const groupLeft = cursorX
     const busX = groupLeft + BUS_INDENT / 2
     let rowY = childY
     let groupRight = groupLeft
     let bottom = y + BOX_H
     const bars: number[] = []
-    for (let i = 0; i < kids.length; i += WRAP_COLUMNS) {
-      const row = kids.slice(i, i + WRAP_COLUMNS)
+    for (let i = 0; i < slots.length; i += WRAP_COLUMNS) {
+      const row = slots.slice(i, i + WRAP_COLUMNS)
       cursorX = groupLeft + BUS_INDENT
-      const placed = row.map((c) => ({ c, ...place(c, rowY) }))
+      const placed = row.map((s) => placeSlot(s, rowY))
       groupRight = Math.max(groupRight, cursorX)
-      const barY = rowY - V_GAP / 2
+      const barY = rowY - barOffset
       bars.push(barY)
-      const last = placed[placed.length - 1]?.center ?? busX
-      edges.push({ kind: 'bar', dashed: false, points: [{ x: busX, y: barY }, { x: last, y: barY }] })
-      for (const p of placed) {
-        edges.push({ kind: 'drop', dashed: isInferred(p.c), points: [{ x: p.center, y: barY }, { x: p.center, y: rowY }] })
-      }
+      const lastC = placed[placed.length - 1]?.center ?? busX
+      edges.push({ kind: 'bar', dashed: false, points: [{ x: busX, y: barY }, { x: lastC, y: barY }] })
+      for (const p of placed) dropTo(p, rowY, barY)
       const rowBottom = Math.max(...placed.map((p) => p.bottom))
       bottom = Math.max(bottom, rowBottom)
       rowY = rowBottom + V_GAP
@@ -604,7 +715,7 @@ export function layoutForest<T extends TreeLike>(
       kind: 'trunk', dashed: false,
       points: [{ x: centerX, y: y + BOX_H }, { x: centerX, y: firstBar }, { x: busX, y: firstBar }, { x: busX, y: lastBar }],
     })
-    return { center: centerX, bottom }
+    return { center: centerX, bottom, topY: y, inferred: isInferred(node) }
   }
 
   for (const r of roots) place(r, MARGIN)
@@ -675,12 +786,12 @@ export function renderSvg(layout: Layout, title: string): string {
         `fill="#F8FAFC" stroke="#E85D04" stroke-width="1.5"/>`,
     )
     n.lines.forEach((line, i) => {
-      const fy = n.y + off + 20 + i * 15
+      const fy = n.compact ? n.y + off + 14 + i * 12 : n.y + off + 18 + i * 14
       const weight = i === 0 ? 'bold' : 'normal'
       const color = i === 0 ? '#0F2A44' : '#475569'
-      const size = i === 0 ? 11 : 9.5
+      const size = n.compact ? (i === 0 ? 9.5 : 8.5) : (i === 0 ? 11 : 9.5)
       parts.push(
-        `<text x="${n.x + 10}" y="${fy}" font-size="${size}" font-weight="${weight}" fill="${color}">${escapeXml(line)}</text>`,
+        `<text x="${n.x + 8}" y="${fy}" font-size="${size}" font-weight="${weight}" fill="${color}">${escapeXml(line)}</text>`,
       )
     })
   }
@@ -688,4 +799,4 @@ export function renderSvg(layout: Layout, title: string): string {
   return parts.join('\n')
 }
 
-export const ORG_CHART_LAYOUT_CONSTANTS = { BOX_W, BOX_H, H_GAP, V_GAP, MARGIN, WRAP_THRESHOLD, WRAP_COLUMNS }
+export const ORG_CHART_LAYOUT_CONSTANTS = { BOX_W, BOX_H, LEAF_W, LEAF_H, H_GAP, V_GAP, MARGIN, WRAP_THRESHOLD, WRAP_COLUMNS }

@@ -6,7 +6,6 @@ import {
   pyramidLines,
   renderSvg,
   titleRank,
-  WRAP_THRESHOLD,
   type DeptRow,
   type EmpRow,
   type PyramidNode,
@@ -116,6 +115,24 @@ describe('buildPyramid — sommet unique et pyramide malgré des données incomp
     expect(parentOf(p.root, 'e:daf')?.id).toBe('e:compta')
   })
 
+  it('la hiérarchie réelle prime : un service dont le responsable a un manager se place sous ce manager (lien réel)', () => {
+    const { depts, emps } = sotraLike()
+    const linked = emps.map((e) => (e.id === 'daf' ? { ...e, manager_id: 'dg1' } : e))
+    const p = buildPyramid(depts, linked, 'SOTRA')
+    expect(parentOf(p.root, 'd:fin')?.id).toBe('e:dg1')
+    expect(find(p.root, 'd:fin')?.inferred).toBe(false)
+    expect(p.gaps.employeesWithoutManager.map((g) => g.id)).not.toContain('daf')
+  })
+
+  it('un chef d\'atelier rattaché au DGA reste sous le DGA avec son service', () => {
+    const { depts, emps } = sotraLike()
+    const more = [...emps, emp('yao', { job_title: 'Chef atelier', department_id: 'maint', manager_id: 'dga' }),
+      emp('meca', { job_title: 'Mécanicien', department_id: 'maint', manager_id: 'yao' })]
+    const p = buildPyramid(depts, more, 'SOTRA')
+    expect(parentOf(p.root, 'd:maint')?.id).toBe('e:dga')
+    expect(parentOf(p.root, 'e:meca')?.id).toBe('e:yao')
+  })
+
   it('chaque salarié actif apparaît une et une seule fois', () => {
     const { depts, emps } = sotraLike()
     const p = buildPyramid(depts, emps, 'SOTRA')
@@ -199,18 +216,17 @@ describe('buildPyramid — mise à jour après mouvement / réorganisation', () 
 })
 
 describe('layoutForest — ramifications visibles, jamais une ligne droite', () => {
-  it('au-delà du seuil, les frères sont répartis sur plusieurs rangées', () => {
+  it('les feuilles sont empilées en colonnes compactes sous leur chef', () => {
     const { depts, emps } = sotraLike()
     const p = buildPyramid(depts, emps, 'SOTRA')
     const layout = layoutForest(toExportTree<PyramidNode>([p.root], pyramidLines, 'SOTRA', (n) => n.inferred))
     const chauffeurs = layout.nodes.filter((n) => n.id.startsWith('e:ch') && n.id !== 'e:chef')
     expect(chauffeurs).toHaveLength(30)
-    const rows = new Set(chauffeurs.map((n) => n.y))
-    expect(rows.size).toBeGreaterThan(1)
-    // Aucune rangée ne dépasse le nombre de colonnes autorisé
-    for (const y of rows) {
-      expect(chauffeurs.filter((n) => n.y === y).length).toBeLessThanOrEqual(WRAP_THRESHOLD)
-    }
+    // Feuilles empilées : 3 colonnes au plus, jamais une rangée.
+    const columns = new Set(chauffeurs.map((n) => n.x))
+    expect(columns.size).toBeLessThanOrEqual(3)
+    expect(new Set(chauffeurs.map((n) => n.y)).size).toBeGreaterThanOrEqual(10)
+    expect(chauffeurs.every((n) => n.compact)).toBe(true)
     // Aucun chevauchement de boîtes
     for (let i = 0; i < layout.nodes.length; i++) {
       for (let j = i + 1; j < layout.nodes.length; j++) {
@@ -235,5 +251,16 @@ describe('layoutForest — ramifications visibles, jamais une ligne droite', () 
     const tree = toExportTree(forest, (n) => [n.id], 'Entreprise')
     expect(tree).toHaveLength(1)
     expect(tree[0]?.children).toHaveLength(2)
+  })
+})
+
+describe('layoutForest — encadrants', () => {
+  it('une rangée de plus de 4 encadrants se replie sur plusieurs lignes', () => {
+    const mk = (id: string, kids: number) => ({ id, children: Array.from({ length: kids }, (_, i) => ({ id: `${id}-${i}`, children: [] })) })
+    const root = { id: 'root', children: Array.from({ length: 9 }, (_, i) => mk(`m${i}`, 2)) }
+    const layout = layoutForest([root])
+    const managers = layout.nodes.filter((n) => /^m\d$/.test(n.id))
+    expect(new Set(managers.map((n) => n.y)).size).toBeGreaterThan(1)
+    for (const y of new Set(managers.map((n) => n.y))) expect(managers.filter((n) => n.y === y).length).toBeLessThanOrEqual(4)
   })
 })
