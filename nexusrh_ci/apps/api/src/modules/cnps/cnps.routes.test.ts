@@ -153,16 +153,18 @@ describe('POST /cnps/declarations/generate — audit_log (OWASP A09)', () => {
 })
 
 describe('POST /cnps/disa/generate — cap + audit (OWASP A04 + A09)', () => {
-  it('refuse 413 si > 2000 employés (cap anti-fraude)', async () => {
+  it('P1-7 : plus de plafond 413 — 2 001 salariés générés, bulletins lus par pages', async () => {
     const fakeRows = Array.from({ length: 2001 }, (_, i) => ({
-      employee_id: `e${i}`, first_name: 'E', last_name: 'X', cnps_number: 'C',
+      slip_id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+      employee_id: `e${String(i).padStart(5, '0')}`, first_name: 'E', last_name: 'X', cnps_number: 'C',
       birth_date: '1990-01-01', hire_date: '2020-01-01', exit_date: null,
       period_id: 'p1', period_status: 'closed', month: '2024-01',
       gross_salary: '100000', total_cnps_sal: '6300', its: '500', lines: [],
     }))
     queryMock
       .mockResolvedValueOnce({ rows: [{ has_subsidiaries: false, cnps_number: 'CI-T' }] }) // SELECT tenant
-      .mockResolvedValueOnce({ rows: fakeRows })
+      .mockResolvedValueOnce({ rows: fakeRows }) // page 1 (< taille de page : dernière)
+      .mockResolvedValue({ rows: [] })           // hors-périmètre, upsert, audit
 
     const token = tokenFor(app, 'admin')
     const res = await app.inject({
@@ -170,8 +172,12 @@ describe('POST /cnps/disa/generate — cap + audit (OWASP A04 + A09)', () => {
       headers: { authorization: `Bearer ${token}` },
       payload: { year: 2024 },
     })
-    expect(res.statusCode).toBe(413)
-    expect(JSON.parse(res.body).error).toContain('2000')
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(res.body).data.employeesCount).toBe(2001)
+    const page = queryMock.mock.calls.find((c) => String(c[0]).includes('FROM "tenant_sotra".pay_slips ps'))!
+    expect(String(page[0])).toContain('ORDER BY ps.employee_id, ps.id')
+    expect(String(page[0])).toMatch(/LIMIT \$4/)
+    expect(page[1]).toEqual([expect.any(Array), null, null, 5000])
   })
 
   it('trace audit cnps.disa_generated', async () => {

@@ -19,7 +19,7 @@ import {
   NO_CLOSED_PERIOD, closureMessage, periodClosure, quarterMonths,
 } from '../../services/cnps-period-closure.js'
 import {
-  DISA_FORMAT, DISA_SLIPS_SQL, aggregateDisa, buildDisaCsv, buildDisaXlsx, isDisaFormat,
+  DISA_FORMAT, buildDisaCsv, buildDisaXlsx, collectDisa, isDisaFormat,
   type DisaSlipInput,
 } from '../../services/disa-export.js'
 
@@ -160,11 +160,6 @@ function auditLogCnps(
 // OWASP A07 — rate-limit anti-DoS sur les exports lourds (PDF/XML/CSV générés
 // à la volée, agrégations multi-mois). Cap : 10 req/min/IP.
 const HEAVY_EXPORT_RATE_LIMIT = { rateLimit: { max: 10, timeWindow: '1 minute' } }
-
-// OWASP A04 — cap anti-fraude sur les exports DISA agrégés annuels.
-// Une PME ivoirienne classique a < 500 employés ; un export > 2000 lignes
-// indique soit un tenant entreprise (à traiter par batch), soit un abus.
-const DISA_MAX_EMPLOYEES = 2_000
 
 /**
  * Rend lisible le NNI de chaque ligne avant de l'emettre.
@@ -694,28 +689,22 @@ const cnpsRoutes: FastifyPluginAsync = async (fastify) => {
         } : null,
       })
 
-      // Bulletins de l'année, un par ligne (scope filiale si applicable) ;
-      // seuls ceux des périodes CLÔTURÉES sont retenus par aggregateDisa.
+      // Bulletins de l'année (scope filiale si applicable), lus par pages
+      // (P1-7 : aucun plafond d'effectif, mémoire bornée à une page) ; seuls
+      // ceux des périodes CLÔTURÉES sont retenus par l'agrégation.
       const months = Array.from({ length: 12 }, (_, i) =>
         `${year}-${String(i + 1).padStart(2, '0')}`
       )
-      const slipsRes = await rawPool.query<DisaSlipInput>(
-        DISA_SLIPS_SQL(schema, Boolean(legalEntityId)),
-        legalEntityId ? [months, legalEntityId] : [months],
+      const disa = await collectDisa(
+        (sql, params) => rawPool.query<DisaSlipInput>(sql, params),
+        schema, { months, legalEntityId: legalEntityId ?? null },
+        payrollCtx.legislationPack, payrollCtx.atRate, year,
       )
-      const disa = aggregateDisa(slipsRes.rows, payrollCtx.legislationPack, payrollCtx.atRate, year)
       const employees = disa.rows
 
       // Habilitations : DISA = document unique de la filiale (409 si d'autres filiales y figurent).
       if (await countEmployeesOutOfScope(schema, employees.map(e => e.employee_id), await requestHrScope(request, 'e')) > 0) {
         return reply.status(409).send({ error: SHARED_PERIOD_ERROR })
-      }
-
-      // OWASP A04 — cap anti-fraude : refuser les exports DISA gigantesques.
-      if (employees.length > DISA_MAX_EMPLOYEES) {
-        return reply.status(413).send({
-          error: `Trop d'employés pour un export DISA en un lot (${employees.length}). Maximum ${DISA_MAX_EMPLOYEES} par génération.`,
-        })
       }
 
       // Colonnes historiques de disa_records : masse salariale = brut annuel ;
