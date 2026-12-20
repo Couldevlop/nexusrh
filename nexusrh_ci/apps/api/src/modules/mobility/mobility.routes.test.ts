@@ -117,8 +117,29 @@ describe('passerelles + workflow (décision réservée DRH)', () => {
       payload: { status: 'approved' },
     })
     expect(res.statusCode).toBe(200)
-    expect(approveMock).toHaveBeenCalledWith(expect.anything(), expect.any(String), 'm1', expect.any(String), expect.any(String), null)
+    expect(approveMock).toHaveBeenCalledWith(expect.anything(), expect.any(String), 'm1', expect.any(String), expect.any(String), null, expect.any(Function))
     expect(res.json().applied).toEqual({ jobTitle: 'Chef de quai', departmentId: 'd2', managerId: 'mgr2' })
+  })
+  it('passerelle en revue : un hr_officer ne change plus le responsable d’arrivée (403)', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{ status: 'in_review' }] })
+    const res = await app.inject({
+      method: 'PATCH', url: '/mobility/requests/m1',
+      headers: { authorization: `Bearer ${tokenFor(app, 'hr_officer')}` },
+      payload: { targetManagerId: '11111111-1111-4111-8111-111111111111' },
+    })
+    expect(res.statusCode).toBe(403)
+    expect(queryMock.mock.calls.some((c) => /UPDATE .*mobility_requests/.test(String(c[0])))).toBe(false)
+  })
+  it('passerelle proposée : un hr_officer peut encore choisir le responsable d’arrivée', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ status: 'proposed' }] })
+      .mockResolvedValueOnce({ rows: [{ id: 'm1' }] })
+    const res = await app.inject({
+      method: 'PATCH', url: '/mobility/requests/m1',
+      headers: { authorization: `Bearer ${tokenFor(app, 'hr_officer')}` },
+      payload: { targetManagerId: '11111111-1111-4111-8111-111111111111' },
+    })
+    expect(res.statusCode).toBe(200)
   })
   it('approbation refusée par la hiérarchie : le refus remonte, statut inchangé', async () => {
     approveMock.mockResolvedValueOnce({ ok: false, status: 422, code: 'MANAGER_CYCLE', error: 'boucle' })

@@ -138,6 +138,15 @@ describe('approveMobility — transaction', () => {
     expect(await approveMobility(pool, 'tenant_sotra', 'm1', 'drh', 'true', EMP)).toMatchObject({ ok: false, status: 403, code: 'SELF_APPROVAL' })
   })
 
+  it('responsable déduit du service hors périmètre de l’approbateur : 404, rien n’est écrit', async () => {
+    const { pool, connect } = fakePool({ row: baseRow, depts: [{ id: 'dMaint', manager_id: 'mChefAtelier' }] })
+    const inScope = vi.fn(async (id: string) => id !== 'mChefAtelier')
+    expect(await approveMobility(pool, 'tenant_sotra', 'm1', 'drh', 'true', null, inScope))
+      .toMatchObject({ ok: false, status: 404, code: 'MANAGER_OUT_OF_SCOPE' })
+    expect(inScope).toHaveBeenCalledWith('mChefAtelier')
+    expect(connect).not.toHaveBeenCalled()
+  })
+
   it('passerelle hors périmètre : 404', async () => {
     const { pool } = fakePool({ row: null })
     expect(await approveMobility(pool, 'tenant_sotra', 'm1', 'drh', 'false')).toMatchObject({ ok: false, status: 404 })

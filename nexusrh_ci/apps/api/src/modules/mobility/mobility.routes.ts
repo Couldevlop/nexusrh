@@ -202,6 +202,10 @@ const mobilityRoutes: FastifyPluginAsync = async (fastify) => {
       if (!parsed.success) return badRequest(reply)
       const b = parsed.data
       if (!(await targetInHrScope(request, b.employeeId))) return reply.status(404).send({ error: 'Employé introuvable' })
+      // Le responsable d'arrivée doit être dans le périmètre de l'auteur (habilitations).
+      if (b.targetManagerId && !(await targetInHrScope(request, b.targetManagerId))) {
+        return reply.status(404).send({ error: 'Responsable introuvable' })
+      }
       const res = await rawPool.query(
         `INSERT INTO "${schema}".mobility_requests
            (employee_id, target_job_profile_id, reason, requested_by, status, target_department_id, target_manager_id)
@@ -239,6 +243,24 @@ const mobilityRoutes: FastifyPluginAsync = async (fastify) => {
         }
       }
 
+      // Service / responsable d'arrivée : responsable dans le périmètre de
+      // l'appelant ; une fois la passerelle en revue, seule la DRH les modifie
+      // (ce qui est approuvé est ce que la DRH a vu).
+      if (b.targetDepartmentId !== undefined || b.targetManagerId !== undefined) {
+        if (b.targetManagerId && !(await targetInHrScope(request, b.targetManagerId))) {
+          return reply.status(404).send({ error: 'Responsable introuvable' })
+        }
+        if (!(DECIDE_ROLES as readonly string[]).includes(request.user.role)) {
+          const st = await rawPool.query<{ status: MobilityStatus }>(
+            `SELECT status FROM "${schema}".mobility_requests WHERE id = $1 AND ${await requestEmployeeScope(request, 'mobility_requests.employee_id')} LIMIT 1`, [id],
+          )
+          if (!st.rows[0]) return reply.status(404).send({ error: 'Passerelle introuvable' })
+          if (st.rows[0].status !== 'proposed') {
+            return reply.status(403).send({ error: 'Passerelle en revue : seule la DRH peut modifier le service ou le responsable d\'arrivée.' })
+          }
+        }
+      }
+
       const sets: string[] = []
       const params: unknown[] = []
       let i = 1
@@ -257,7 +279,11 @@ const mobilityRoutes: FastifyPluginAsync = async (fastify) => {
             `UPDATE "${schema}".mobility_requests SET ${sets.join(', ')}, updated_at = now()
               WHERE id = $${i} AND status = 'in_review' AND ${scope}`, [...params, id])
         }
-        const applied = await approveMobility(rawPool, schema, id, request.user.sub, scope, request.user.employeeId ?? null)
+        // Le responsable RETENU (saisi sur la demande ou déduit du service) doit
+        // être dans le périmètre de l'approbateur : vérifié dans approveMobility,
+        // avant toute écriture.
+        const applied = await approveMobility(rawPool, schema, id, request.user.sub, scope,
+          request.user.employeeId ?? null, (managerId) => targetInHrScope(request, managerId))
         if (!applied.ok) return reply.status(applied.status).send({ error: applied.error, code: applied.code })
         audit(schema, request.user.sub, 'mobility.approved_applied', 'mobility_request', id,
           { previous: applied.previous, next: applied.plan }, request.ip ?? null)
@@ -275,8 +301,16 @@ const mobilityRoutes: FastifyPluginAsync = async (fastify) => {
       if (sets.length === 0) return badRequest(reply, 'Aucun champ à mettre à jour')
       sets.push('updated_at = now()')
       params.push(id)
-      const res = await rawPool.query(`UPDATE "${schema}".mobility_requests SET ${sets.join(', ')} WHERE id = $${i} AND ${await requestEmployeeScope(request, 'mobility_requests.employee_id')} RETURNING *`, params)
-      if (!res.rows[0]) return reply.status(404).send({ error: 'Passerelle introuvable' })
+      // Hors DRH, le service / responsable d'arrivée ne change que sur une passerelle
+      // encore proposée : condition portée par l'UPDATE lui-même (pas de course).
+      const lockTargets = (b.targetDepartmentId !== undefined || b.targetManagerId !== undefined)
+        && !(DECIDE_ROLES as readonly string[]).includes(request.user.role)
+      const res = await rawPool.query(`UPDATE "${schema}".mobility_requests SET ${sets.join(', ')} WHERE id = $${i} AND ${await requestEmployeeScope(request, 'mobility_requests.employee_id')}${lockTargets ? ` AND status = 'proposed'` : ''} RETURNING *`, params)
+      if (!res.rows[0]) {
+        return lockTargets
+          ? reply.status(409).send({ error: 'La passerelle n\'est plus au stade proposé : seule la DRH peut modifier le service ou le responsable d\'arrivée.' })
+          : reply.status(404).send({ error: 'Passerelle introuvable' })
+      }
       audit(schema, request.user.sub, 'mobility.updated', 'mobility_request', id, b as Record<string, unknown>, request.ip ?? null)
       return reply.send({ data: res.rows[0] })
     },

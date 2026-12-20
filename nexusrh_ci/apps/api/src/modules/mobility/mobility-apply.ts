@@ -87,6 +87,8 @@ export async function approveMobility(
   scopeSql: string,
   /** Fiche salarié de l'approbateur (jeton), si elle est connue. */
   actorEmployeeId: string | null = null,
+  /** Le nouveau responsable est-il dans le périmètre RH de l'approbateur ? (habilitations) */
+  managerInScope: (managerId: string) => Promise<boolean> = async () => true,
 ): Promise<MobilityApplyResult> {
   const r = await pool.query<RequestRow>(
     `SELECT mobility_requests.employee_id, mobility_requests.status,
@@ -130,6 +132,11 @@ export async function approveMobility(
   }, (id) => heads.get(id) ?? null)
 
   if (plan.managerId !== previous.managerId) {
+    // Responsable retenu (saisi OU déduit du service) hors du périmètre de
+    // l'approbateur : traité comme introuvable, rien n'est écrit.
+    if (plan.managerId && !(await managerInScope(plan.managerId))) {
+      return { ok: false, status: 404, code: 'MANAGER_OUT_OF_SCOPE', error: 'Responsable introuvable' }
+    }
     if (plan.managerId && await wouldCreateManagerCycle(pool, schema, row.employee_id, plan.managerId)) {
       return { ok: false, status: 422, code: 'MANAGER_CYCLE', error: 'Responsable invalide : le salarié ne peut pas dépendre de lui-même ni de l\'un de ses subordonnés.' }
     }
