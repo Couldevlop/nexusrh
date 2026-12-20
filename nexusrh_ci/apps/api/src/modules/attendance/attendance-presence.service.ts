@@ -96,9 +96,10 @@ export async function createPresenceCode(input: {
     const hash = presenceCodeHash(input.qrSecretEnc, input.kioskId, code)
     const ins = await pool.query<{ id: string }>(
       `INSERT INTO ${t} (kiosk_id, employee_id, code_hash, direction, context, device_hash, created_at, expires_at)
-       SELECT $1, $2, $3, $4, $5::jsonb, $6, $7, $8
+       SELECT $1::uuid, $2::uuid, $3::varchar, $4::varchar, $5::jsonb, $6::varchar, $7::timestamptz, $8::timestamptz
         WHERE NOT EXISTS (
-          SELECT 1 FROM ${t} WHERE kiosk_id = $1 AND code_hash = $3 AND consumed_at IS NULL AND expires_at > $7)
+          SELECT 1 FROM ${t}
+           WHERE kiosk_id = $1::uuid AND code_hash = $3::varchar AND consumed_at IS NULL AND expires_at > $7::timestamptz)
        RETURNING id`,
       [input.kioskId, input.employeeId, hash, input.direction, JSON.stringify(input.context), input.deviceHash, now, expiresAt],
     )

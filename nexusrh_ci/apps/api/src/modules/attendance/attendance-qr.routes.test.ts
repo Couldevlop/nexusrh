@@ -182,14 +182,16 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
     }
     return { rows: db.outages.filter((o) => o.schema === s && o.kiosk_id === p[0] && o.started_at <= (p[1] as Date) && o.ended_at >= (p[2] as Date)).map((o) => ({ id: o.id })) }
   }
-  if (sql.includes('attendance_kiosks') && sql.includes('SET last_seen_at = $2')) {
-    // Compare-and-swap : mise à jour seulement si l'ancienne valeur n'a pas bougé.
+  if (sql.includes('WITH old AS') && sql.includes('attendance_kiosks')) {
+    // Lecture de l'ancienne valeur + mise à jour, atomiques (verrou de ligne en base).
     const k = db.kiosks.find((x) => x.schema === s && x.id === p[0])
-    const prev = p[2] as Date | null
-    if (!k || (k.last_seen_at?.getTime() ?? null) !== (prev?.getTime() ?? null)) return { rows: [] }
-    k.last_seen_at = p[1] as Date
-    return { rows: [{ id: k.id }] }
+    if (!k) return { rows: [] }
+    const prev = k.last_seen_at ?? null
+    const next = p[1] as Date
+    k.last_seen_at = prev && prev > next ? prev : next
+    return { rows: [{ prev }] }
   }
+
   // ── rejets RH des pointages hors ligne
   if (sql.includes('attendance_offline_rejections')) {
     if (sql.includes('INSERT INTO')) {

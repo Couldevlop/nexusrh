@@ -127,17 +127,25 @@ export async function resolveKiosk(rawToken: unknown, db: Pool = pool): Promise<
     }
     // Signal de vie. Après un silence, la panne est consignée AVANT de répondre :
     // le rejeu des scans hors ligne qui suit s'appuie sur cette fenêtre.
-    // Mise à jour conditionnelle (compare-and-swap sur l'ancienne valeur) :
-    // deux requêtes simultanées après un silence (signal de vie + QR) ne
-    // consignent qu'UNE panne — celle qui gagne la mise à jour.
+    // Lecture de l'ancienne valeur et mise à jour dans UNE instruction, sous
+    // verrou de ligne : deux requêtes simultanées après un silence (signal de
+    // vie + QR) ne voient pas le même « dernier signal » — la seconde attend
+    // la première et lit sa nouvelle valeur. Une seule panne est consignée.
+    // (Une comparaison à l'ancienne valeur échouait toujours : PostgreSQL
+    // garde la microseconde, JavaScript la milliseconde.)
     const nowDate = new Date()
-    const prev = row.last_seen_at ? new Date(row.last_seen_at) : null
-    const won = await db.query(
-      `UPDATE "${tenant.schema_name}".attendance_kiosks SET last_seen_at = $2
-        WHERE id = $1 AND last_seen_at IS NOT DISTINCT FROM $3 RETURNING id`,
-      [row.id, nowDate, prev],
-    ).then((r) => r.rows.length > 0).catch(() => false)
-    if (won && prev && nowDate.getTime() - prev.getTime() > OUTAGE_MIN_GAP_MS) {
+    const prevRow = await db.query<{ prev: Date | string | null }>(
+      `WITH old AS (
+         SELECT last_seen_at FROM "${tenant.schema_name}".attendance_kiosks WHERE id = $1 FOR UPDATE
+       )
+       UPDATE "${tenant.schema_name}".attendance_kiosks k SET last_seen_at = GREATEST($2::timestamptz, old.last_seen_at)
+         FROM old WHERE k.id = $1
+       RETURNING old.last_seen_at AS prev`,
+      [row.id, nowDate],
+    ).catch(() => null)
+    const prevRaw = prevRow?.rows[0]?.prev
+    const prev = prevRaw ? new Date(prevRaw) : null
+    if (prevRow && prev && nowDate.getTime() - prev.getTime() > OUTAGE_MIN_GAP_MS) {
       await db.query(
         `INSERT INTO "${tenant.schema_name}".attendance_kiosk_outages (kiosk_id, started_at, ended_at) VALUES ($1, $2, $3)`,
         [row.id, prev, nowDate],
