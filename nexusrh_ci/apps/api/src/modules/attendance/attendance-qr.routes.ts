@@ -111,6 +111,19 @@ function subjectKey(fastify: FastifyInstance) {
   }
 }
 
+/**
+ * Périmètre RH appliqué aux bornes (alias `k`). Ouvert ('TRUE') pour un
+ * périmètre complet ; sinon seules les bornes RATTACHÉES à une filiale du
+ * périmètre sont visibles et modifiables — une borne sans filiale vaut pour
+ * tout le tenant, donc hors de portée d'un périmètre restreint (404).
+ * Le changement de filiale d'une borne n'est pas exposé (PATCH strict) : une
+ * borne ne peut pas « passer à null » après coup.
+ */
+async function kioskScope(request: FastifyRequest): Promise<string> {
+  const scope = await requestHrScope(request, 'k')
+  return scope === 'TRUE' ? 'TRUE' : `(k.legal_entity_id IS NOT NULL AND ${scope})`
+}
+
 interface KioskListRow {
   id: string; name: string; legal_entity_id: string | null; mode_phone: boolean; mode_badge: boolean
   created_at: string; token_rotated_at: string; last_seen_at: string | null; revoked_at: string | null
@@ -129,7 +142,7 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
     handler: async (request, reply) => {
       const schema = request.user.schemaName
       try {
-        const scope = await requestHrScope(request, 'k')
+        const scope = await kioskScope(request)
         const res = await pool.query<KioskListRow>(
           `SELECT k.id, k.name, k.legal_entity_id, k.mode_phone, k.mode_badge, k.created_at,
                   k.token_rotated_at, k.last_seen_at, k.revoked_at
@@ -155,9 +168,16 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
       if (!parsed.success) return reply.status(400).send(validationError(parsed.error.issues))
       const b = parsed.data
       try {
+        const scope = await requestHrScope(request, 'e')
+        if (!b.legalEntityId && scope !== 'TRUE') {
+          // Une borne sans filiale accepte TOUT le tenant : hors de portée d'un
+          // RH dont le périmètre est restreint.
+          return reply.status(403).send({
+            error: 'Votre périmètre impose de rattacher la borne à une filiale.', code: 'legal_entity_required',
+          })
+        }
         if (b.legalEntityId) {
           const exists = await pool.query(`SELECT 1 FROM "${schema}".legal_entities WHERE id = $1 LIMIT 1`, [b.legalEntityId])
-          const scope = await requestHrScope(request, 'e')
           if (!exists.rows[0] || !(await legalEntityInHrScope(schema, b.legalEntityId, scope))) {
             return reply.status(404).send({ error: 'Filiale introuvable' })
           }
@@ -198,7 +218,7 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
         return reply.status(400).send({ error: 'Aucun champ' })
       }
       try {
-        const scope = await requestHrScope(request, 'k')
+        const scope = await kioskScope(request)
         const cur = await pool.query<{ mode_phone: boolean; mode_badge: boolean }>(
           `SELECT k.mode_phone, k.mode_badge FROM "${schema}".attendance_kiosks k
             WHERE k.id = $1 AND k.revoked_at IS NULL AND ${scope} LIMIT 1`, [id],
@@ -234,7 +254,7 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
       const schema = request.user.schemaName
       const { id } = request.params as { id: string }
       try {
-        const scope = await requestHrScope(request, 'k')
+        const scope = await kioskScope(request)
         const cur = await pool.query<{ id: string }>(
           `SELECT k.id FROM "${schema}".attendance_kiosks k WHERE k.id = $1 AND k.revoked_at IS NULL AND ${scope} LIMIT 1`, [id],
         )
@@ -266,7 +286,7 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
       const schema = request.user.schemaName
       const { id } = request.params as { id: string }
       try {
-        const scope = await requestHrScope(request, 'k')
+        const scope = await kioskScope(request)
         const res = await pool.query<{ id: string }>(
           `UPDATE "${schema}".attendance_kiosks k
               SET revoked_at = now(), revoked_by = $2, updated_at = now()

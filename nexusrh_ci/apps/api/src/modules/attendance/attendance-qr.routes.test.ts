@@ -83,6 +83,12 @@ function inScope(le: string | null, scope: string): boolean {
   return !m || le === m[1]
 }
 
+/** Fragment de périmètre des bornes : `(k.legal_entity_id IS NOT NULL AND k.legal_entity_id = '<id>')`. */
+function kioskInScope(k: Kiosk, sql: string): boolean {
+  if (!sql.includes('k.legal_entity_id IS NOT NULL')) return true
+  return !!k.legal_entity_id && inScope(k.legal_entity_id, sql)
+}
+
 function schemaOf(sql: string): string { return /"(tenant_[a-z_]+)"/.exec(sql)?.[1] ?? '' }
 function nextId(): string { db.seq += 1; return `00000000-0000-4000-8000-${String(db.seq).padStart(12, '0')}` }
 
@@ -112,6 +118,9 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
       }),
     }
   }
+  if (sql.includes('.legal_entities WHERE id')) {
+    return { rows: [LE_ABJ_ID, LE_BKE_ID].includes(p[0] as string) ? [{ '?column?': 1 }] : [] }
+  }
   // ── bornes
   if (sql.includes('INSERT INTO') && sql.includes('attendance_kiosks')) {
     db.kiosks.push({
@@ -122,7 +131,7 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
     return { rows: [], rowCount: 1 }
   }
   if (sql.includes('attendance_kiosks') && sql.includes('SET revoked_at = now()')) {
-    const k = db.kiosks.find((x) => x.schema === s && x.id === p[0] && !x.revoked_at)
+    const k = db.kiosks.find((x) => x.schema === s && x.id === p[0] && !x.revoked_at && kioskInScope(x, sql))
     if (!k) return { rows: [], rowCount: 0 }
     k.revoked_at = new Date().toISOString()
     return { rows: [{ id: k.id }], rowCount: 1 }
@@ -135,9 +144,9 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
   }
   if (sql.includes('attendance_kiosks') && sql.includes('last_seen_at = now()')) return { rows: [] }
   if (sql.includes('FROM') && sql.includes('attendance_kiosks') && sql.includes('= $1')) {
-    return { rows: db.kiosks.filter((k) => k.schema === s && k.id === p[0]) }
+    return { rows: db.kiosks.filter((k) => k.schema === s && k.id === p[0] && !(sql.includes('revoked_at IS NULL') && k.revoked_at) && kioskInScope(k, sql)) }
   }
-  if (sql.includes('FROM') && sql.includes('attendance_kiosks')) return { rows: db.kiosks.filter((k) => k.schema === s) }
+  if (sql.includes('FROM') && sql.includes('attendance_kiosks')) return { rows: db.kiosks.filter((k) => k.schema === s && kioskInScope(k, sql)) }
   // ── badges
   if (sql.includes('UPDATE') && sql.includes('attendance_badges') && sql.includes('revoked_at = now()')) {
     const list = db.badges.filter((b) => b.schema === s && b.employee_id === p[0] && !b.revoked_at)
@@ -198,6 +207,8 @@ const SOTRA = 'tenant_sotra'
 const OTHER = 'tenant_woyaa'
 const LE_ABJ = 'aaaaaaaa-0000-4000-8000-000000000001'
 const LE_BKE = 'aaaaaaaa-0000-4000-8000-000000000002'
+const LE_ABJ_ID = LE_ABJ
+const LE_BKE_ID = LE_BKE
 const EMP_AWA = '11111111-1111-4111-8111-111111111111'
 const EMP_KOFFI = '22222222-2222-4222-8222-222222222222'
 const EMP_OLD = '33333333-3333-4333-8333-333333333333'
@@ -600,5 +611,67 @@ describe('Gestion des bornes (RH)', () => {
     expect((await app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': kioskToken } })).statusCode).toBe(401)
     const fresh = decodeURIComponent((res.json().data.pairingUrl as string).split('#pair=')[1] ?? '')
     expect((await app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': fresh } })).statusCode).toBe(200)
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Périmètre RH restreint (habilitations par filiale)', () => {
+  const restricted = () => tokenFor('hr_manager', 'raf.bouake@sotra.ci')
+  beforeEach(() => {
+    scopeMock.mockImplementation(async (_req: unknown, alias: string) => `${alias}.legal_entity_id = '${LE_BKE}'`)
+  })
+
+  it('refuse une borne sans filiale (valable pour tout le tenant) → 403 explicite', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/attendance/kiosks', headers: bearer(restricted()),
+      payload: { name: 'Hall', modePhone: true, modeBadge: true },
+    })
+    expect(res.statusCode).toBe(403)
+    expect(res.json()).toMatchObject({ code: 'legal_entity_required', error: 'Votre périmètre impose de rattacher la borne à une filiale.' })
+    expect(db.kiosks).toHaveLength(3)
+  })
+
+  it('refuse une filiale hors périmètre → 404 ; accepte la sienne', async () => {
+    const out = await app.inject({
+      method: 'POST', url: '/attendance/kiosks', headers: bearer(restricted()),
+      payload: { name: 'Hall', legalEntityId: LE_ABJ, modePhone: true, modeBadge: true },
+    })
+    expect(out.statusCode).toBe(404)
+    const ok = await app.inject({
+      method: 'POST', url: '/attendance/kiosks', headers: bearer(restricted()),
+      payload: { name: 'Hall Bouaké 2', legalEntityId: LE_BKE, modePhone: true, modeBadge: true },
+    })
+    expect(ok.statusCode).toBe(201)
+  })
+
+  it('liste : seules les bornes de sa filiale (ni la borne sans filiale, ni celles d’ailleurs)', async () => {
+    const res = await app.inject({ method: 'GET', url: '/attendance/kiosks', headers: bearer(restricted()) })
+    expect((res.json().data as Array<{ id: string }>).map((k) => k.id)).toEqual([KIOSK_BKE])
+  })
+
+  it.each(['revoke', 'rotate'])('%s d’une borne sans filiale → 404, rien ne change', async (action) => {
+    const before = { ...db.kiosks[0]! }
+    const res = await app.inject({ method: 'POST', url: `/attendance/kiosks/${KIOSK_SOTRA}/${action}`, headers: bearer(restricted()) })
+    expect(res.statusCode).toBe(404)
+    expect(db.kiosks[0]).toEqual(before)
+  })
+
+  it('modification d’une borne hors périmètre → 404 ; la filiale ne peut pas être retirée (PATCH strict)', async () => {
+    const out = await app.inject({ method: 'PATCH', url: `/attendance/kiosks/${KIOSK_SOTRA}`, headers: bearer(restricted()), payload: { name: 'X' } })
+    expect(out.statusCode).toBe(404)
+    const toNull = await app.inject({ method: 'PATCH', url: `/attendance/kiosks/${KIOSK_BKE}`, headers: bearer(restricted()), payload: { legalEntityId: null } })
+    expect(toNull.statusCode).toBe(400)
+    expect(db.kiosks[1]!.legal_entity_id).toBe(LE_BKE)
+  })
+
+  it('badges : émission, révocation et réinitialisation hors périmètre → 404', async () => {
+    const issue = await app.inject({ method: 'POST', url: '/attendance/badges/issue', headers: bearer(restricted()), payload: { employeeIds: [EMP_AWA] } })
+    expect(issue.statusCode).toBe(404)
+    for (const action of ['revoke', 'reset-device']) {
+      const res = await app.inject({ method: 'POST', url: `/attendance/badges/${EMP_AWA}/${action}`, headers: bearer(restricted()) })
+      expect(res.statusCode).toBe(404)
+    }
+    const mine = await app.inject({ method: 'POST', url: '/attendance/badges/issue', headers: bearer(restricted()), payload: { employeeIds: [EMP_KOFFI] } })
+    expect(mine.statusCode).toBe(201)
   })
 })
