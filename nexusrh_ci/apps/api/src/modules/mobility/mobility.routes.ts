@@ -202,6 +202,10 @@ const mobilityRoutes: FastifyPluginAsync = async (fastify) => {
       if (!parsed.success) return badRequest(reply)
       const b = parsed.data
       if (!(await targetInHrScope(request, b.employeeId))) return reply.status(404).send({ error: 'Employé introuvable' })
+      // Le responsable d'arrivée doit être dans le périmètre de l'auteur (habilitations).
+      if (b.targetManagerId && !(await targetInHrScope(request, b.targetManagerId))) {
+        return reply.status(404).send({ error: 'Responsable introuvable' })
+      }
       const res = await rawPool.query(
         `INSERT INTO "${schema}".mobility_requests
            (employee_id, target_job_profile_id, reason, requested_by, status, target_department_id, target_manager_id)
@@ -239,6 +243,24 @@ const mobilityRoutes: FastifyPluginAsync = async (fastify) => {
         }
       }
 
+      // Service / responsable d'arrivée : responsable dans le périmètre de
+      // l'appelant ; une fois la passerelle en revue, seule la DRH les modifie
+      // (ce qui est approuvé est ce que la DRH a vu).
+      if (b.targetDepartmentId !== undefined || b.targetManagerId !== undefined) {
+        if (b.targetManagerId && !(await targetInHrScope(request, b.targetManagerId))) {
+          return reply.status(404).send({ error: 'Responsable introuvable' })
+        }
+        if (!(DECIDE_ROLES as readonly string[]).includes(request.user.role)) {
+          const st = await rawPool.query<{ status: MobilityStatus }>(
+            `SELECT status FROM "${schema}".mobility_requests WHERE id = $1 AND ${await requestEmployeeScope(request, 'mobility_requests.employee_id')} LIMIT 1`, [id],
+          )
+          if (!st.rows[0]) return reply.status(404).send({ error: 'Passerelle introuvable' })
+          if (st.rows[0].status !== 'proposed') {
+            return reply.status(403).send({ error: 'Passerelle en revue : seule la DRH peut modifier le service ou le responsable d\'arrivée.' })
+          }
+        }
+      }
+
       const sets: string[] = []
       const params: unknown[] = []
       let i = 1
@@ -256,6 +278,14 @@ const mobilityRoutes: FastifyPluginAsync = async (fastify) => {
           await rawPool.query(
             `UPDATE "${schema}".mobility_requests SET ${sets.join(', ')}, updated_at = now()
               WHERE id = $${i} AND status = 'in_review' AND ${scope}`, [...params, id])
+        }
+        // Le responsable enregistré (éventuellement saisi par un autre) doit être
+        // dans le périmètre de l'approbateur.
+        const tm = await rawPool.query<{ target_manager_id: string | null }>(
+          `SELECT target_manager_id FROM "${schema}".mobility_requests WHERE id = $1 AND ${scope} LIMIT 1`, [id])
+        const targetManager = tm.rows[0]?.target_manager_id ?? null
+        if (targetManager && !(await targetInHrScope(request, targetManager))) {
+          return reply.status(404).send({ error: 'Responsable introuvable' })
         }
         const applied = await approveMobility(rawPool, schema, id, request.user.sub, scope, request.user.employeeId ?? null)
         if (!applied.ok) return reply.status(applied.status).send({ error: applied.error, code: applied.code })
