@@ -6,6 +6,9 @@
  *  - Badges : sélection des salariés du périmètre, émission ou réémission
  *    (l'ancien badge cesse de fonctionner), impression, révocation,
  *    réinitialisation de l'appareil de référence du mode A.
+ *  - Supervision : en ligne / hors ligne depuis…, dernier pointage, alerte
+ *    en rouge au-delà de 15 min de silence.
+ *  - Pointages hors ligne à valider : validation ou rejet (admin, hr_manager).
  *
  * Le code d'un badge n'est stocké que haché : la page d'impression n'existe
  * qu'au moment de l'émission. Réimprimer = réémettre.
@@ -13,7 +16,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Copy, Plus, Printer, RefreshCw, ShieldOff, Smartphone, QrCode, X, MapPin } from 'lucide-react'
+import { Copy, Plus, Printer, RefreshCw, ShieldOff, Smartphone, QrCode, X, MapPin, AlertTriangle, Check, Camera, WifiOff } from 'lucide-react'
 import { api, formatDate } from '@/lib/api'
 import { useAuthStore } from '@/stores/authStore'
 import { confirmDialog } from '@/components/shared/ConfirmDialog'
@@ -23,7 +26,14 @@ interface KioskRow {
   id: string; name: string; legal_entity_id: string | null; mode_phone: boolean; mode_badge: boolean
   geo_lat: number | null; geo_lng: number | null; geo_radius_m: number | null
   created_at: string; token_rotated_at: string; last_seen_at: string | null; revoked_at: string | null
+  presence_check?: boolean; photo_enabled?: boolean; last_punch_at?: string | null
+  online?: boolean; offline_since?: string | null; offline_alert?: boolean
 }
+interface OfflinePunchRow {
+  id: string; employee_id: string; punched_at: string; direction: string; kiosk_name: string | null
+  received_at: string | null; first_name: string; last_name: string; employee_number: string | null
+}
+const REVIEW_ROLES: ReadonlyArray<string> = ['admin', 'hr_manager']
 interface BadgeRow {
   employee_id: string; first_name: string; last_name: string; employee_number: string | null
   badge_id: string | null; issued_at: string | null; last_used_at: string | null
@@ -113,6 +123,8 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
   const { t } = useTranslation('attendance')
   const qc = useQueryClient()
   const tenant = useAuthStore((s) => s.tenantConfig)
+  const role = useAuthStore((s) => s.user?.role)
+  const canReview = !!role && REVIEW_ROLES.includes(role)
 
   // ── Bornes ──────────────────────────────────────────────────────────────
   const kiosksQ = useQuery({
@@ -125,7 +137,7 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
     queryFn: async () => ((await api.get('/settings/legal-entities')).data.data ?? []) as LegalEntity[],
   })
   const [showForm, setShowForm] = useState(false)
-  const [form, setForm] = useState({ name: '', legalEntityId: '', modePhone: true, modeBadge: true })
+  const [form, setForm] = useState({ name: '', legalEntityId: '', modePhone: true, modeBadge: true, presenceCheck: true, photoEnabled: false })
   const [geo, setGeo] = useState<GeoDraft>(EMPTY_GEO)
   const [editGeo, setEditGeo] = useState<{ kiosk: KioskRow; draft: GeoDraft } | null>(null)
   const geoInvalid = geofencePayload(geo) === undefined
@@ -134,12 +146,13 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
   const createMut = useMutation({
     mutationFn: async () => (await api.post('/attendance/kiosks', {
       name: form.name.trim(), legalEntityId: form.legalEntityId || null, modePhone: form.modePhone, modeBadge: form.modeBadge,
+      presenceCheck: form.presenceCheck, photoEnabled: form.photoEnabled,
       geofence: geofencePayload(geo) ?? null,
     })).data.data as { name: string; pairingUrl: string },
     onSuccess: (d) => {
       setPairing({ name: d.name, url: d.pairingUrl })
       setShowForm(false)
-      setForm({ name: '', legalEntityId: '', modePhone: true, modeBadge: true })
+      setForm({ name: '', legalEntityId: '', modePhone: true, modeBadge: true, presenceCheck: true, photoEnabled: false })
       setGeo(EMPTY_GEO)
       void qc.invalidateQueries({ queryKey: ['attendance', 'kiosks'] })
     },
@@ -156,10 +169,33 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
     onError: (e) => onFlash(false, errorMessage(e, t('kiosks.errors.revoke'))),
   })
   const toggleModeMut = useMutation({
-    mutationFn: async (p: { id: string; modePhone?: boolean; modeBadge?: boolean }) =>
-      api.patch(`/attendance/kiosks/${p.id}`, { modePhone: p.modePhone, modeBadge: p.modeBadge }),
+    mutationFn: async (p: { id: string; modePhone?: boolean; modeBadge?: boolean; presenceCheck?: boolean; photoEnabled?: boolean }) =>
+      api.patch(`/attendance/kiosks/${p.id}`, { modePhone: p.modePhone, modeBadge: p.modeBadge, presenceCheck: p.presenceCheck, photoEnabled: p.photoEnabled }),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ['attendance', 'kiosks'] }) },
     onError: (e) => onFlash(false, errorMessage(e, t('kiosks.errors.update'))),
+  })
+
+  // Retirer la validation sur la borne affaiblit le mode A : confirmation explicite.
+  const setPresence = async (k: KioskRow, on: boolean) => {
+    if (!on && !(await confirmDialog({
+      title: t('kiosks.presence.offTitle'), message: t('kiosks.presence.offWarning'), confirmLabel: t('kiosks.presence.offConfirm'), danger: true,
+    }))) return
+    toggleModeMut.mutate({ id: k.id, presenceCheck: on })
+  }
+
+  // ── Pointages hors ligne à valider ──────────────────────────────────────
+  const offlineQ = useQuery({
+    queryKey: ['attendance', 'offline-punches'],
+    queryFn: async () => (await api.get('/attendance/qr/offline-punches')).data.data as OfflinePunchRow[],
+  })
+  const reviewMut = useMutation({
+    mutationFn: async (p: { id: string; decision: 'validate' | 'reject' }) => api.post(`/attendance/qr/offline-punches/${p.id}/${p.decision}`),
+    onSuccess: (_d, p) => {
+      onFlash(true, t(p.decision === 'validate' ? 'offlineReview.validated' : 'offlineReview.rejected'))
+      void qc.invalidateQueries({ queryKey: ['attendance', 'offline-punches'] })
+      void qc.invalidateQueries({ queryKey: ['attendance'] })
+    },
+    onError: (e) => onFlash(false, errorMessage(e, t('offlineReview.error'))),
   })
 
   const geoMut = useMutation({
@@ -300,6 +336,24 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
               <input type="checkbox" checked={form.modeBadge} onChange={(e) => setForm((f) => ({ ...f, modeBadge: e.target.checked }))} />
               {t('kiosks.form.modeBadge')}
             </label>
+            {form.modePhone && (
+              <div className="space-y-1">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={form.presenceCheck} onChange={(e) => setForm((f) => ({ ...f, presenceCheck: e.target.checked }))} />
+                  {t('kiosks.presence.label')}
+                </label>
+                {!form.presenceCheck && (
+                  <p className="flex items-start gap-1.5 rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-800" data-testid="presence-off-warning">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {t('kiosks.presence.offWarning')}
+                  </p>
+                )}
+              </div>
+            )}
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.photoEnabled} onChange={(e) => setForm((f) => ({ ...f, photoEnabled: e.target.checked }))} />
+              {t('kiosks.photo.label')} <span className="text-xs text-emerald-700">{t('kiosks.photo.recommended')}</span>
+            </label>
+            {form.photoEnabled && <p className="text-xs text-muted-foreground">{t('kiosks.photo.help')}</p>}
             {form.modePhone && <GeofenceFields value={geo} onChange={setGeo} onError={(m) => onFlash(false, m)} />}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setShowForm(false)} className="rounded-lg border border-border px-3 py-1.5 text-sm">{t('kiosks.form.cancel')}</button>
@@ -336,6 +390,7 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
                 <tr>
                   <th className="px-3 py-2">{t('kiosks.cols.name')}</th>
                   <th className="px-3 py-2">{t('kiosks.cols.modes')}</th>
+                  <th className="px-3 py-2">{t('kiosks.cols.options')}</th>
                   <th className="px-3 py-2">{t('kiosks.cols.lastSeen')}</th>
                   <th className="px-3 py-2">{t('kiosks.cols.status')}</th>
                   <th className="px-3 py-2" />
@@ -358,7 +413,31 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
                           onChange={(e) => toggleModeMut.mutate({ id: k.id, modeBadge: e.target.checked })} />{t('kiosks.modeB')}
                       </label>
                     </td>
-                    <td className="px-3 py-2 text-xs text-muted-foreground">{k.last_seen_at ? formatDate(k.last_seen_at) : t('kiosks.never')}</td>
+                    <td className="px-3 py-2">
+                      {k.mode_phone && (
+                        <label className="mr-3 inline-flex items-center gap-1 text-xs" title={t('kiosks.presence.help')}>
+                          <input type="checkbox" checked={k.presence_check !== false} disabled={!!k.revoked_at || toggleModeMut.isPending}
+                            onChange={(e) => { void setPresence(k, e.target.checked) }} />{t('kiosks.presence.short')}
+                        </label>
+                      )}
+                      <label className="inline-flex items-center gap-1 text-xs">
+                        <input type="checkbox" checked={k.photo_enabled === true} disabled={!!k.revoked_at || toggleModeMut.isPending}
+                          onChange={(e) => toggleModeMut.mutate({ id: k.id, photoEnabled: e.target.checked })} /><Camera className="h-3 w-3" />{t('kiosks.photo.short')}
+                      </label>
+                      {k.mode_phone && k.presence_check === false && (
+                        <p className="mt-1 flex items-center gap-1 text-[11px] text-amber-700"><AlertTriangle className="h-3 w-3" />{t('kiosks.presence.offShort')}</p>
+                      )}
+                    </td>
+                    <td className={`px-3 py-2 text-xs ${!k.revoked_at && k.offline_alert ? 'font-medium text-destructive' : 'text-muted-foreground'}`} data-testid={`kiosk-supervision-${k.id}`}>
+                      {k.revoked_at ? '—' : k.online
+                        ? <span className="text-emerald-700">{t('kiosks.supervision.online')}</span>
+                        : k.last_seen_at
+                          ? <span className="inline-flex items-center gap-1"><WifiOff className="h-3 w-3" />{t('kiosks.supervision.offlineSince', { date: formatDate(k.offline_since ?? k.last_seen_at) })}</span>
+                          : t('kiosks.never')}
+                      <span className="block text-[11px] text-muted-foreground">
+                        {t('kiosks.supervision.lastPunch', { date: k.last_punch_at ? formatDate(k.last_punch_at) : t('kiosks.supervision.none') })}
+                      </span>
+                    </td>
                     <td className="px-3 py-2 text-xs">{k.revoked_at ? t('kiosks.statusRevoked') : t('kiosks.statusActive')}</td>
                     <td className="px-3 py-2 text-right">
                       {!k.revoked_at && (
@@ -371,6 +450,50 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
                           <button type="button" title={t('kiosks.revoke')} onClick={() => { void (async () => {
                             if (await confirmDialog({ title: t('kiosks.revoke'), message: t('kiosks.confirmRevoke'), confirmLabel: t('kiosks.revoke'), danger: true })) revokeMut.mutate(k.id)
                           })() }} className="rounded border border-border p-1.5 text-destructive"><ShieldOff className="h-3.5 w-3.5" /></button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* ── Pointages hors ligne à valider ── */}
+      <section className="space-y-3" data-testid="offline-review">
+        <h2 className="text-sm font-semibold">{t('offlineReview.title')}</h2>
+        <p className="text-xs text-muted-foreground">{t('offlineReview.help')}</p>
+        {offlineQ.isError && <p className="text-sm text-destructive">{t('offlineReview.loadError')}</p>}
+        {offlineQ.data && offlineQ.data.length === 0 && <p className="text-sm text-muted-foreground">{t('offlineReview.empty')}</p>}
+        {offlineQ.data && offlineQ.data.length > 0 && (
+          <div className="overflow-x-auto rounded-xl border border-border">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2">{t('offlineReview.cols.employee')}</th>
+                  <th className="px-3 py-2">{t('offlineReview.cols.at')}</th>
+                  <th className="px-3 py-2">{t('offlineReview.cols.direction')}</th>
+                  <th className="px-3 py-2">{t('offlineReview.cols.kiosk')}</th>
+                  <th className="px-3 py-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {offlineQ.data.map((p) => (
+                  <tr key={p.id} className="border-t border-border">
+                    <td className="px-3 py-2">{p.first_name} {p.last_name}{p.employee_number ? <span className="ml-1 text-xs text-muted-foreground">({p.employee_number})</span> : null}</td>
+                    <td className="px-3 py-2 text-xs">{formatDate(p.punched_at)}</td>
+                    <td className="px-3 py-2 text-xs">{t(p.direction === 'out' ? 'offlineReview.out' : 'offlineReview.in')}</td>
+                    <td className="px-3 py-2 text-xs text-muted-foreground">{p.kiosk_name ?? '—'}</td>
+                    <td className="px-3 py-2 text-right">
+                      {canReview && (
+                        <div className="inline-flex gap-2">
+                          <button type="button" disabled={reviewMut.isPending} onClick={() => reviewMut.mutate({ id: p.id, decision: 'validate' })}
+                            className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs"><Check className="h-3.5 w-3.5" />{t('offlineReview.validate')}</button>
+                          <button type="button" disabled={reviewMut.isPending} onClick={() => { void (async () => {
+                            if (await confirmDialog({ title: t('offlineReview.reject'), message: t('offlineReview.confirmReject'), confirmLabel: t('offlineReview.reject'), danger: true })) reviewMut.mutate({ id: p.id, decision: 'reject' })
+                          })() }} className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-xs text-destructive"><X className="h-3.5 w-3.5" />{t('offlineReview.reject')}</button>
                         </div>
                       )}
                     </td>

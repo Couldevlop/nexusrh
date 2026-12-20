@@ -5,25 +5,34 @@
  * (`/borne#pair=…`, jamais transmis au serveur web), puis gardé en
  * localStorage et présenté en en-tête.
  *
- *  - Mode A : QR tournant à scanner avec le téléphone (rafraîchi à chaque
- *    fenêtre de 30 s, l'horloge de la tablette n'intervient pas).
+ *  - Mode A : QR tournant à scanner avec le téléphone. Si la borne valide la
+ *    présence (défaut), le téléphone reçoit ensuite un code de 6 chiffres (ou
+ *    un petit QR « NXP… ») que la borne lit — caméra, douchette ou pavé.
  *  - Mode B : badge personnel lu par la caméra (`BarcodeDetector`, si le
  *    navigateur le propose) ou par une douchette USB/Bluetooth, qui « tape »
  *    le code puis Entrée dans un champ toujours focalisé.
  *
- * Retour grand et lisible, minimum de données personnelles (prénom + initiale),
- * puis retour à l'accueil après quelques secondes.
+ * Fiabilité : signal de vie chaque minute (heure du serveur, réglages), file
+ * des badges lus pendant une coupure, rejouée au retour ; reprise automatique
+ * après une panne ; écran maintenu allumé ; jamais de plantage si la caméra
+ * est refusée. Retour grand et lisible, puis retour à l'accueil.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CheckCircle2, LogIn, LogOut, XCircle, Clock, Camera, CameraOff, QrCode } from 'lucide-react'
+import { CheckCircle2, LogIn, LogOut, XCircle, Clock, Camera, CameraOff, QrCode, WifiOff, Delete } from 'lucide-react'
 import {
   abidjanTime, apiErrorCode, apiStatus, clearKioskToken, kioskApi, kioskHeaders, pairingTokenFromHash,
   readKioskToken, storeKioskToken, svgDataUrl,
 } from '@/lib/attendance-qr'
+import {
+  capturePhoto, classifyError, clockOffset, enqueueScan, keepScreenOn, newScanId, presenceCodeOf, readQueue,
+  removeQueued,
+} from '@/lib/kiosk-runtime'
 
+interface KioskSettings { id: string; name: string; modePhone: boolean; modeBadge: boolean; presenceCheck: boolean; photoEnabled: boolean }
 interface KioskSession {
-  kiosk: { id: string; name: string; modePhone: boolean; modeBadge: boolean }
+  kiosk: KioskSettings
+  serverTime?: string
   tenant: { name: string; primaryColor: string | null; logoUrl: string | null }
 }
 
@@ -32,7 +41,10 @@ type ScreenError = 'unpaired' | 'moduleDisabled' | 'offline' | 'network'
 type Feedback =
   | { kind: 'in' | 'out'; name: string; time: string }
   | { kind: 'duplicate'; name: string; time: string }
-  | { kind: 'unknown' | 'wrongSite' | 'error' | 'locked' }
+  | { kind: 'queued'; time: string }
+  | { kind: 'unknown' | 'wrongSite' | 'error' | 'locked' | 'codeInvalid' | 'codeStale' | 'tooManyAttempts' }
+
+interface PunchData { status: 'punched' | 'duplicate'; direction: string; at: string; displayName: string }
 
 /** API `BarcodeDetector` (Shape Detection) — absente de la bibliothèque DOM de TypeScript. */
 interface DetectedBarcode { rawValue: string }
@@ -46,21 +58,31 @@ function barcodeDetectorCtor(): BarcodeDetectorCtor | null {
 
 const FEEDBACK_MS = 4_000
 const SAME_CODE_DEBOUNCE_MS = 5_000
+/** Signal de vie (le serveur trace les coupures à partir de ces signaux). */
+export const HEARTBEAT_MS = 60_000
+/** Reprise après une panne : nouvel essai à ce rythme. */
+export const RETRY_MS = 15_000
 
 export default function KioskPage() {
   const { t } = useTranslation('attendance')
   const [token, setToken] = useState<string | null>(null)
   const [session, setSession] = useState<KioskSession | null>(null)
   const [screenError, setScreenError] = useState<ScreenError | null>(null)
+  const [online, setOnline] = useState(true)
+  const [pending, setPending] = useState(() => readQueue().length)
   const [qr, setQr] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [code, setCode] = useState('')
+  const [keypad, setKeypad] = useState('')
   const [cameraOn, setCameraOn] = useState(false)
   const [cameraError, setCameraError] = useState(false)
   const [now, setNow] = useState(() => new Date())
   const inputRef = useRef<HTMLInputElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const photoVideoRef = useRef<HTMLVideoElement>(null)
   const busyRef = useRef(false)
+  const flushingRef = useRef(false)
+  const offsetRef = useRef(0)
   const lastCodeRef = useRef<{ code: string; at: number } | null>(null)
 
   // ── Appairage : fragment → localStorage, puis on efface le fragment ──────
@@ -80,6 +102,9 @@ export default function KioskPage() {
     return () => clearInterval(id)
   }, [])
 
+  // Écran toujours allumé (Wake Lock, redemandé au retour au premier plan).
+  useEffect(() => keepScreenOn(), [])
+
   const handleAuthError = useCallback((err: unknown) => {
     const status = apiStatus(err)
     if (status === 401) { clearKioskToken(); setToken(null); setSession(null); setScreenError('unpaired') }
@@ -88,23 +113,81 @@ export default function KioskPage() {
     else setScreenError('network')
   }, [])
 
-  // ── Session de la borne ─────────────────────────────────────────────────
+  // ── Rejeu de la file hors ligne : du plus ancien au plus récent ─────────
+  const flushQueue = useCallback(async () => {
+    if (!token || flushingRef.current) return
+    flushingRef.current = true
+    try {
+      for (const item of readQueue()) {
+        try {
+          await kioskApi.post('/public/attendance-kiosk/scan', item, { headers: kioskHeaders(token) })
+          removeQueued(item.scanId)
+        } catch (err) {
+          const outcome = classifyError(err)
+          // Refus définitif (déjà rejeté, hors coupure, trop ancien…) : retiré
+          // de la file pour ne pas tourner en boucle ; la RH le saisira.
+          if (outcome === 'refused') { removeQueued(item.scanId); continue }
+          if (outcome === 'auth') handleAuthError(err)
+          break
+        }
+      }
+    } finally {
+      flushingRef.current = false
+      setPending(readQueue().length)
+    }
+  }, [token, handleAuthError])
+
+  // ── Session de la borne, reprise automatique ────────────────────────────
   useEffect(() => {
     if (!token) return undefined
     let cancelled = false
+    let retry: ReturnType<typeof setTimeout> | undefined
     const load = async () => {
+      const sent = Date.now()
       try {
         const res = await kioskApi.get<{ data: KioskSession }>('/public/attendance-kiosk/session', { headers: kioskHeaders(token) })
-        if (!cancelled) { setSession(res.data.data); setScreenError(null) }
+        if (cancelled) return
+        if (res.data.data.serverTime) offsetRef.current = clockOffset(res.data.data.serverTime, sent, Date.now())
+        setSession(res.data.data); setScreenError(null); setOnline(true)
+        void flushQueue()
       } catch (err) {
-        if (!cancelled) handleAuthError(err)
+        if (cancelled) return
+        handleAuthError(err)
+        // Panne réseau, tenant suspendu, module coupé : on réessaie tout seul.
+        if (apiStatus(err) !== 401) retry = setTimeout(() => { void load() }, RETRY_MS)
       }
     }
     void load()
-    // Revérifie régulièrement : une borne révoquée ou un module coupé s'affiche.
-    const id = setInterval(() => { void load() }, 5 * 60_000)
+    return () => { cancelled = true; if (retry) clearTimeout(retry) }
+  }, [token, handleAuthError, flushQueue])
+
+  // ── Signal de vie : heure du serveur, réglages, rejeu de la file ────────
+  const hasSession = session !== null
+  useEffect(() => {
+    if (!token || !hasSession) return undefined
+    let cancelled = false
+    const beat = async () => {
+      const sent = Date.now()
+      try {
+        const res = await kioskApi.post<{ data: { serverTime: string; kiosk: KioskSettings } }>(
+          '/public/attendance-kiosk/heartbeat', {}, { headers: kioskHeaders(token) },
+        )
+        if (cancelled) return
+        offsetRef.current = clockOffset(res.data.data.serverTime, sent, Date.now())
+        setSession((s) => (s ? { ...s, kiosk: res.data.data.kiosk } : s))
+        setOnline(true)
+        void flushQueue()
+      } catch (err) {
+        if (cancelled) return
+        const outcome = classifyError(err)
+        if (outcome === 'auth') handleAuthError(err)
+        else if (outcome === 'network') setOnline(false)
+      }
+    }
+    // Hors ligne : on sonde plus souvent pour reprendre vite.
+    const id = setInterval(() => { void beat() }, online ? HEARTBEAT_MS : RETRY_MS)
     return () => { cancelled = true; clearInterval(id) }
-  }, [token, handleAuthError])
+  }, [token, hasSession, online, handleAuthError, flushQueue])
 
   // ── Mode A : QR tournant ────────────────────────────────────────────────
   useEffect(() => {
@@ -116,13 +199,17 @@ export default function KioskPage() {
         const res = await kioskApi.get<{ data: { svg: string; refreshInMs: number } }>('/public/attendance-kiosk/qr', { headers: kioskHeaders(token) })
         if (cancelled) return
         setQr(res.data.data.svg)
+        setOnline(true)
         timer = setTimeout(() => { void refresh() }, Math.max(1_000, res.data.data.refreshInMs + 250))
       } catch (err) {
         if (cancelled) return
         setQr(null)
-        const status = apiStatus(err)
-        if (status === 401 || status === 403 || status === 503) handleAuthError(err)
-        else timer = setTimeout(() => { void refresh() }, 5_000)
+        const outcome = classifyError(err)
+        if (outcome === 'auth') handleAuthError(err)
+        else {
+          if (outcome === 'network') setOnline(false)
+          timer = setTimeout(() => { void refresh() }, 5_000)
+        }
       }
     }
     void refresh()
@@ -136,10 +223,67 @@ export default function KioskPage() {
     return () => clearTimeout(id)
   }, [feedback])
 
-  // ── Mode B : lecture d'un badge ─────────────────────────────────────────
-  // Un seul scan traité à la fois (la caméra détecte plusieurs images par seconde).
+  // ── Photo de contrôle : caméra frontale ouverte tant que l'option est active ──
+  const photoEnabled = session?.kiosk.photoEnabled === true
+  useEffect(() => {
+    if (!photoEnabled || cameraOn || !navigator.mediaDevices?.getUserMedia) return undefined
+    let stream: MediaStream | null = null
+    let cancelled = false
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 640 } }, audio: false })
+      .then(async (s) => {
+        if (cancelled) { s.getTracks().forEach((tr) => tr.stop()); return }
+        stream = s
+        const v = photoVideoRef.current
+        if (v) { v.srcObject = s; await v.play().catch(() => undefined) }
+      })
+      // Caméra refusée ou absente : les pointages passent, marqués « sans photo ».
+      .catch(() => undefined)
+    return () => { cancelled = true; stream?.getTracks().forEach((tr) => tr.stop()) }
+  }, [photoEnabled, cameraOn])
+
+  const takePhoto = useCallback((): string | undefined => {
+    if (!photoEnabled) return undefined
+    return capturePhoto(cameraOn ? videoRef.current : photoVideoRef.current) ?? undefined
+  }, [photoEnabled, cameraOn])
+
+  const showPunch = useCallback((d: PunchData) => {
+    const time = abidjanTime(d.at)
+    if (d.status === 'duplicate') setFeedback({ kind: 'duplicate', name: d.displayName, time })
+    else setFeedback({ kind: d.direction === 'out' ? 'out' : 'in', name: d.displayName, time })
+  }, [])
+
+  // ── Code de présence (mode A) ───────────────────────────────────────────
   const releaseBusy = useCallback(() => { busyRef.current = false }, [])
-  const submitBadge = useCallback(async (raw: string) => {
+  const submitPresence = useCallback(async (presence: string) => {
+    if (!token || busyRef.current) return
+    busyRef.current = true
+    try {
+      const photo = takePhoto()
+      const res = await kioskApi.post<{ data: PunchData }>(
+        '/public/attendance-kiosk/presence', { code: presence, ...(photo ? { photo } : {}) }, { headers: kioskHeaders(token) },
+      )
+      showPunch(res.data.data)
+    } catch (err) {
+      const status = apiStatus(err)
+      const errCode = apiErrorCode(err)
+      if (errCode === 'too_many_attempts') setFeedback({ kind: 'tooManyAttempts' })
+      else if (errCode === 'presence_stale') setFeedback({ kind: 'codeStale' })
+      else if (errCode === 'wrong_site') setFeedback({ kind: 'wrongSite' })
+      else if (status === 404) setFeedback({ kind: 'codeInvalid' })
+      else if (status === 402) setFeedback({ kind: 'locked' })
+      else {
+        const outcome = classifyError(err)
+        if (outcome === 'auth') handleAuthError(err)
+        else { if (outcome === 'network') setOnline(false); setFeedback({ kind: 'error' }) }
+      }
+    } finally {
+      releaseBusy()
+    }
+  }, [token, takePhoto, showPunch, handleAuthError, releaseBusy])
+
+  // ── Mode B : lecture d'un badge (ou d'un code de présence) ──────────────
+  // Un seul scan traité à la fois (la caméra détecte plusieurs images par seconde).
+  const submitScan = useCallback(async (raw: string) => {
     const value = raw.trim()
     if (!token || !value || busyRef.current) return
     // Une caméra détecte le même code sur plusieurs images, une douchette peut
@@ -147,36 +291,45 @@ export default function KioskPage() {
     const last = lastCodeRef.current
     if (last && last.code === value && Date.now() - last.at < SAME_CODE_DEBOUNCE_MS) return
     lastCodeRef.current = { code: value, at: Date.now() }
+    const presence = presenceCodeOf(value)
+    if (presence) { await submitPresence(presence); return }
     busyRef.current = true
+    const scanId = newScanId()
+    const scannedAt = new Date(Date.now() + offsetRef.current).toISOString()
     try {
-      const res = await kioskApi.post<{ data: { status: 'punched' | 'duplicate'; direction: string; at: string; displayName: string } }>(
-        '/public/attendance-kiosk/scan', { code: value }, { headers: kioskHeaders(token) },
+      const photo = takePhoto()
+      const res = await kioskApi.post<{ data: PunchData }>(
+        '/public/attendance-kiosk/scan', { code: value, scanId, ...(photo ? { photo } : {}) }, { headers: kioskHeaders(token) },
       )
-      const d = res.data.data
-      const time = abidjanTime(d.at)
-      if (d.status === 'duplicate') setFeedback({ kind: 'duplicate', name: d.displayName, time })
-      else setFeedback({ kind: d.direction === 'out' ? 'out' : 'in', name: d.displayName, time })
+      showPunch(res.data.data)
     } catch (err) {
       const status = apiStatus(err)
-      if (status === 404) setFeedback({ kind: 'unknown' })
+      const outcome = classifyError(err)
+      if (outcome === 'network') {
+        // Coupure : le scan est gardé (heure corrigée du décalage serveur) et rejoué au retour.
+        setPending(enqueueScan({ scanId, code: value, scannedAt }))
+        setOnline(false)
+        setFeedback({ kind: 'queued', time: abidjanTime(scannedAt) })
+      } else if (status === 404) setFeedback({ kind: 'unknown' })
       else if (apiErrorCode(err) === 'wrong_site') setFeedback({ kind: 'wrongSite' })
       else if (status === 402) setFeedback({ kind: 'locked' })
-      else if (status === 401 || status === 503 || (status === 403 && apiErrorCode(err) !== 'wrong_site')) handleAuthError(err)
+      else if (outcome === 'auth') handleAuthError(err)
       else setFeedback({ kind: 'error' })
     } finally {
       releaseBusy()
     }
-  }, [token, handleAuthError, releaseBusy])
+  }, [token, takePhoto, showPunch, submitPresence, handleAuthError, releaseBusy])
 
   // Le champ douchette garde le focus en permanence.
+  const scanFieldShown = session?.kiosk.modeBadge === true || (session?.kiosk.modePhone === true && session.kiosk.presenceCheck)
   useEffect(() => {
-    if (!session?.kiosk.modeBadge) return undefined
+    if (!scanFieldShown) return undefined
     const id = setInterval(() => {
       if (document.activeElement !== inputRef.current) inputRef.current?.focus()
     }, 1_000)
     inputRef.current?.focus()
     return () => clearInterval(id)
-  }, [session?.kiosk.modeBadge])
+  }, [scanFieldShown])
 
   // Caméra de la borne + BarcodeDetector.
   useEffect(() => {
@@ -198,7 +351,7 @@ export default function KioskPage() {
         timer = setInterval(() => {
           if (busyRef.current || video.readyState < 2) return
           detector.detect(video)
-            .then((codes) => { const v = codes[0]?.rawValue; if (v) void submitBadge(v) })
+            .then((codes) => { const v = codes[0]?.rawValue; if (v) void submitScan(v) })
             .catch(() => undefined)
         }, 350)
       } catch {
@@ -211,7 +364,7 @@ export default function KioskPage() {
       if (timer) clearInterval(timer)
       stream?.getTracks().forEach((tr) => tr.stop())
     }
-  }, [cameraOn, submitBadge])
+  }, [cameraOn, submitScan])
 
   const canUseCamera = barcodeDetectorCtor() !== null
 
@@ -221,13 +374,21 @@ export default function KioskPage() {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-950 p-8 text-center text-white">
         <QrCode className="h-16 w-16 opacity-60" />
-        <h1 className="text-3xl font-bold">{t(`kiosk.screen.${key}.title`)}</h1>
-        <p className="max-w-xl text-lg text-white/70">{t(`kiosk.screen.${key}.body`)}</p>
+        <h1 className="text-4xl font-bold">{t(`kiosk.screen.${key}.title`)}</h1>
+        <p className="max-w-xl text-xl text-white/70">{t(`kiosk.screen.${key}.body`)}</p>
+        {key === 'network' && <p className="text-base text-white/50">{t('kiosk.retrying')}</p>}
       </div>
     )
   }
 
   const accent = session.tenant.primaryColor ?? '#E85D04'
+  const presenceMode = session.kiosk.modePhone && session.kiosk.presenceCheck
+  const pressKey = (k: string) => {
+    if (k === 'del') { setKeypad((v) => v.slice(0, -1)); return }
+    const next = (keypad + k).slice(0, 6)
+    setKeypad(next)
+    if (next.length === 6) { setKeypad(''); void submitPresence(next) }
+  }
 
   return (
     <div className="relative flex min-h-screen flex-col bg-slate-950 text-white">
@@ -235,56 +396,92 @@ export default function KioskPage() {
         <div className="flex items-center gap-3">
           {session.tenant.logoUrl && <img src={session.tenant.logoUrl} alt="" className="h-10 w-auto rounded bg-white p-1" />}
           <div>
-            <p className="text-xl font-semibold">{session.tenant.name}</p>
-            <p className="text-sm text-white/60">{session.kiosk.name}</p>
+            <p className="text-2xl font-semibold">{session.tenant.name}</p>
+            <p className="text-base text-white/60">{session.kiosk.name}</p>
           </div>
         </div>
-        <p className="flex items-center gap-2 text-3xl font-bold tabular-nums"><Clock className="h-7 w-7" />{abidjanTime(now.toISOString())}</p>
+        <p className="flex items-center gap-2 text-4xl font-bold tabular-nums"><Clock className="h-8 w-8" />{abidjanTime(new Date(now.getTime() + offsetRef.current).toISOString())}</p>
       </header>
+
+      {(!online || pending > 0) && (
+        <div role="status" data-testid="kiosk-offline-banner"
+          className="flex items-center justify-center gap-3 bg-amber-500 px-6 py-3 text-xl font-semibold text-slate-950">
+          <WifiOff className="h-6 w-6" />
+          {online ? t('kiosk.offline.replaying', { count: pending }) : t('kiosk.offline.banner', { count: pending })}
+        </div>
+      )}
 
       <main className="flex flex-1 flex-wrap items-center justify-center gap-12 p-8">
         {session.kiosk.modePhone && (
           <section className="flex flex-col items-center gap-4" aria-label={t('kiosk.modeA.title')}>
-            <h2 className="text-2xl font-semibold">{t('kiosk.modeA.title')}</h2>
+            <h2 className="text-3xl font-semibold">{t('kiosk.modeA.title')}</h2>
             <div className="rounded-2xl bg-white p-4">
-              {qr
-                ? <img src={svgDataUrl(qr)} alt={t('kiosk.modeA.alt')} className="h-80 w-80" data-testid="kiosk-qr" />
-                : <div className="flex h-80 w-80 items-center justify-center text-slate-500">{t('kiosk.modeA.loading')}</div>}
+              {!online
+                ? <div className="flex h-80 w-80 items-center justify-center p-6 text-center text-lg text-slate-700" data-testid="kiosk-modeA-offline">{t('kiosk.offline.modeA')}</div>
+                : qr
+                  ? <img src={svgDataUrl(qr)} alt={t('kiosk.modeA.alt')} className="h-80 w-80" data-testid="kiosk-qr" />
+                  : <div className="flex h-80 w-80 items-center justify-center text-slate-500">{t('kiosk.modeA.loading')}</div>}
             </div>
-            <p className="max-w-sm text-center text-white/70">{t('kiosk.modeA.hint')}</p>
+            <p className="max-w-sm text-center text-lg text-white/70">{t(presenceMode ? 'kiosk.modeA.hintPresence' : 'kiosk.modeA.hint')}</p>
+            {presenceMode && online && (
+              <div className="flex flex-col items-center gap-2" aria-label={t('kiosk.keypad.label')}>
+                <p className="h-10 font-mono text-3xl tracking-[0.4em]" data-testid="kiosk-keypad-value">{keypad.padEnd(6, '·')}</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0'].map((k) => (
+                    <button key={k} type="button" onClick={() => pressKey(k)}
+                      aria-label={k === 'del' ? t('kiosk.keypad.delete') : k}
+                      className="h-14 w-20 rounded-xl bg-white/10 text-2xl font-bold active:bg-white/30">
+                      {k === 'del' ? <Delete className="mx-auto h-6 w-6" /> : k}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
         )}
 
         {session.kiosk.modeBadge && (
           <section className="flex flex-col items-center gap-4" aria-label={t('kiosk.modeB.title')}>
-            <h2 className="text-2xl font-semibold">{t('kiosk.modeB.title')}</h2>
+            <h2 className="text-3xl font-semibold">{t('kiosk.modeB.title')}</h2>
             {cameraOn
               ? <video ref={videoRef} muted playsInline className="h-80 w-80 rounded-2xl bg-black object-cover" />
-              : <div className="flex h-80 w-80 items-center justify-center rounded-2xl border-2 border-dashed border-white/30 p-6 text-center text-white/70">{t('kiosk.modeB.hint')}</div>}
+              : <div className="flex h-80 w-80 items-center justify-center rounded-2xl border-2 border-dashed border-white/30 p-6 text-center text-lg text-white/70">{t('kiosk.modeB.hint')}</div>}
             {canUseCamera && (
               <button type="button" onClick={() => { setCameraError(false); setCameraOn((v) => !v) }}
-                className="inline-flex items-center gap-2 rounded-lg border border-white/30 px-4 py-2 text-sm hover:bg-white/10">
-                {cameraOn ? <CameraOff className="h-4 w-4" /> : <Camera className="h-4 w-4" />}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/30 px-4 py-2 text-base hover:bg-white/10">
+                {cameraOn ? <CameraOff className="h-5 w-5" /> : <Camera className="h-5 w-5" />}
                 {cameraOn ? t('kiosk.modeB.cameraOff') : t('kiosk.modeB.cameraOn')}
               </button>
             )}
-            {cameraError && <p className="text-sm text-amber-300">{t('kiosk.modeB.cameraError')}</p>}
-            {/* Douchette : champ toujours focalisé, le lecteur tape le code puis Entrée. */}
-            <input
-              ref={inputRef}
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') { e.preventDefault(); const v = code; setCode(''); void submitBadge(v) }
-              }}
-              aria-label={t('kiosk.modeB.inputLabel')}
-              autoComplete="off" autoCorrect="off" autoCapitalize="characters" spellCheck={false}
-              className="w-80 rounded-lg border border-white/20 bg-white/5 px-3 py-2 text-center text-sm tracking-widest text-white/80 outline-none focus:border-white/50"
-              placeholder={t('kiosk.modeB.inputPlaceholder')}
-            />
+            {cameraError && <p className="text-base text-amber-300">{t('kiosk.modeB.cameraError')}</p>}
           </section>
         )}
       </main>
+
+      {scanFieldShown && (
+        // Douchette : champ toujours focalisé, le lecteur tape le code puis Entrée.
+        // `inputMode="none"` : pas de clavier virtuel qui masquerait l'écran.
+        <div className="flex justify-center pb-4">
+          <input
+            ref={inputRef}
+            value={code}
+            inputMode="none"
+            onChange={(e) => setCode(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') { e.preventDefault(); const v = code; setCode(''); void submitScan(v) }
+            }}
+            aria-label={t('kiosk.modeB.inputLabel')}
+            autoComplete="off" autoCorrect="off" autoCapitalize="characters" spellCheck={false}
+            className="w-80 rounded-lg border border-white/20 bg-white/5 px-3 py-2 text-center text-sm tracking-widest text-white/80 outline-none focus:border-white/50"
+            placeholder={t('kiosk.modeB.inputPlaceholder')}
+          />
+        </div>
+      )}
+
+      {photoEnabled && (
+        <p className="px-8 pb-4 text-center text-base text-white/60" data-testid="kiosk-photo-notice">{t('kiosk.photoNotice')}</p>
+      )}
+      {photoEnabled && !cameraOn && <video ref={photoVideoRef} muted playsInline className="hidden" aria-hidden="true" />}
 
       {feedback && <FeedbackOverlay feedback={feedback} />}
     </div>
@@ -293,16 +490,16 @@ export default function KioskPage() {
 
 function FeedbackOverlay({ feedback }: { feedback: Feedback }) {
   const { t } = useTranslation('attendance')
-  const ok = feedback.kind === 'in' || feedback.kind === 'out' || feedback.kind === 'duplicate'
+  const ok = feedback.kind === 'in' || feedback.kind === 'out' || feedback.kind === 'duplicate' || feedback.kind === 'queued'
   const bg = feedback.kind === 'in' ? 'bg-emerald-600' : feedback.kind === 'out' ? 'bg-sky-700'
-    : feedback.kind === 'duplicate' ? 'bg-amber-600' : 'bg-rose-700'
+    : feedback.kind === 'duplicate' || feedback.kind === 'queued' ? 'bg-amber-600' : 'bg-rose-700'
   const Icon = feedback.kind === 'in' ? LogIn : feedback.kind === 'out' ? LogOut : ok ? CheckCircle2 : XCircle
   return (
     <div role="status" aria-live="assertive" data-testid="kiosk-feedback"
       className={`absolute inset-0 flex flex-col items-center justify-center gap-6 ${bg} p-8 text-center text-white`}>
-      <Icon className="h-28 w-28" />
-      {'name' in feedback && <p className="text-5xl font-bold">{feedback.name}</p>}
-      <p className="text-4xl font-semibold">
+      <Icon className="h-32 w-32" />
+      {'name' in feedback && <p className="text-6xl font-bold">{feedback.name}</p>}
+      <p className="text-5xl font-semibold">
         {'time' in feedback ? t(`kiosk.feedback.${feedback.kind}`, { time: feedback.time }) : t(`kiosk.feedback.${feedback.kind}`)}
       </p>
     </div>

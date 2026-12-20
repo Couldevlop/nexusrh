@@ -46,6 +46,13 @@
       "submitting": "Enregistrement…",
       "cancel": "Annuler",
       "error": "Échec de l'enregistrement du pointage."
+    },
+    "photo": {
+      "view": "Photo",
+      "title": "Photo de contrôle",
+      "close": "Fermer",
+      "gone": "indisponible",
+      "retention": "Conservée 30 jours. Consultation enregistrée dans le journal d’audit."
     }
   },
   "days": {
@@ -314,7 +321,10 @@
     "manual": "Correction RH",
     "qr_phone": "QR borne (téléphone)",
     "qr_badge": "Badge QR",
-    "unusualDevice": "Appareil inhabituel"
+    "unusualDevice": "Appareil inhabituel",
+    "offlinePending": "Hors ligne, à valider",
+    "offlineValidated": "Hors ligne, validé",
+    "noPhoto": "Sans photo"
   },
   "kiosk": {
     "screen": {
@@ -343,7 +353,8 @@
       "title": "Scannez avec votre téléphone",
       "alt": "QR code de pointage",
       "loading": "Chargement du QR…",
-      "hint": "Ouvrez l’appareil photo de votre téléphone, visez le QR et connectez-vous si besoin. Le code change toutes les 30 secondes."
+      "hint": "Ouvrez l’appareil photo de votre téléphone, visez le QR et connectez-vous si besoin. Le code change toutes les 30 secondes.",
+      "hintPresence": "Scannez avec votre téléphone, puis présentez le code affiché (caméra, lecteur ou pavé)."
     },
     "modeB": {
       "title": "Présentez votre badge",
@@ -361,7 +372,22 @@
       "unknown": "Badge inconnu ou révoqué",
       "wrongSite": "Cette borne n’est pas celle de votre site",
       "locked": "Pointage momentanément indisponible",
-      "error": "Erreur, réessayez"
+      "error": "Erreur, réessayez",
+      "queued": "Pointage enregistré hors ligne à {{time}}, envoyé au retour du réseau",
+      "codeInvalid": "Code inconnu ou expiré",
+      "codeStale": "Code périmé : rescannez le QR",
+      "tooManyAttempts": "Trop d’essais : patientez 30 secondes"
+    },
+    "retrying": "Nouvel essai automatique dans quelques secondes…",
+    "photoNotice": "Une photo est prise à chaque pointage, conservée 30 jours, consultable par la RH.",
+    "offline": {
+      "banner": "Hors ligne — {{count}} pointage(s) en attente",
+      "replaying": "Connexion rétablie — envoi de {{count}} pointage(s) en attente",
+      "modeA": "Pointage par téléphone indisponible hors ligne. Utilisez votre badge."
+    },
+    "keypad": {
+      "label": "Pavé de saisie du code de présence",
+      "delete": "Effacer"
     }
   },
   "pointer": {
@@ -384,7 +410,13 @@
     "locating": "Vérification de votre position…",
     "notOnSite": "Vous devez être sur place pour pointer.",
     "notOnSiteHint": "Autorisez la localisation dans votre navigateur, rapprochez-vous de la borne, puis rescannez le QR.",
-    "ready": "Pointage à la borne"
+    "ready": "Pointage à la borne",
+    "presenceIn": "Entrée : présentez ce code à la borne",
+    "presenceOut": "Sortie : présentez ce code à la borne",
+    "presenceHint": "Montrez le QR à la caméra de la borne ou tapez le code sur son pavé.",
+    "presenceQrAlt": "QR du code de présence",
+    "presenceCountdown": "Valable encore {{seconds}} s",
+    "presenceExpiring": "Code expiré, rescannez le QR de la borne"
   },
   "kiosks": {
     "title": "Bornes de pointage",
@@ -408,8 +440,9 @@
     "cols": {
       "name": "Borne",
       "modes": "Modes",
-      "lastSeen": "Dernière activité",
-      "status": "Statut"
+      "lastSeen": "Supervision",
+      "status": "Statut",
+      "options": "Contrôles"
     },
     "modeA": "QR affiché",
     "modeB": "Badges",
@@ -443,6 +476,27 @@
       "editTitle": "Géorepérage de « {{name}} »",
       "save": "Enregistrer",
       "saved": "Géorepérage enregistré"
+    },
+    "presence": {
+      "label": "Validation sur la borne (recommandé)",
+      "short": "Validation borne",
+      "help": "Le pointage du mode A n’est créé que lorsque la borne lit le code du téléphone.",
+      "offTitle": "Désactiver la validation sur la borne",
+      "offWarning": "Sans validation sur la borne, un lien transféré par un collègue présent suffit à pointer à distance (le géorepérage seul se contourne).",
+      "offConfirm": "Désactiver",
+      "offShort": "Pointage à distance possible"
+    },
+    "photo": {
+      "label": "Photo de contrôle à chaque pointage",
+      "short": "Photo",
+      "recommended": "(recommandé)",
+      "help": "Image basse résolution prise par la caméra de la borne, conservée 30 jours, visible par la RH. Aucune reconnaissance faciale."
+    },
+    "supervision": {
+      "online": "En ligne",
+      "offlineSince": "Hors ligne depuis {{date}}",
+      "lastPunch": "Dernier pointage : {{date}}",
+      "none": "aucun"
     }
   },
   "badges": {
@@ -477,5 +531,25 @@
       "revoke": "Échec de la révocation du badge",
       "reset": "Échec de la réinitialisation"
     }
+  },
+  "offlineReview": {
+    "title": "Pointages hors ligne à valider",
+    "help": "Pointages lus pendant une coupure réseau d’une borne. Ils comptent dans la journée, mais ne produisent aucune retenue de paie avant validation.",
+    "empty": "Aucun pointage hors ligne en attente.",
+    "loadError": "Impossible de charger les pointages hors ligne.",
+    "cols": {
+      "employee": "Salarié",
+      "at": "Heure de lecture",
+      "direction": "Sens",
+      "kiosk": "Borne"
+    },
+    "in": "Entrée",
+    "out": "Sortie",
+    "validate": "Valider",
+    "reject": "Rejeter",
+    "confirmReject": "Le pointage sera retiré et la journée recalculée. Continuer ?",
+    "validated": "Pointage validé",
+    "rejected": "Pointage rejeté",
+    "error": "Échec de l’opération"
   }
 }

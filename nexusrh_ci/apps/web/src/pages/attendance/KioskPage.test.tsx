@@ -110,7 +110,7 @@ describe('KioskPage — lecture de badge (douchette)', () => {
     expect(fb.textContent).toContain('kiosk.feedback.in|08:02')
     const [url, body, cfg] = postMock.mock.calls[0] as [string, { code: string }, { headers: Record<string, string> }]
     expect(url).toBe('/public/attendance-kiosk/scan')
-    expect(body).toEqual({ code: 'NXBCDF' })
+    expect(body).toEqual({ code: 'NXBCDF', scanId: expect.stringMatching(/^[0-9a-f-]{36}$/) })
     expect(cfg.headers['X-Kiosk-Token']).toBe(TOKEN)
   })
 
@@ -143,5 +143,112 @@ describe('KioskPage — lecture de badge (douchette)', () => {
     await screen.findByTestId('kiosk-feedback')
     await scan('NXBCDF')
     await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('KioskPage — fiabilité', () => {
+  const PRESENCE_SESSION = { ...SESSION, kiosk: { ...SESSION.kiosk, presenceCheck: true, photoEnabled: false } }
+  function sessionGet(session: unknown) {
+    return (url: string) => url === '/public/attendance-kiosk/session'
+      ? Promise.resolve({ data: { data: session } }) : defaultGet(url)
+  }
+  async function scan(code: string) {
+    const input = await screen.findByLabelText('kiosk.modeB.inputLabel')
+    fireEvent.change(input, { target: { value: code } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+  }
+  const networkError = () => Object.assign(new Error('Network Error'), { code: 'ERR_NETWORK' })
+
+  beforeEach(() => { localStorage.setItem(KIOSK_TOKEN_KEY, TOKEN) })
+
+  it('coupure réseau : le badge est mis en file, bannière « Hors ligne — 1 pointage en attente »', async () => {
+    postMock.mockRejectedValue(networkError())
+    render(<KioskPage />)
+    await scan('NXBCDF')
+    expect((await screen.findByTestId('kiosk-feedback')).textContent).toContain('kiosk.feedback.queued')
+    expect(screen.getByTestId('kiosk-offline-banner').textContent).toContain('kiosk.offline.banner')
+    const queue = JSON.parse(localStorage.getItem('nexusrh:kiosk-offline-queue') ?? '[]') as Array<{ code: string; scanId: string; scannedAt: string }>
+    expect(queue).toHaveLength(1)
+    expect(queue[0]).toMatchObject({ code: 'NXBCDF' })
+    expect(queue[0]!.scanId).toMatch(/^[0-9a-f-]{36}$/)
+    // Mode A hors ligne : message clair au lieu du QR.
+    expect(screen.getByTestId('kiosk-modeA-offline').textContent).toBe('kiosk.offline.modeA')
+  })
+
+  it('au retour du réseau, la file est rejouée (même scanId, heure de lecture) puis vidée ; un refus la quitte aussi', async () => {
+    localStorage.setItem('nexusrh:kiosk-offline-queue', JSON.stringify([
+      { scanId: '5c1f0000-0000-4000-8000-000000000001', code: 'NXBAAA', scannedAt: '2026-12-20T07:55:00.000Z' },
+      { scanId: '5c1f0000-0000-4000-8000-000000000002', code: 'NXBBBB', scannedAt: '2026-12-20T07:56:00.000Z' },
+    ]))
+    postMock
+      .mockResolvedValueOnce({ data: { data: { status: 'punched', direction: 'in', at: '2026-12-20T07:55:00.000Z', displayName: 'Awa K.' } } })
+      .mockRejectedValueOnce(httpError(422, 'offline_rejected'))
+    render(<KioskPage />)
+    await waitFor(() => expect(localStorage.getItem('nexusrh:kiosk-offline-queue')).toBe('[]'))
+    const bodies = postMock.mock.calls.map((c) => c[1] as { scanId: string; scannedAt: string })
+    expect(bodies[0]).toMatchObject({ scanId: '5c1f0000-0000-4000-8000-000000000001', scannedAt: '2026-12-20T07:55:00.000Z' })
+    expect(bodies[1]).toMatchObject({ scanId: '5c1f0000-0000-4000-8000-000000000002' })
+  })
+
+  it('rejeu interrompu par une nouvelle panne : le reste de la file est gardé', async () => {
+    localStorage.setItem('nexusrh:kiosk-offline-queue', JSON.stringify([
+      { scanId: '5c1f0000-0000-4000-8000-000000000003', code: 'NXBAAA', scannedAt: '2026-12-20T07:55:00.000Z' },
+    ]))
+    postMock.mockRejectedValue(httpError(502))
+    render(<KioskPage />)
+    await waitFor(() => expect(postMock).toHaveBeenCalled())
+    expect(JSON.parse(localStorage.getItem('nexusrh:kiosk-offline-queue') ?? '[]')).toHaveLength(1)
+  })
+
+  it('code de présence lu par la douchette / caméra (NXP…) → validé par la borne', async () => {
+    getMock.mockImplementation(sessionGet(PRESENCE_SESSION))
+    postMock.mockResolvedValue({ data: { data: { status: 'punched', direction: 'in', at: '2026-12-20T08:02:00.000Z', displayName: 'Awa K.' } } })
+    render(<KioskPage />)
+    await scan('NXP482913')
+    expect((await screen.findByTestId('kiosk-feedback')).textContent).toContain('Awa K.')
+    expect(postMock).toHaveBeenCalledWith('/public/attendance-kiosk/presence', { code: '482913' }, expect.anything())
+  })
+
+  it('pavé numérique : 6 chiffres saisis → envoyés ; code faux → « code inconnu »', async () => {
+    getMock.mockImplementation(sessionGet(PRESENCE_SESSION))
+    postMock.mockRejectedValue(httpError(404, 'presence_code_invalid'))
+    render(<KioskPage />)
+    await screen.findByLabelText('kiosk.keypad.label')
+    for (const d of ['1', '2', '3', '4', '5', '6']) fireEvent.click(screen.getByRole('button', { name: d }))
+    expect((await screen.findByTestId('kiosk-feedback')).textContent).toBe('kiosk.feedback.codeInvalid')
+    expect(postMock).toHaveBeenCalledWith('/public/attendance-kiosk/presence', { code: '123456' }, expect.anything())
+  })
+
+  it('trop de codes faux : « patientez 30 secondes »', async () => {
+    getMock.mockImplementation(sessionGet(PRESENCE_SESSION))
+    postMock.mockRejectedValue(httpError(429, 'too_many_attempts'))
+    render(<KioskPage />)
+    await scan('482913')
+    expect((await screen.findByTestId('kiosk-feedback')).textContent).toBe('kiosk.feedback.tooManyAttempts')
+  })
+
+  it('photo activée : avis affiché ; caméra refusée → le pointage passe quand même (sans photo)', async () => {
+    getMock.mockImplementation(sessionGet({ ...SESSION, kiosk: { ...SESSION.kiosk, presenceCheck: false, photoEnabled: true } }))
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true, value: { getUserMedia: vi.fn(() => Promise.reject(new Error('NotAllowedError'))) },
+    })
+    postMock.mockResolvedValue({ data: { data: { status: 'punched', direction: 'in', at: '2026-12-20T08:02:00.000Z', displayName: 'Awa K.' } } })
+    render(<KioskPage />)
+    expect((await screen.findByTestId('kiosk-photo-notice')).textContent).toBe('kiosk.photoNotice')
+    await scan('NXBCDF')
+    expect((await screen.findByTestId('kiosk-feedback')).textContent).toContain('Awa K.')
+    const body = postMock.mock.calls[0]![1] as Record<string, unknown>
+    expect(body.photo).toBeUndefined()
+  })
+
+  it('panne au démarrage : écran « réseau », puis reprise automatique', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      getMock.mockImplementationOnce(() => Promise.reject(networkError()))
+      render(<KioskPage />)
+      expect(await screen.findByText('kiosk.screen.network.title')).toBeTruthy()
+      await vi.advanceTimersByTimeAsync(16_000)
+      expect(await screen.findByText('SOTRA')).toBeTruthy()
+    } finally { vi.useRealTimers() }
   })
 })

@@ -7,10 +7,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, waitFor, cleanup, fireEvent } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
-const { postMock } = vi.hoisted(() => ({ postMock: vi.fn() }))
-vi.mock('@/lib/api', () => ({ api: { post: postMock } }))
+const { postMock, getMock } = vi.hoisted(() => ({ postMock: vi.fn(), getMock: vi.fn() }))
+vi.mock('@/lib/api', () => ({ api: { post: postMock, get: getMock } }))
 vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (k: string, o?: Record<string, string>) => (o?.time ? `${k}|${o.time}` : k) }),
+  useTranslation: () => ({ t: (k: string, o?: Record<string, string | number>) => (o?.time ? `${k}|${o.time}` : o?.seconds !== undefined ? `${k}|${o.seconds}` : k) }),
 }))
 
 import PointerPage from './PointerPage'
@@ -51,6 +51,7 @@ function mockGeolocation(result: { lat: number; lng: number; accuracy: number } 
 
 beforeEach(() => {
   postMock.mockReset()
+  getMock.mockReset()
   localStorage.clear()
   sessionStorage.clear()
   useAuthStore.setState({ token: 'jwt-salarie' })
@@ -66,7 +67,7 @@ describe('PointerPage', () => {
     expect((await screen.findByTestId('pointer-message')).textContent).toBe('pointer.in|08:02')
     const [url, body] = postMock.mock.calls[0] as [string, Record<string, unknown>]
     expect(url).toBe('/attendance/qr/punch')
-    expect(Object.keys(body).sort()).toEqual(['d', 'k', 't'])
+    expect(Object.keys(body).sort()).toEqual(['d', 'k', 's', 't'])
     expect(body.k).toBe(K)
     expect(body.d).toMatch(/^[A-Za-z0-9_-]{22,64}$/)
     // L'identifiant d'appareil est stable d'un scan à l'autre.
@@ -184,4 +185,43 @@ describe('retour après connexion — liste blanche', () => {
       expect(consumePostLogin()).toBeNull()
     },
   )
+})
+
+describe('PointerPage — validation sur la borne (code de présence)', () => {
+  const PENDING = {
+    data: { data: {
+      status: 'pending', challengeId: 'c1', code: '482913', codeQrSvg: '<svg/>', direction: 'in', kioskName: 'Hall',
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    } },
+  }
+
+  it('affiche le code en grand + son QR + le compte à rebours ; rien n’est pointé côté téléphone', async () => {
+    postMock.mockResolvedValue(PENDING)
+    getMock.mockResolvedValue({ data: { data: { status: 'pending' } } })
+    renderAt(URL_OK)
+    confirmPunch()
+    expect((await screen.findByTestId('presence-code')).textContent).toBe('482913')
+    expect(screen.getByAltText('pointer.presenceQrAlt').getAttribute('src')).toMatch(/^data:image\/svg\+xml/)
+    expect(screen.getByTestId('presence-countdown').textContent).toMatch(/^pointer\.presenceCountdown\|\d+$/)
+    expect(screen.getByText('pointer.presenceIn')).toBeTruthy()
+  })
+
+  it('suit l’issue : la borne valide → « entrée à HH:MM »', async () => {
+    postMock.mockResolvedValue(PENDING)
+    getMock.mockResolvedValueOnce({ data: { data: { status: 'pending' } } })
+      .mockResolvedValue({ data: { data: { status: 'punched', direction: 'in', at: '2026-12-20T08:02:00.000Z' } } })
+    renderAt(URL_OK)
+    confirmPunch()
+    await screen.findByTestId('presence-code')
+    await waitFor(() => expect(screen.getByTestId('pointer-message').textContent).toBe('pointer.in|08:02'), { timeout: 5_000 })
+    expect(getMock).toHaveBeenCalledWith('/attendance/qr/challenge/c1')
+  })
+
+  it('code expiré sans validation → « QR expiré, rescannez »', async () => {
+    postMock.mockResolvedValue(PENDING)
+    getMock.mockResolvedValue({ data: { data: { status: 'expired' } } })
+    renderAt(URL_OK)
+    confirmPunch()
+    await waitFor(() => expect(screen.getByTestId('pointer-message').textContent).toBe('pointer.expired'), { timeout: 5_000 })
+  })
 })

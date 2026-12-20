@@ -9,6 +9,7 @@ import { api, formatDate } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import AttendancePayrollLinkCard from './AttendancePayrollLinkCard'
 import AttendanceKiosksTab from './AttendanceKiosksTab'
+import PunchPhotoButton from './PunchPhotoButton'
 import { useAuthStore } from '@/stores/authStore'
 import { confirmDialog } from '@/components/shared/ConfirmDialog'
 
@@ -46,6 +47,11 @@ interface PunchRow {
   punched_at: string; direction: string; source: string; created_at: string
   /** Badgeuse QR (mode A) : « unusual » = autre appareil que celui de référence. */
   device_status?: string | null
+  /** Photo de contrôle de la borne : « taken » / « missing » (sans photo). */
+  photo_status?: string | null
+  /** Rejoué après une coupure réseau ; `review` = pending | validated. */
+  offline?: boolean | null
+  review?: string | null
 }
 
 interface DayRow {
@@ -495,6 +501,15 @@ export default function AttendancePage() {
                         {p.device_status === 'unusual' && (
                           <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">{t('sources.unusualDevice')}</span>
                         )}
+                        {p.offline && (
+                          <span className={`ml-2 rounded px-1.5 py-0.5 ${p.review === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-muted text-muted-foreground'}`}>
+                            {t(p.review === 'pending' ? 'sources.offlinePending' : 'sources.offlineValidated')}
+                          </span>
+                        )}
+                        {p.photo_status === 'missing' && (
+                          <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-rose-800">{t('sources.noPhoto')}</span>
+                        )}
+                        {p.photo_status === 'taken' && canManageKiosks && <PunchPhotoButton punchId={p.id} />}
                       </td>
                     </tr>
                   ))}

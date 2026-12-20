@@ -46,6 +46,13 @@
       "submitting": "Saving…",
       "cancel": "Cancel",
       "error": "Failed to save the punch."
+    },
+    "photo": {
+      "view": "Photo",
+      "title": "Control photo",
+      "close": "Close",
+      "gone": "unavailable",
+      "retention": "Kept for 30 days. Each view is recorded in the audit log."
     }
   },
   "days": {
@@ -314,7 +321,10 @@
     "manual": "HR correction",
     "qr_phone": "Kiosk QR (phone)",
     "qr_badge": "QR badge",
-    "unusualDevice": "Unusual device"
+    "unusualDevice": "Unusual device",
+    "offlinePending": "Offline, to review",
+    "offlineValidated": "Offline, validated",
+    "noPhoto": "No photo"
   },
   "kiosk": {
     "screen": {
@@ -343,7 +353,8 @@
       "title": "Scan with your phone",
       "alt": "Clock-in QR code",
       "loading": "Loading QR…",
-      "hint": "Open your phone camera, aim at the QR code and sign in if needed. The code changes every 30 seconds."
+      "hint": "Open your phone camera, aim at the QR code and sign in if needed. The code changes every 30 seconds.",
+      "hintPresence": "Scan with your phone, then present the code it shows (camera, reader or keypad)."
     },
     "modeB": {
       "title": "Show your badge",
@@ -361,7 +372,22 @@
       "unknown": "Unknown or revoked badge",
       "wrongSite": "This kiosk is not the one for your site",
       "locked": "Clocking temporarily unavailable",
-      "error": "Error, please try again"
+      "error": "Error, please try again",
+      "queued": "Clock-in saved offline at {{time}}, sent when the network is back",
+      "codeInvalid": "Unknown or expired code",
+      "codeStale": "Outdated code: scan the QR again",
+      "tooManyAttempts": "Too many attempts: wait 30 seconds"
+    },
+    "retrying": "Retrying automatically in a few seconds…",
+    "photoNotice": "A photo is taken at each clock-in, kept for 30 days, viewable by HR.",
+    "offline": {
+      "banner": "Offline — {{count}} clock-in(s) pending",
+      "replaying": "Back online — sending {{count}} pending clock-in(s)",
+      "modeA": "Phone clock-in is unavailable offline. Use your badge."
+    },
+    "keypad": {
+      "label": "Presence code keypad",
+      "delete": "Delete"
     }
   },
   "pointer": {
@@ -384,7 +410,13 @@
     "locating": "Checking your location…",
     "notOnSite": "You must be on site to clock in.",
     "notOnSiteHint": "Allow location access in your browser, move closer to the kiosk, then scan the QR code again.",
-    "ready": "Kiosk clocking"
+    "ready": "Kiosk clocking",
+    "presenceIn": "Clock-in: present this code at the kiosk",
+    "presenceOut": "Clock-out: present this code at the kiosk",
+    "presenceHint": "Show the QR to the kiosk camera or type the code on its keypad.",
+    "presenceQrAlt": "Presence code QR",
+    "presenceCountdown": "Valid for {{seconds}} more s",
+    "presenceExpiring": "Code expired, scan the kiosk QR again"
   },
   "kiosks": {
     "title": "Clocking kiosks",
@@ -408,8 +440,9 @@
     "cols": {
       "name": "Kiosk",
       "modes": "Modes",
-      "lastSeen": "Last activity",
-      "status": "Status"
+      "lastSeen": "Monitoring",
+      "status": "Status",
+      "options": "Controls"
     },
     "modeA": "QR shown",
     "modeB": "Badges",
@@ -443,6 +476,27 @@
       "editTitle": "Geofence of \"{{name}}\"",
       "save": "Save",
       "saved": "Geofence saved"
+    },
+    "presence": {
+      "label": "Kiosk validation (recommended)",
+      "short": "Kiosk validation",
+      "help": "A phone clock-in is only recorded when the kiosk reads the code shown on the phone.",
+      "offTitle": "Disable kiosk validation",
+      "offWarning": "Without kiosk validation, a link forwarded by a colleague on site is enough to clock in remotely (geofencing alone can be bypassed).",
+      "offConfirm": "Disable",
+      "offShort": "Remote clock-in possible"
+    },
+    "photo": {
+      "label": "Control photo at each clock-in",
+      "short": "Photo",
+      "recommended": "(recommended)",
+      "help": "Low-resolution picture taken by the kiosk camera, kept for 30 days, visible to HR. No facial recognition."
+    },
+    "supervision": {
+      "online": "Online",
+      "offlineSince": "Offline since {{date}}",
+      "lastPunch": "Last clock-in: {{date}}",
+      "none": "none"
     }
   },
   "badges": {
@@ -477,5 +531,25 @@
       "revoke": "Failed to revoke the badge",
       "reset": "Failed to reset"
     }
+  },
+  "offlineReview": {
+    "title": "Offline clock-ins to review",
+    "help": "Clock-ins read during a kiosk network outage. They count in the day but produce no payroll deduction until validated.",
+    "empty": "No offline clock-in pending.",
+    "loadError": "Could not load offline clock-ins.",
+    "cols": {
+      "employee": "Employee",
+      "at": "Read at",
+      "direction": "Direction",
+      "kiosk": "Kiosk"
+    },
+    "in": "In",
+    "out": "Out",
+    "validate": "Validate",
+    "reject": "Reject",
+    "confirmReject": "The clock-in will be removed and the day recomputed. Continue?",
+    "validated": "Clock-in validated",
+    "rejected": "Clock-in rejected",
+    "error": "Operation failed"
   }
 }

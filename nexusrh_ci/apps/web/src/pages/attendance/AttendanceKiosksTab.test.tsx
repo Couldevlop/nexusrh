@@ -58,7 +58,7 @@ describe('AttendanceKiosksTab — bornes', () => {
     fireEvent.click(screen.getByText('kiosks.form.submit'))
     const box = await screen.findByTestId('pairing-link')
     expect((box.querySelector('input') as HTMLInputElement).value).toContain('#pair=')
-    expect(postMock).toHaveBeenCalledWith('/attendance/kiosks', { name: 'Hall', legalEntityId: null, modePhone: true, modeBadge: true, geofence: null })
+    expect(postMock).toHaveBeenCalledWith('/attendance/kiosks', { name: 'Hall', legalEntityId: null, modePhone: true, modeBadge: true, presenceCheck: true, photoEnabled: false, geofence: null })
     fireEvent.click(screen.getByText('kiosks.pairingDone'))
     expect(screen.queryByTestId('pairing-link')).toBeNull()
   })
@@ -165,5 +165,64 @@ describe('AttendancePage — onglet « Bornes QR » selon le rôle', () => {
     wrap(<AttendancePage />)
     await screen.findByText('tabs.config')
     expect(screen.queryByText('tabs.kiosks')).toBeNull()
+  })
+})
+
+describe('AttendanceKiosksTab — fiabilité', () => {
+  const OFFLINE = { id: 'p1', employee_id: 'e1', punched_at: '2026-12-20T07:55:00Z', direction: 'in', kiosk_name: 'Hall', received_at: null, first_name: 'Awa', last_name: 'Koné', employee_number: 'M001' }
+  function withRows(kiosk: Record<string, unknown>, offline: unknown[] = []) {
+    getMock.mockImplementation((url: string) => {
+      if (url === '/attendance/kiosks') return Promise.resolve({ data: { data: [{ ...KIOSK, ...kiosk }] } })
+      if (url === '/attendance/qr/offline-punches') return Promise.resolve({ data: { data: offline } })
+      return Promise.resolve({ data: { data: [] } })
+    })
+  }
+  const asRole = (role: AuthUser['role']) => useAuthStore.setState({ user: { role } as AuthUser })
+
+  it('création : validation sur la borne cochée par défaut ; la décocher affiche l’avertissement', async () => {
+    wrap(<AttendanceKiosksTab onFlash={vi.fn()} />)
+    fireEvent.click(await screen.findByText('kiosks.new'))
+    const box = screen.getByLabelText('kiosks.presence.label') as HTMLInputElement
+    expect(box.checked).toBe(true)
+    expect(screen.queryByTestId('presence-off-warning')).toBeNull()
+    fireEvent.click(box)
+    expect(screen.getByTestId('presence-off-warning')).toBeTruthy()
+  })
+
+  it('désactiver la validation d’une borne existante demande une confirmation', async () => {
+    withRows({ presence_check: true })
+    confirmMock.mockResolvedValue(false)
+    wrap(<AttendanceKiosksTab onFlash={vi.fn()} />)
+    fireEvent.click(await screen.findByLabelText('kiosks.presence.short'))
+    await waitFor(() => expect(confirmMock).toHaveBeenCalled())
+    expect(patchMock).not.toHaveBeenCalled()
+    confirmMock.mockResolvedValue(true)
+    fireEvent.click(screen.getByLabelText('kiosks.presence.short'))
+    await waitFor(() => expect(patchMock).toHaveBeenCalledWith('/attendance/kiosks/k1', expect.objectContaining({ presenceCheck: false })))
+  })
+
+  it('supervision : hors ligne depuis…, en rouge au-delà de 15 min', async () => {
+    withRows({ last_seen_at: '2026-12-20T07:00:00Z', online: false, offline_since: '2026-12-20T07:00:00Z', offline_alert: true, last_punch_at: '2026-12-20T06:58:00Z' })
+    wrap(<AttendanceKiosksTab onFlash={vi.fn()} />)
+    const cell = await screen.findByTestId('kiosk-supervision-k1')
+    expect(cell.textContent).toContain('kiosks.supervision.offlineSince')
+    expect(cell.textContent).toContain('kiosks.supervision.lastPunch')
+    expect(cell.className).toContain('text-destructive')
+  })
+
+  it('pointages hors ligne : la RH (hr_manager) valide ou rejette ; hr_officer voit sans agir', async () => {
+    asRole('hr_manager')
+    withRows({}, [OFFLINE])
+    postMock.mockResolvedValue({ data: { data: {} } })
+    wrap(<AttendanceKiosksTab onFlash={vi.fn()} />)
+    fireEvent.click(await screen.findByText('offlineReview.validate'))
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith('/attendance/qr/offline-punches/p1/validate'))
+    fireEvent.click(screen.getByText('offlineReview.reject'))
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith('/attendance/qr/offline-punches/p1/reject'))
+    cleanup()
+    asRole('hr_officer')
+    wrap(<AttendanceKiosksTab onFlash={vi.fn()} />)
+    await waitFor(() => expect(screen.getByTestId('offline-review').textContent).toContain('Koné'))
+    expect(screen.queryByText('offlineReview.validate')).toBeNull()
   })
 })
