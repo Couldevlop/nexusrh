@@ -35,7 +35,7 @@ import { config } from '../../config.js'
 import { decrypt } from '@nexusrhci/shared/crypto'
 import { auditTenant } from '../../utils/audit-log.js'
 import { getTenantBillingLock } from '../../services/billing-lock.service.js'
-import { findKioskOutage, kioskAcceptsEmployee, offlineReplayRefusal, qrSvg, recordAutoPunch, resolveKiosk, type ResolvedKiosk } from './attendance-qr.service.js'
+import { findKioskOutage, kioskAcceptsEmployee, recordLivePunch, qrSvg, recordAutoPunch, resolveKiosk, type ResolvedKiosk } from './attendance-qr.service.js'
 import { decodeJpeg, storePunchPhoto } from './attendance-photo.service.js'
 import {
   consumePresenceCode, normalizePresenceCode, presenceCodeHash, presenceLockRemainingMs, recordPresenceOutcome,
@@ -252,22 +252,12 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
           await waitForFloor(startedAt)
           return reply.status(403).send({ error: 'Cette borne n’est pas celle de votre site.', code: 'wrong_site' })
         }
-        // Rejeu hors ligne : contrôles sur le salarié résolu depuis le badge —
-        // déjà rejeté par la RH (même borne, ± 10 min ou même panne), ou plafond
-        // de pointages en attente atteint.
-        if (offline && outageId) {
-          const why = await offlineReplayRefusal(kiosk.schema, {
-            kioskId: kiosk.kioskId, employeeId: row.employee_id, atMs: punchAtMs, outageId,
-          })
-          if (why === 'offline_rejected') {
-            return refuse(why, 'Pointage hors ligne déjà rejeté par la RH pour cette coupure.', row.employee_id)
-          }
-          if (why === 'offline_cap') {
-            return refuse(why, 'Trop de pointages hors ligne en attente de validation pour cette journée : à saisir par la RH.', row.employee_id)
-          }
-        }
         const photo = photoPlan(kiosk, parsed.success ? parsed.data.photo : undefined)
+        // Rejeu hors ligne : « déjà rejeté par la RH » (même borne, ± 10 min ou
+        // même panne) et plafond de pointages en attente, contrôlés sur le
+        // salarié résolu depuis le badge, sous son verrou (cf. recordAutoPunch).
         const result = await recordAutoPunch(kiosk.schema, row.employee_id, {
+          ...(offline && outageId ? { offlineGuard: { outageId } } : {}),
           source: 'qr_badge', kioskId: kiosk.kioskId, nowMs: punchAtMs,
           context: {
             badgeId: row.id,
@@ -278,6 +268,12 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
           },
           ...(parsed.success && parsed.data.scanId ? { dedupKey: `scan|${parsed.data.scanId.toLowerCase()}` } : {}),
         })
+        if (result.status === 'offline_rejected') {
+          return refuse(result.status, 'Pointage hors ligne déjà rejeté par la RH pour cette coupure.', row.employee_id)
+        }
+        if (result.status === 'offline_cap') {
+          return refuse(result.status, 'Trop de pointages hors ligne en attente de validation pour cette journée : à saisir par la RH.', row.employee_id)
+        }
         if (result.status === 'punched' && photo.jpeg) {
           await storePunchPhoto(kiosk.schema, { punchId: result.punchId, employeeId: row.employee_id, kioskId: kiosk.kioskId, photo: photo.jpeg })
         }
@@ -380,7 +376,7 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
         }
 
         const photo = photoPlan(kiosk, parsed.success ? parsed.data.photo : undefined)
-        const result = await recordAutoPunch(kiosk.schema, consumed.employeeId, {
+        const result = await recordLivePunch(kiosk.schema, consumed.employeeId, {
           source: 'qr_phone', kioskId: kiosk.kioskId, nowMs,
           dedupKey: `presence|${consumed.id}`, expectedDirection: consumed.direction,
           context: {

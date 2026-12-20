@@ -172,6 +172,12 @@ export type QrPunchSource = 'qr_phone' | 'qr_badge'
 export type DeviceStatus = 'registered' | 'known' | 'unusual' | 'missing'
 
 export interface AutoPunchInput {
+  /**
+   * Rejeu hors ligne : contrôles « déjà rejeté par la RH » et « plafond de
+   * pointages en attente » faits SOUS LE VERROU du salarié, dans la même
+   * transaction que l'écriture (des rejeux parallèles ne dépassent jamais le plafond).
+   */
+  offlineGuard?: { outageId: string }
   source: QrPunchSource
   kioskId: string
   /** Heure du pointage (heure serveur, ou heure de lecture corrigée d'un scan hors ligne). */
@@ -200,6 +206,8 @@ export type AutoPunchResult =
   | { status: 'punched'; punchId: string; direction: 'in' | 'out'; at: Date; deviceStatus: DeviceStatus | null; missingOutSince: Date | null }
   | { status: 'duplicate'; direction: 'in' | 'out' | 'unknown'; at: Date; replay: boolean }
   | { status: 'stale'; direction: 'in' | 'out'; at: Date }
+  | { status: 'offline_rejected' }
+  | { status: 'offline_cap' }
 
 interface LastPunchRow { punched_at: Date | string; direction: string }
 
@@ -285,6 +293,17 @@ export async function recordAutoPunch(schema: string, employeeId: string, input:
         await client.query('COMMIT')
         const d = p.direction === 'in' || p.direction === 'out' ? p.direction : 'unknown'
         return { status: 'duplicate', direction: d, at: asDate(p.punched_at), replay: true }
+      }
+    }
+
+    // Sous le même verrou : rejet RH et plafond recomptés juste avant l'écriture.
+    if (input.offlineGuard) {
+      const why = await offlineReplayRefusal(client, schema, {
+        kioskId: input.kioskId, employeeId, atMs: input.nowMs, outageId: input.offlineGuard.outageId,
+      })
+      if (why) {
+        await client.query('ROLLBACK')
+        return { status: why }
       }
     }
 
@@ -420,10 +439,10 @@ export const OFFLINE_PENDING_MAX_PER_DAY = 4
  * sur l'identifiant de scan fourni par le client, qu'il suffirait de changer.
  */
 export async function offlineReplayRefusal(
-  schema: string, input: { kioskId: string; employeeId: string; atMs: number; outageId: string },
+  db: Pick<Pool, 'query'>, schema: string, input: { kioskId: string; employeeId: string; atMs: number; outageId: string },
 ): Promise<'offline_rejected' | 'offline_cap' | null> {
   if (!isValidSchemaName(schema)) return 'offline_rejected'
-  const rej = await pool.query(
+  const rej = await db.query(
     `SELECT 1 FROM "${schema}".attendance_offline_rejections
       WHERE kiosk_id = $1 AND employee_id = $2
         AND (punched_at BETWEEN $3 AND $4 OR outage_id = $5)
@@ -433,7 +452,7 @@ export async function offlineReplayRefusal(
   )
   if (rej.rows.length > 0) return 'offline_rejected'
   const { start, end } = utcDayBounds(input.atMs)
-  const pending = await pool.query<{ n: string }>(
+  const pending = await db.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM "${schema}".attendance_punches
       WHERE employee_id = $1 AND (raw->>'review') = 'pending'
         AND punched_at >= $2 AND punched_at < $3`,
@@ -441,4 +460,14 @@ export async function offlineReplayRefusal(
   )
   if (Number(pending.rows[0]?.n ?? 0) >= OFFLINE_PENDING_MAX_PER_DAY) return 'offline_cap'
   return null
+}
+
+/** Résultat d'un pointage en direct (sans contrôle hors ligne). */
+export type LivePunchResult = Exclude<AutoPunchResult, { status: 'offline_rejected' } | { status: 'offline_cap' }>
+
+/** Pointage en direct (téléphone, code de présence) : jamais de contrôle hors ligne. */
+export async function recordLivePunch(schema: string, employeeId: string, input: Omit<AutoPunchInput, 'offlineGuard'>): Promise<LivePunchResult> {
+  const r = await recordAutoPunch(schema, employeeId, input)
+  if (r.status === 'offline_rejected' || r.status === 'offline_cap') throw new Error('Contrôle hors ligne inattendu')
+  return r
 }

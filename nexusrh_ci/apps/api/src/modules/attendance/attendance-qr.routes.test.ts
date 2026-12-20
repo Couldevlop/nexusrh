@@ -58,12 +58,40 @@ const { queryMock, auditMock, modulesMock, billingMock, recomputeMock, scopeMock
   scopeMock: vi.fn(),
 }))
 
+const advisoryLocks = new Map<string, Promise<void>>()
+
 vi.mock('pg', () => ({
   Pool: vi.fn(function () {
     return {
       query: queryMock,
       end: vi.fn(),
-      connect: vi.fn(async () => ({ query: queryMock, release: vi.fn() })),
+      // Client de transaction : pg_advisory_xact_lock est un VRAI verrou
+      // (file d'attente par clé), libéré au COMMIT / ROLLBACK / release —
+      // les tests de concurrence en dépendent.
+      connect: vi.fn(async () => {
+        let held: (() => void) | null = null
+        const free = () => { const h = held; held = null; h?.() }
+        return {
+          query: async (sql: string, params?: unknown[]) => {
+            if (sql.includes('pg_advisory_xact_lock')) {
+              const key = String(params?.[0])
+              const prev = advisoryLocks.get(key) ?? Promise.resolve()
+              let unlock: () => void = () => undefined
+              const mine = new Promise<void>((r) => { unlock = r })
+              advisoryLocks.set(key, prev.then(() => mine))
+              await prev
+              held = unlock
+            }
+            if (/^(COMMIT|ROLLBACK)/.test(sql)) {
+              const r = await queryMock(sql, params)
+              free()
+              return r
+            }
+            return queryMock(sql, params)
+          },
+          release: free,
+        }
+      }),
     }
   }),
 }))
@@ -1463,6 +1491,61 @@ describe('Hors ligne — refus fondés sur des faits serveur, plafond', () => {
       expect(db.punches).toHaveLength(4)
       expect(JSON.stringify(auditMock.mock.calls)).toContain('offline_cap')
     } finally { vi.useRealTimers() }
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Concurrence — verrou par salarié', () => {
+  const H = 3_600_000
+  const scanWith = (payload: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url: '/public/attendance-kiosk/scan', headers: { 'x-kiosk-token': kioskToken }, payload })
+  function badge(): string {
+    const code = generateBadgeCode()
+    db.badges.push({ id: 'b-awa', schema: SOTRA, employee_id: EMP_AWA, token_hash: sha256Hex(code), revoked_at: null })
+    return code
+  }
+
+  it('rejeux parallèles : le plafond de 4 en attente n’est jamais dépassé', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const noon = new Date(Date.UTC(2026, 11, 15, 12, 0, 0)).getTime()
+    vi.setSystemTime(noon)
+    try {
+      db.kiosks[0]!.last_seen_at = new Date(noon - 5 * H)
+      await app.inject({ method: 'POST', url: '/public/attendance-kiosk/heartbeat', headers: { 'x-kiosk-token': kioskToken } })
+      const code = badge()
+      const results = await Promise.all(Array.from({ length: 8 }, (_, i) => scanWith({
+        code, scanId: `5c1f0000-0000-4000-8000-${String(700 + i).padStart(12, '0')}`,
+        scannedAt: new Date(noon - 4 * H + i * 20 * 60_000).toISOString(),
+      })))
+      expect(results.filter((r) => r.statusCode === 200)).toHaveLength(4)
+      expect(results.filter((r) => r.json().code === 'offline_cap')).toHaveLength(4)
+      expect(db.punches).toHaveLength(4)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('le verrou est pris AVANT le comptage, dans la même transaction', async () => {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 5 * H)
+    await app.inject({ method: 'POST', url: '/public/attendance-kiosk/heartbeat', headers: { 'x-kiosk-token': kioskToken } })
+    const code = badge()
+    queryMock.mockClear()
+    await scanWith({ code, scanId: '5c1f0000-0000-4000-8000-000000000777', scannedAt: new Date(Date.now() - H).toISOString() })
+    const sqls = queryMock.mock.calls.map((c) => String(c[0]))
+    const begin = sqls.findIndex((q) => q.startsWith('BEGIN'))
+    const lock = sqls.findIndex((q) => q.includes('pg_advisory_xact_lock'))
+    const rej = sqls.findIndex((q) => q.includes('attendance_offline_rejections'))
+    const count = sqls.findIndex((q) => q.includes('count(*)::text AS n'))
+    const insert = sqls.findIndex((q) => q.includes('INSERT INTO') && q.includes('attendance_punches'))
+    const commit = sqls.findIndex((q) => q.startsWith('COMMIT'))
+    expect(begin).toBeGreaterThanOrEqual(0)
+    expect(begin < lock && lock < rej && rej < count && count < insert && insert < commit).toBe(true)
+  })
+
+  it('deux scans simultanés d’un salarié sans pointage : une seule entrée, l’autre en doublon', async () => {
+    const code = badge()
+    const [a, b] = await Promise.all([scanWith({ code }), scanWith({ code })])
+    const statuses = [a.json().data.status, b.json().data.status].sort()
+    expect(statuses).toEqual(['duplicate', 'punched'])
+    expect(db.punches.filter((x) => x.direction === 'in')).toHaveLength(1)
   })
 })
 

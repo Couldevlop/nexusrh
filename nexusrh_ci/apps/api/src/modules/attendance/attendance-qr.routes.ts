@@ -31,7 +31,7 @@ import { auditTenant } from '../../utils/audit-log.js'
 import { actorEmployeeSql } from '../../utils/actor-employee.js'
 import { ensureTenantSchemaHook } from '../../utils/tenant-schema-hook.js'
 import { requestHrScope, legalEntityInHrScope, employeeInHrScope } from '../../utils/hr-scope.js'
-import { kioskAcceptsEmployee, previewAutoDirection, qrSvg, recordAutoPunch } from './attendance-qr.service.js'
+import { kioskAcceptsEmployee, previewAutoDirection, qrSvg, recordLivePunch } from './attendance-qr.service.js'
 import { createPresenceCode, PRESENCE_QR_PREFIX } from './attendance-presence.service.js'
 import { PHOTO_RETENTION_DAYS } from './attendance-photo.service.js'
 import { recomputeAttendanceDays } from './attendance.routes.js'
@@ -653,7 +653,7 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
           })
         }
 
-        const result = await recordAutoPunch(schema, employee.id, {
+        const result = await recordLivePunch(schema, employee.id, {
           source: 'qr_phone', kioskId: kiosk.id, nowMs, context: { userId: request.user.sub, ...geoContext },
           ...(scanId ? { dedupKey: `scan|${scanId.toLowerCase()}` } : {}),
           deviceHash,
