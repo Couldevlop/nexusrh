@@ -117,7 +117,7 @@ describe('passerelles + workflow (décision réservée DRH)', () => {
       payload: { status: 'approved' },
     })
     expect(res.statusCode).toBe(200)
-    expect(approveMock).toHaveBeenCalledWith(expect.anything(), expect.any(String), 'm1', expect.any(String), expect.any(String), null)
+    expect(approveMock).toHaveBeenCalledWith(expect.anything(), expect.any(String), 'm1', expect.any(String), expect.any(String), null, expect.any(Function))
     expect(res.json().applied).toEqual({ jobTitle: 'Chef de quai', departmentId: 'd2', managerId: 'mgr2' })
   })
   it('passerelle en revue : un hr_officer ne change plus le responsable d’arrivée (403)', async () => {
