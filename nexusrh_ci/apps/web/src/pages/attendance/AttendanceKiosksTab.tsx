@@ -13,7 +13,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Copy, Plus, Printer, RefreshCw, ShieldOff, Smartphone, QrCode, X } from 'lucide-react'
+import { Copy, Plus, Printer, RefreshCw, ShieldOff, Smartphone, QrCode, X, MapPin } from 'lucide-react'
 import { api, formatDate } from '@/lib/api'
 import { useAuthStore } from '@/stores/authStore'
 import { confirmDialog } from '@/components/shared/ConfirmDialog'
@@ -21,6 +21,7 @@ import { svgDataUrl } from '@/lib/attendance-qr'
 
 interface KioskRow {
   id: string; name: string; legal_entity_id: string | null; mode_phone: boolean; mode_badge: boolean
+  geo_lat: number | null; geo_lng: number | null; geo_radius_m: number | null
   created_at: string; token_rotated_at: string; last_seen_at: string | null; revoked_at: string | null
 }
 interface BadgeRow {
@@ -33,6 +34,75 @@ interface IssuedBadge {
 interface LegalEntity { id: string; name: string }
 
 const FIELD = 'w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm'
+
+/** Saisie du géorepérage (chaînes, pour laisser l'utilisateur taper librement). */
+export interface GeoDraft { enabled: boolean; lat: string; lng: string; radiusM: string }
+const DEFAULT_RADIUS_M = 150
+const EMPTY_GEO: GeoDraft = { enabled: false, lat: '', lng: '', radiusM: String(DEFAULT_RADIUS_M) }
+
+function geoDraftOf(k: KioskRow): GeoDraft {
+  return k.geo_lat !== null && k.geo_lng !== null
+    ? { enabled: true, lat: String(k.geo_lat), lng: String(k.geo_lng), radiusM: String(k.geo_radius_m ?? DEFAULT_RADIUS_M) }
+    : EMPTY_GEO
+}
+
+/** Corps API : `null` = désactivé ; `undefined` = saisie invalide. */
+export function geofencePayload(g: GeoDraft): { lat: number; lng: number; radiusM: number } | null | undefined {
+  if (!g.enabled) return null
+  const lat = Number(g.lat.replace(',', '.'))
+  const lng = Number(g.lng.replace(',', '.'))
+  const radiusM = Math.round(Number(g.radiusM || DEFAULT_RADIUS_M))
+  if (!g.lat.trim() || !g.lng.trim() || !Number.isFinite(lat) || !Number.isFinite(lng)) return undefined
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180 || !(radiusM >= 20 && radiusM <= 5_000)) return undefined
+  return { lat, lng, radiusM }
+}
+
+function GeofenceFields({ value, onChange, onError }: {
+  value: GeoDraft; onChange: (g: GeoDraft) => void; onError: (msg: string) => void
+}) {
+  const { t } = useTranslation('attendance')
+  const [locating, setLocating] = useState(false)
+  const useHere = () => {
+    if (!('geolocation' in navigator)) { onError(t('kiosks.geo.unavailable')); return }
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      (p) => {
+        setLocating(false)
+        onChange({ ...value, enabled: true, lat: p.coords.latitude.toFixed(6), lng: p.coords.longitude.toFixed(6) })
+      },
+      () => { setLocating(false); onError(t('kiosks.geo.denied')) },
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 },
+    )
+  }
+  return (
+    <div className="space-y-2 rounded-lg border border-border p-3">
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={value.enabled} onChange={(e) => onChange({ ...value, enabled: e.target.checked })} />
+        {t('kiosks.geo.enable')}
+      </label>
+      <p className="text-xs text-muted-foreground">{t('kiosks.geo.help')}</p>
+      {value.enabled && (
+        <>
+          <div className="grid grid-cols-3 gap-2">
+            <label className="text-xs">{t('kiosks.geo.lat')}
+              <input value={value.lat} inputMode="decimal" onChange={(e) => onChange({ ...value, lat: e.target.value })} className={FIELD} />
+            </label>
+            <label className="text-xs">{t('kiosks.geo.lng')}
+              <input value={value.lng} inputMode="decimal" onChange={(e) => onChange({ ...value, lng: e.target.value })} className={FIELD} />
+            </label>
+            <label className="text-xs">{t('kiosks.geo.radius')}
+              <input value={value.radiusM} inputMode="numeric" onChange={(e) => onChange({ ...value, radiusM: e.target.value })} className={FIELD} />
+            </label>
+          </div>
+          <button type="button" onClick={useHere} disabled={locating}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs disabled:opacity-50">
+            <MapPin className="h-3.5 w-3.5" /> {locating ? t('kiosks.geo.locating') : t('kiosks.geo.useHere')}
+          </button>
+        </>
+      )}
+    </div>
+  )
+}
 
 function errorMessage(err: unknown, fallback: string): string {
   const data = (err as { response?: { data?: { error?: string } } } | undefined)?.response?.data
@@ -56,16 +126,21 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
   })
   const [showForm, setShowForm] = useState(false)
   const [form, setForm] = useState({ name: '', legalEntityId: '', modePhone: true, modeBadge: true })
+  const [geo, setGeo] = useState<GeoDraft>(EMPTY_GEO)
+  const [editGeo, setEditGeo] = useState<{ kiosk: KioskRow; draft: GeoDraft } | null>(null)
+  const geoInvalid = geofencePayload(geo) === undefined
   const [pairing, setPairing] = useState<{ name: string; url: string } | null>(null)
 
   const createMut = useMutation({
     mutationFn: async () => (await api.post('/attendance/kiosks', {
       name: form.name.trim(), legalEntityId: form.legalEntityId || null, modePhone: form.modePhone, modeBadge: form.modeBadge,
+      geofence: geofencePayload(geo) ?? null,
     })).data.data as { name: string; pairingUrl: string },
     onSuccess: (d) => {
       setPairing({ name: d.name, url: d.pairingUrl })
       setShowForm(false)
       setForm({ name: '', legalEntityId: '', modePhone: true, modeBadge: true })
+      setGeo(EMPTY_GEO)
       void qc.invalidateQueries({ queryKey: ['attendance', 'kiosks'] })
     },
     onError: (e) => onFlash(false, errorMessage(e, t('kiosks.errors.create'))),
@@ -84,6 +159,13 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
     mutationFn: async (p: { id: string; modePhone?: boolean; modeBadge?: boolean }) =>
       api.patch(`/attendance/kiosks/${p.id}`, { modePhone: p.modePhone, modeBadge: p.modeBadge }),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ['attendance', 'kiosks'] }) },
+    onError: (e) => onFlash(false, errorMessage(e, t('kiosks.errors.update'))),
+  })
+
+  const geoMut = useMutation({
+    mutationFn: async (p: { id: string; geofence: { lat: number; lng: number; radiusM: number } | null }) =>
+      api.patch(`/attendance/kiosks/${p.id}`, { geofence: p.geofence }),
+    onSuccess: () => { setEditGeo(null); onFlash(true, t('kiosks.geo.saved')); void qc.invalidateQueries({ queryKey: ['attendance', 'kiosks'] }) },
     onError: (e) => onFlash(false, errorMessage(e, t('kiosks.errors.update'))),
   })
 
@@ -218,12 +300,28 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
               <input type="checkbox" checked={form.modeBadge} onChange={(e) => setForm((f) => ({ ...f, modeBadge: e.target.checked }))} />
               {t('kiosks.form.modeBadge')}
             </label>
+            {form.modePhone && <GeofenceFields value={geo} onChange={setGeo} onError={(m) => onFlash(false, m)} />}
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setShowForm(false)} className="rounded-lg border border-border px-3 py-1.5 text-sm">{t('kiosks.form.cancel')}</button>
-              <button type="button" disabled={!form.name.trim() || (!form.modePhone && !form.modeBadge) || createMut.isPending}
+              <button type="button" disabled={!form.name.trim() || (!form.modePhone && !form.modeBadge) || (form.modePhone && geoInvalid) || createMut.isPending}
                 onClick={() => createMut.mutate()}
                 className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50">
                 {t('kiosks.form.submit')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {editGeo && (
+          <div className="max-w-2xl space-y-3 rounded-xl border border-border bg-card p-4" data-testid="geo-editor">
+            <p className="text-sm font-semibold">{t('kiosks.geo.editTitle', { name: editGeo.kiosk.name })}</p>
+            <GeofenceFields value={editGeo.draft} onChange={(draft) => setEditGeo({ ...editGeo, draft })} onError={(m) => onFlash(false, m)} />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEditGeo(null)} className="rounded-lg border border-border px-3 py-1.5 text-sm">{t('kiosks.form.cancel')}</button>
+              <button type="button" disabled={geofencePayload(editGeo.draft) === undefined || geoMut.isPending}
+                onClick={() => { const g = geofencePayload(editGeo.draft); if (g !== undefined) geoMut.mutate({ id: editGeo.kiosk.id, geofence: g }) }}
+                className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                {t('kiosks.geo.save')}
               </button>
             </div>
           </div>
@@ -246,7 +344,10 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
               <tbody>
                 {kiosksQ.data.map((k) => (
                   <tr key={k.id} className="border-t border-border">
-                    <td className="px-3 py-2 font-medium">{k.name}</td>
+                    <td className="px-3 py-2 font-medium">
+                      {k.name}
+                      {k.geo_lat !== null && <span className="ml-2 inline-flex items-center gap-0.5 text-xs text-muted-foreground"><MapPin className="h-3 w-3" />{k.geo_radius_m} m</span>}
+                    </td>
                     <td className="px-3 py-2">
                       <label className="mr-3 inline-flex items-center gap-1 text-xs">
                         <input type="checkbox" checked={k.mode_phone} disabled={!!k.revoked_at || toggleModeMut.isPending}
@@ -262,6 +363,8 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
                     <td className="px-3 py-2 text-right">
                       {!k.revoked_at && (
                         <div className="inline-flex gap-2">
+                          <button type="button" title={t('kiosks.geo.edit')} onClick={() => setEditGeo({ kiosk: k, draft: geoDraftOf(k) })}
+                            className="rounded border border-border p-1.5"><MapPin className="h-3.5 w-3.5" /></button>
                           <button type="button" title={t('kiosks.rotate')} onClick={() => { void (async () => {
                             if (await confirmDialog({ title: t('kiosks.rotate'), message: t('kiosks.confirmRotate'), confirmLabel: t('kiosks.rotate') })) rotateMut.mutate(k)
                           })() }} className="rounded border border-border p-1.5"><RefreshCw className="h-3.5 w-3.5" /></button>

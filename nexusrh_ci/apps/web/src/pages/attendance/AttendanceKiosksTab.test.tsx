@@ -26,6 +26,7 @@ import { useAuthStore, type AuthUser } from '@/stores/authStore'
 
 const KIOSK = {
   id: 'k1', name: 'Entrée principale', legal_entity_id: null, mode_phone: true, mode_badge: true,
+  geo_lat: null, geo_lng: null, geo_radius_m: null,
   created_at: '2026-12-01', token_rotated_at: '2026-12-01', last_seen_at: null, revoked_at: null,
 }
 const EMP = { employee_id: 'e1', first_name: 'Awa', last_name: 'Koné', employee_number: 'M001', badge_id: null, issued_at: null, last_used_at: null }
@@ -57,9 +58,41 @@ describe('AttendanceKiosksTab — bornes', () => {
     fireEvent.click(screen.getByText('kiosks.form.submit'))
     const box = await screen.findByTestId('pairing-link')
     expect((box.querySelector('input') as HTMLInputElement).value).toContain('#pair=')
-    expect(postMock).toHaveBeenCalledWith('/attendance/kiosks', { name: 'Hall', legalEntityId: null, modePhone: true, modeBadge: true })
+    expect(postMock).toHaveBeenCalledWith('/attendance/kiosks', { name: 'Hall', legalEntityId: null, modePhone: true, modeBadge: true, geofence: null })
     fireEvent.click(screen.getByText('kiosks.pairingDone'))
     expect(screen.queryByTestId('pairing-link')).toBeNull()
+  })
+
+  it('création avec géorepérage : « Utiliser la position de cet appareil » remplit les champs (rayon 150 m)', async () => {
+    Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
+      getCurrentPosition: (ok: PositionCallback) => ok({ coords: { latitude: 5.3201234, longitude: -4.0204567, accuracy: 10 } } as GeolocationPosition),
+    } })
+    postMock.mockResolvedValue({ data: { data: { id: 'k2', name: 'Hall', pairingUrl: 'https://app.example/borne#pair=nxq_x' } } })
+    wrap(<AttendanceKiosksTab onFlash={vi.fn()} />)
+    fireEvent.click(await screen.findByText('kiosks.new'))
+    fireEvent.change(screen.getByPlaceholderText('kiosks.form.namePlaceholder'), { target: { value: 'Hall' } })
+    fireEvent.click(screen.getByLabelText('kiosks.geo.enable'))
+    // Activé mais vide : création bloquée.
+    expect((screen.getByText('kiosks.form.submit') as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByText('kiosks.geo.useHere'))
+    fireEvent.click(screen.getByText('kiosks.form.submit'))
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith('/attendance/kiosks', expect.objectContaining({
+      geofence: { lat: 5.320123, lng: -4.020457, radiusM: 150 },
+    })))
+  })
+
+  it('modification du géorepérage d’une borne existante puis désactivation', async () => {
+    patchMock.mockResolvedValue({ data: { data: { id: 'k1', updated: true } } })
+    wrap(<AttendanceKiosksTab onFlash={vi.fn()} />)
+    fireEvent.click(await screen.findByTitle('kiosks.geo.edit'))
+    const editor = await screen.findByTestId('geo-editor')
+    fireEvent.click(editor.querySelector('input[type="checkbox"]') as HTMLInputElement)
+    const [lat, lng, radius] = Array.from(editor.querySelectorAll('input:not([type])')) as HTMLInputElement[]
+    fireEvent.change(lat!, { target: { value: '5,31' } })
+    fireEvent.change(lng!, { target: { value: '-4.01' } })
+    fireEvent.change(radius!, { target: { value: '300' } })
+    fireEvent.click(screen.getByText('kiosks.geo.save'))
+    await waitFor(() => expect(patchMock).toHaveBeenCalledWith('/attendance/kiosks/k1', { geofence: { lat: 5.31, lng: -4.01, radiusM: 300 } }))
   })
 
   it('création impossible sans aucun mode', async () => {

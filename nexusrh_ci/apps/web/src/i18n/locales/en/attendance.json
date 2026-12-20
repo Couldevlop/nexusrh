@@ -375,7 +375,15 @@
     "locked": "Clocking temporarily unavailable.",
     "error": "Error, please try again.",
     "login": "Sign in",
-    "unusualDevice": "Clocked from an unusual device: your HR department has been notified."
+    "unusualDevice": "Clocked from an unusual device: your HR department has been notified.",
+    "confirmTitle": "Kiosk clocking",
+    "confirmHint": "Tap to record your clock-in or clock-out.",
+    "confirm": "Confirm my clock-in/out",
+    "sending": "Clocking in progress…",
+    "locating": "Checking your location…",
+    "notOnSite": "You must be on site to clock in.",
+    "notOnSiteHint": "Allow location access in your browser, move closer to the kiosk, then scan the QR code again.",
+    "ready": "Kiosk clocking"
   },
   "kiosks": {
     "title": "Clocking kiosks",
@@ -419,6 +427,21 @@
       "rotate": "Failed to renew the link",
       "revoke": "Failed to revoke",
       "update": "Failed to update"
+    },
+    "geo": {
+      "enable": "Require being on site (geofence)",
+      "help": "The employee's phone must be within the radius around the kiosk to clock in with mode A. A deterrent, not foolproof: a browser location can be spoofed.",
+      "lat": "Latitude",
+      "lng": "Longitude",
+      "radius": "Radius (m)",
+      "useHere": "Use this device's location",
+      "locating": "Locating…",
+      "unavailable": "Geolocation is not available on this device.",
+      "denied": "Location denied or unavailable.",
+      "edit": "Geofence",
+      "editTitle": "Geofence of \"{{name}}\"",
+      "save": "Save",
+      "saved": "Geofence saved"
     }
   },
   "badges": {

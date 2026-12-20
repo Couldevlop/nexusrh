@@ -375,7 +375,15 @@
     "locked": "Pointage momentanément indisponible.",
     "error": "Erreur, réessayez.",
     "login": "Se connecter",
-    "unusualDevice": "Pointage depuis un appareil inhabituel : il a été signalé à votre service RH."
+    "unusualDevice": "Pointage depuis un appareil inhabituel : il a été signalé à votre service RH.",
+    "confirmTitle": "Pointage à la borne",
+    "confirmHint": "Appuyez pour enregistrer votre entrée ou votre sortie.",
+    "confirm": "Confirmer mon entrée/sortie",
+    "sending": "Pointage en cours…",
+    "locating": "Vérification de votre position…",
+    "notOnSite": "Vous devez être sur place pour pointer.",
+    "notOnSiteHint": "Autorisez la localisation dans votre navigateur, rapprochez-vous de la borne, puis rescannez le QR.",
+    "ready": "Pointage à la borne"
   },
   "kiosks": {
     "title": "Bornes de pointage",
@@ -419,6 +427,21 @@
       "rotate": "Échec du renouvellement",
       "revoke": "Échec de la révocation",
       "update": "Échec de la mise à jour"
+    },
+    "geo": {
+      "enable": "Exiger d’être sur place (géorepérage)",
+      "help": "Le téléphone du salarié doit se trouver dans le rayon autour de la borne pour pointer en mode A. Dissuasif, pas infaillible : une position de navigateur peut être falsifiée.",
+      "lat": "Latitude",
+      "lng": "Longitude",
+      "radius": "Rayon (m)",
+      "useHere": "Utiliser la position de cet appareil",
+      "locating": "Localisation…",
+      "unavailable": "Géolocalisation indisponible sur cet appareil.",
+      "denied": "Position refusée ou indisponible.",
+      "edit": "Géorepérage",
+      "editTitle": "Géorepérage de « {{name}} »",
+      "save": "Enregistrer",
+      "saved": "Géorepérage enregistré"
     }
   },
   "badges": {
