@@ -18,7 +18,8 @@ interface Kiosk {
   geo_lat?: number | null; geo_lng?: number | null; geo_radius_m?: number | null
 }
 interface Badge { id: string; schema: string; employee_id: string; token_hash: string; revoked_at: string | null }
-interface Punch { id: string; schema: string; employee_id: string; punched_at: Date; direction: string; source: string; raw: string; device_id: string }
+interface Punch { id: string; schema: string; employee_id: string; punched_at: Date; direction: string; source: string; raw: string; device_id: string; dedup_key?: string }
+interface Warning { schema: string; employee_id: string; tier: string; snapshot: string }
 interface Device { schema: string; employee_id: string; device_hash: string; is_reference: boolean }
 
 const db = vi.hoisted(() => ({
@@ -28,6 +29,8 @@ const db = vi.hoisted(() => ({
   badges: [] as Badge[],
   punches: [] as Punch[],
   devices: [] as Device[],
+  warnings: [] as Warning[],
+  maxShiftHours: null as number | null,
   seq: 0,
 }))
 
@@ -190,17 +193,27 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
     const id = nextId()
     db.punches.push({
       id, schema: s, employee_id: p[0] as string, device_id: p[1] as string, punched_at: p[2] as Date,
-      direction: p[3] as string, source: p[4] as string, raw: p[5] as string,
+      direction: p[3] as string, source: p[4] as string, raw: p[5] as string, dedup_key: p[6] as string,
     })
     return { rows: [{ id }], rowCount: 1 }
   }
+  if (sql.includes('attendance_punches') && sql.includes('dedup_key = $2')) {
+    const hit = db.punches.find((x) => x.schema === s && x.device_id === p[0] && x.dedup_key === p[1])
+    return { rows: hit ? [{ punched_at: hit.punched_at, direction: hit.direction }] : [] }
+  }
   if (sql.includes('FROM') && sql.includes('attendance_punches')) {
-    const [emp, start, end, from] = p as [string, Date, Date, Date]
-    const mine = db.punches.filter((x) => x.schema === s && x.employee_id === emp)
-    const total = mine.filter((x) => x.punched_at >= start && x.punched_at < end).length
-    const last = mine.filter((x) => x.punched_at >= from && x.punched_at < end)
+    const [emp, upTo] = p as [string, Date]
+    const last = db.punches.filter((x) => x.schema === s && x.employee_id === emp && x.punched_at <= upTo)
       .sort((a, b) => b.punched_at.getTime() - a.punched_at.getTime())[0]
-    return { rows: last ? [{ punched_at: last.punched_at, direction: last.direction, total }] : [] }
+    return { rows: last ? [{ punched_at: last.punched_at, direction: last.direction }] : [] }
+  }
+  if (sql.includes('qr_max_shift_hours')) return { rows: [{ qr_max_shift_hours: db.maxShiftHours }] }
+  if (sql.includes('INSERT INTO') && sql.includes('attendance_warnings')) {
+    const [emp, tier, , , snapshot, entryAt] = p as [string, string, string, string, string, string]
+    const exists = db.warnings.some((w) => w.schema === s && w.employee_id === emp && w.tier === tier
+      && (JSON.parse(w.snapshot) as { entryAt: string }).entryAt === entryAt)
+    if (!exists) db.warnings.push({ schema: s, employee_id: emp, tier, snapshot })
+    return { rows: [], rowCount: exists ? 0 : 1 }
   }
   return { rows: [] }
 }
@@ -267,6 +280,8 @@ function seed(): void {
   db.badges = []
   db.punches = []
   db.devices = []
+  db.warnings = []
+  db.maxShiftHours = null
 }
 
 beforeAll(async () => {
@@ -755,3 +770,79 @@ describe('Mode A — preuve de présence (géorepérage facultatif de la borne)'
     expect(bad.statusCode).toBe(400)
   })
 })
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Fiabilité — idempotence, poste de nuit, sortie manquante', () => {
+  const H = 3_600_000
+  const SCAN_ID = '0f0e0d0c-0b0a-4908-8706-050403020100'
+  async function issueAwaBadge(): Promise<string> {
+    const code = generateBadgeCode()
+    db.badges.push({ id: 'b-awa', schema: SOTRA, employee_id: EMP_AWA, token_hash: sha256Hex(code), revoked_at: null })
+    return code
+  }
+  function scanWith(payload: Record<string, unknown>) {
+    return app.inject({ method: 'POST', url: '/public/attendance-kiosk/scan', headers: { 'x-kiosk-token': kioskToken }, payload })
+  }
+
+  it('rejeu du même scanId (file hors ligne, double envoi) : un seul pointage, même sens', async () => {
+    const code = await issueAwaBadge()
+    db.punches.push({ id: 'p0', schema: SOTRA, employee_id: EMP_AWA, punched_at: new Date(Date.now() - 2 * H), direction: 'in', source: 'qr_badge', raw: '{}', device_id: KIOSK_SOTRA })
+    const first = await scanWith({ code, scanId: SCAN_ID })
+    expect(first.json().data).toMatchObject({ status: 'punched', direction: 'out' })
+    // Rejeu bien au-delà des 2 minutes de l'anti-doublon : toujours le même pointage.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+    try {
+      const replay = await scanWith({ code, scanId: SCAN_ID })
+      expect(replay.json().data).toMatchObject({ status: 'duplicate', direction: 'out' })
+    } finally { vi.useRealTimers() }
+    expect(db.punches.filter((x) => x.employee_id === EMP_AWA)).toHaveLength(2)
+  })
+
+  it('scanId malformé : refusé comme un badge inconnu (aucune écriture)', async () => {
+    const code = await issueAwaBadge()
+    const res = await scanWith({ code, scanId: 'pas-un-uuid' })
+    expect(res.statusCode).toBe(404)
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('poste de nuit : entrée la veille à 22 h, le scan de 6 h est une SORTIE', async () => {
+    const code = await issueAwaBadge()
+    db.punches.push({ id: 'p0', schema: SOTRA, employee_id: EMP_AWA, punched_at: new Date(Date.now() - 8 * H), direction: 'in', source: 'qr_badge', raw: '{}', device_id: KIOSK_SOTRA })
+    const res = await scanWith({ code })
+    expect(res.json().data).toMatchObject({ status: 'punched', direction: 'out' })
+    expect(db.warnings).toHaveLength(0)
+  })
+
+  it('entrée restée ouverte plus de 16 h : nouvelle ENTRÉE + alerte « sortie manquante » unique', async () => {
+    const code = await issueAwaBadge()
+    const entry = new Date(Date.now() - 17 * H)
+    db.punches.push({ id: 'p0', schema: SOTRA, employee_id: EMP_AWA, punched_at: entry, direction: 'in', source: 'qr_badge', raw: '{}', device_id: KIOSK_SOTRA })
+    const res = await scanWith({ code })
+    expect(res.json().data).toMatchObject({ status: 'punched', direction: 'in' })
+    expect(db.warnings).toHaveLength(1)
+    expect(db.warnings[0]).toMatchObject({ employee_id: EMP_AWA, tier: 'sortie_manquante' })
+    expect(JSON.parse(db.warnings[0]!.snapshot)).toMatchObject({ entryAt: entry.toISOString(), maxShiftHours: 16 })
+    expect(JSON.parse(db.punches[1]!.raw).missingOutSince).toBe(entry.toISOString())
+  })
+
+  it('seuil du tenant (8 h) : une entrée de 9 h est déjà une sortie manquante', async () => {
+    db.maxShiftHours = 8
+    const code = await issueAwaBadge()
+    db.punches.push({ id: 'p0', schema: SOTRA, employee_id: EMP_AWA, punched_at: new Date(Date.now() - 9 * H), direction: 'in', source: 'qr_badge', raw: '{}', device_id: KIOSK_SOTRA })
+    const res = await scanWith({ code })
+    expect(res.json().data.direction).toBe('in')
+    expect(db.warnings).toHaveLength(1)
+  })
+
+  it('mode A : double appui sur « Confirmer » (même s) → un seul pointage', async () => {
+    const S = '1a2b3c4d-0000-4000-8000-000000000abc'
+    const tk = tokenFor('employee', 'awa@sotra.ci')
+    const a = await phonePunch(tk, { ...currentQr(), d: DEVICE_1, s: S })
+    const b = await phonePunch(tk, { ...currentQr(), d: DEVICE_1, s: S })
+    expect(a.json().data.status).toBe('punched')
+    expect(b.json().data.status).toBe('duplicate')
+    expect(db.punches).toHaveLength(1)
+  })
+})
+

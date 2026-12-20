@@ -77,6 +77,8 @@ const qrPunchBody = z.object({
   t: z.string().min(1).max(64),
   // Identifiant aléatoire de l'appareil du salarié (localStorage), facultatif.
   d: z.string().max(100).optional(),
+  // Identifiant unique de la confirmation (double appui, rejeu réseau → un seul pointage).
+  s: uuid.optional(),
   // Position du téléphone, envoyée seulement si la borne exige une preuve de présence.
   geo: z.object({
     lat: z.number().min(-90).max(90),
@@ -504,7 +506,7 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
       }
       const parsed = qrPunchBody.safeParse(request.body)
       if (!parsed.success) return neutral()
-      const { k, t, d, geo } = parsed.data
+      const { k, t, d, geo, s: scanId } = parsed.data
       const kioskId = k.toLowerCase()
       try {
         // Identité EXCLUSIVEMENT tirée du jeton de session (jamais du corps).
@@ -587,6 +589,7 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
         const deviceId = normalizeDeviceId(d)
         const result = await recordAutoPunch(schema, employee.id, {
           source: 'qr_phone', kioskId: kiosk.id, nowMs, context: { userId: request.user.sub, ...geoContext },
+          ...(scanId ? { dedupKey: `scan|${scanId.toLowerCase()}` } : {}),
           deviceHash: deviceId ? sha256Hex(`device|${employee.id}|${deviceId}`) : null,
         })
         if (result.status === 'punched') {

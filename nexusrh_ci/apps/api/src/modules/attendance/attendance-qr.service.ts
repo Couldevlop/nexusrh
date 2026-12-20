@@ -23,7 +23,7 @@ import { isValidSchemaName } from '../../utils/schema-name.js'
 import { getModulesForSchema } from '../../services/tenant-modules.service.js'
 import { recomputeAttendanceDays } from './attendance.routes.js'
 import {
-  decideAutoDirection, hashesEqual, parseKioskToken, sha256Hex, utcDayBounds, waitForFloor, DUPLICATE_SCAN_MS,
+  clampMaxShiftHours, decideAutoDirection, hashesEqual, parseKioskToken, sha256Hex, utcDayBounds, waitForFloor,
 } from './attendance-qr.tokens.js'
 
 // ── QR en SVG ─────────────────────────────────────────────────────────────
@@ -149,7 +149,13 @@ export type DeviceStatus = 'registered' | 'known' | 'unusual' | 'missing'
 export interface AutoPunchInput {
   source: QrPunchSource
   kioskId: string
+  /** Heure du pointage (heure serveur, ou heure de lecture corrigée d'un scan hors ligne). */
   nowMs: number
+  /**
+   * Clé d'idempotence fournie par le client (`scan|<uuid>`, `presence|<uuid>`).
+   * Un rejeu de la même clé renvoie le pointage déjà écrit, jamais un second.
+   */
+  dedupKey?: string
   /** Contexte non sensible conservé dans `raw` (jamais de jeton ni de code). */
   context?: Record<string, unknown>
   /**
@@ -161,10 +167,29 @@ export interface AutoPunchInput {
 }
 
 export type AutoPunchResult =
-  | { status: 'punched'; punchId: string; direction: 'in' | 'out'; at: Date; deviceStatus: DeviceStatus | null }
-  | { status: 'duplicate'; direction: 'in' | 'out' | 'unknown'; at: Date }
+  | { status: 'punched'; punchId: string; direction: 'in' | 'out'; at: Date; deviceStatus: DeviceStatus | null; missingOutSince: Date | null }
+  | { status: 'duplicate'; direction: 'in' | 'out' | 'unknown'; at: Date; replay: boolean }
 
-interface LastPunchRow { punched_at: Date | string; direction: string; total: string | number }
+interface LastPunchRow { punched_at: Date | string; direction: string }
+
+/** Tier dédié : signalement, jamais compté dans l'escalade disciplinaire. */
+export const MISSING_OUT_TIER = 'sortie_manquante'
+
+function asDate(v: Date | string): Date {
+  return v instanceof Date ? v : new Date(v)
+}
+
+/** Seuil « sortie manquante » du tenant (`attendance_config.qr_max_shift_hours`), repli 16 h. */
+async function loadMaxShiftHours(db: Queryable, schema: string): Promise<number> {
+  try {
+    const r = await db.query<{ qr_max_shift_hours: number | null }>(
+      `SELECT qr_max_shift_hours FROM "${schema}".attendance_config ORDER BY updated_at DESC LIMIT 1`,
+    )
+    return clampMaxShiftHours(r.rows[0]?.qr_max_shift_hours)
+  } catch {
+    return clampMaxShiftHours(null)
+  }
+}
 
 interface Queryable {
   query<R extends object>(sql: string, params?: unknown[]): Promise<{ rows: R[] }>
@@ -205,8 +230,9 @@ async function classifyDevice(db: Queryable, schema: string, employeeId: string,
  */
 export async function recordAutoPunch(schema: string, employeeId: string, input: AutoPunchInput): Promise<AutoPunchResult> {
   if (!isValidSchemaName(schema)) throw new Error('Schéma tenant invalide')
-  const { start, end, workDate } = utcDayBounds(input.nowMs)
+  const { workDate } = utcDayBounds(input.nowMs)
   const now = new Date(input.nowMs)
+  const dedupKey = input.dedupKey ? `${input.source}|${input.dedupKey}` : `${input.source}|${employeeId}|${now.toISOString()}`
   const client = await pool.connect()
   let result: AutoPunchResult
   try {
@@ -214,27 +240,40 @@ export async function recordAutoPunch(schema: string, employeeId: string, input:
     // Verrou consultatif de transaction, propre au salarié : sérialise
     // « lire le dernier pointage → décider → écrire ».
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`attendance-qr|${schema}|${employeeId}`])
+
+    // Idempotence : un rejeu (file hors ligne, double soumission) renvoie le
+    // pointage d'origine — ni un second pointage, ni un sens inversé.
+    if (input.dedupKey) {
+      const prior = await client.query<LastPunchRow>(
+        `SELECT punched_at, direction FROM "${schema}".attendance_punches
+          WHERE device_id = $1 AND dedup_key = $2 LIMIT 1`,
+        [input.kioskId, dedupKey],
+      )
+      const p = prior.rows[0]
+      if (p) {
+        await client.query('COMMIT')
+        const d = p.direction === 'in' || p.direction === 'out' ? p.direction : 'unknown'
+        return { status: 'duplicate', direction: d, at: asDate(p.punched_at), replay: true }
+      }
+    }
+
+    const maxShiftHours = await loadMaxShiftHours(client, schema)
+    // Dernier pointage AU PLUS TARD à l'heure de celui-ci (un scan hors ligne
+    // rejoué se place à son heure de lecture), sans borne de jour calendaire.
     const last = await client.query<LastPunchRow>(
-      `SELECT punched_at, direction,
-              (SELECT COUNT(*) FROM "${schema}".attendance_punches c
-                WHERE c.employee_id = $1 AND c.punched_at >= $2 AND c.punched_at < $3) AS total
-         FROM "${schema}".attendance_punches
-        WHERE employee_id = $1 AND punched_at >= $4 AND punched_at < $3
+      `SELECT punched_at, direction FROM "${schema}".attendance_punches
+        WHERE employee_id = $1 AND punched_at <= $2
         ORDER BY punched_at DESC
         LIMIT 1`,
-      // $4 : on regarde aussi les 2 minutes qui précèdent minuit, pour que
-      // l'anti-doublon ne saute pas au changement de jour.
-      [employeeId, start, end, new Date(Math.min(start.getTime(), input.nowMs - DUPLICATE_SCAN_MS))],
+      [employeeId, now],
     )
     const row = last.rows[0]
-    const lastPunch = row
-      ? { punchedAt: row.punched_at instanceof Date ? row.punched_at : new Date(row.punched_at), direction: row.direction }
-      : null
-    const decision = decideAutoDirection(lastPunch, Number(row?.total ?? 0), input.nowMs)
+    const lastPunch = row ? { punchedAt: asDate(row.punched_at), direction: row.direction } : null
+    const decision = decideAutoDirection(lastPunch, input.nowMs, maxShiftHours)
 
     if (decision.kind === 'duplicate') {
       await client.query('COMMIT')
-      result = { status: 'duplicate', direction: decision.previousDirection, at: decision.previousAt }
+      result = { status: 'duplicate', direction: decision.previousDirection, at: decision.previousAt, replay: false }
     } else {
       const deviceStatus = input.deviceHash === undefined
         ? null
@@ -249,14 +288,35 @@ export async function recordAutoPunch(schema: string, employeeId: string, input:
           JSON.stringify({
             kioskId: input.kioskId, mode: input.source, ...(input.context ?? {}),
             ...(deviceStatus ? { deviceStatus } : {}),
+            ...(decision.missingOutSince ? { missingOutSince: decision.missingOutSince.toISOString() } : {}),
           }),
-          `${input.source}|${employeeId}|${now.toISOString()}`,
+          dedupKey,
         ],
       )
       const punchId = ins.rows[0]?.id
       if (!punchId) throw new Error('INSERT du pointage sans ligne retournée')
+      if (decision.missingOutSince) {
+        // Alerte « sortie manquante » dans les avertissements de la badgeuse,
+        // une seule par entrée restée ouverte (idempotente sur son heure).
+        const entryAt = decision.missingOutSince.toISOString()
+        await client.query(
+          `INSERT INTO "${schema}".attendance_warnings
+             (employee_id, tier, trigger_reason, occurrence_dates, threshold_snapshot, status)
+           SELECT $1, $2, $3, ARRAY[$4::date], $5::jsonb, 'active'
+            WHERE NOT EXISTS (
+              SELECT 1 FROM "${schema}".attendance_warnings
+               WHERE employee_id = $1 AND tier = $2 AND threshold_snapshot->>'entryAt' = $6)`,
+          [
+            employeeId, MISSING_OUT_TIER, 'Sortie non pointée', entryAt.slice(0, 10),
+            JSON.stringify({ entryAt, maxShiftHours, source: 'qr' }), entryAt,
+          ],
+        )
+      }
       await client.query('COMMIT')
-      result = { status: 'punched', punchId, direction: decision.direction, at: now, deviceStatus }
+      result = {
+        status: 'punched', punchId, direction: decision.direction, at: now, deviceStatus,
+        missingOutSince: decision.missingOutSince ?? null,
+      }
     }
   } catch (err) {
     await client.query('ROLLBACK').catch(() => undefined)

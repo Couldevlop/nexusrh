@@ -568,6 +568,9 @@ export async function ensureTenantSchema(schemaName: string): Promise<void> {
     // Lien badgeuse -> paie (attendance-payroll.service) : paramétrage jsonb,
     // vide = désactivé. Lu de façon tolérante, jamais d'erreur de paie.
     `ALTER TABLE "${schemaName}".attendance_config ADD COLUMN IF NOT EXISTS payroll_link jsonb NOT NULL DEFAULT '{}'`,
+    // Badgeuse QR : durée maximale d'un poste (h) ; au-delà, une entrée restée
+    // ouverte est une « sortie manquante » et le pointage suivant est une entrée.
+    `ALTER TABLE "${schemaName}".attendance_config ADD COLUMN IF NOT EXISTS qr_max_shift_hours integer NOT NULL DEFAULT 16`,
     // Badgeuse par QR code (bornes + badges) — DDL partagé avec provisioning.
     ...attendanceQrTableStatements(schemaName),
 

@@ -36,7 +36,13 @@ import {
 
 const KIOSK_HEADER = 'x-kiosk-token'
 
-const scanBody = z.object({ code: z.string().min(1).max(200) }).strict()
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+const scanBody = z.object({
+  code: z.string().min(1).max(200),
+  // Identifiant unique du scan, généré par la borne : un rejeu ne double jamais le pointage.
+  scanId: z.string().regex(UUID_RE).optional(),
+}).strict()
 
 function kioskToken(request: FastifyRequest): string {
   const v = request.headers[KIOSK_HEADER]
@@ -167,6 +173,7 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
         }
         const result = await recordAutoPunch(kiosk.schema, row.employee_id, {
           source: 'qr_badge', kioskId: kiosk.kioskId, nowMs: Date.now(), context: { badgeId: row.id },
+          ...(parsed.success && parsed.data.scanId ? { dedupKey: `scan|${parsed.data.scanId.toLowerCase()}` } : {}),
         })
         pool.query(`UPDATE "${kiosk.schema}".attendance_badges SET last_used_at = now() WHERE id = $1`, [row.id])
           .catch(() => undefined)

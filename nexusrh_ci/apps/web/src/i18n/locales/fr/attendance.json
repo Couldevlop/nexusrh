@@ -95,7 +95,8 @@
     },
     "tiers": {
       "avertissement": "Avertissement",
-      "demande_explication": "Demande d'explication"
+      "demande_explication": "Demande d'explication",
+      "sortie_manquante": "Sortie manquante"
     },
     "statuses": {
       "active": "Actif",

@@ -95,7 +95,8 @@
     },
     "tiers": {
       "avertissement": "Warning",
-      "demande_explication": "Explanation request"
+      "demande_explication": "Explanation request",
+      "sortie_manquante": "Missing clock-out"
     },
     "statuses": {
       "active": "Active",

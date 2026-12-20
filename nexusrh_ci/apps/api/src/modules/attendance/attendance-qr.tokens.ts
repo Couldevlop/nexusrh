@@ -175,34 +175,51 @@ export interface LastPunch {
 }
 
 export type AutoPunchDecision =
-  | { kind: 'punch'; direction: 'in' | 'out' }
+  | { kind: 'punch'; direction: 'in' | 'out'; missingOutSince?: Date }
   | { kind: 'duplicate'; previousAt: Date; previousDirection: 'in' | 'out' | 'unknown' }
 
 function asDirection(d: string): 'in' | 'out' | 'unknown' {
   return d === 'in' || d === 'out' ? d : 'unknown'
 }
 
+/** Durée maximale d'un poste par défaut : au-delà, une entrée restée ouverte est « sortie manquante ». */
+export const DEFAULT_MAX_SHIFT_HOURS = 16
+export const MIN_MAX_SHIFT_HOURS = 4
+export const MAX_MAX_SHIFT_HOURS = 24
+
+/** Seuil lu en base, borné [4, 24] h (repli 16 h). */
+export function clampMaxShiftHours(raw: unknown): number {
+  const n = Math.trunc(Number(raw))
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_MAX_SHIFT_HOURS
+  return Math.min(MAX_MAX_SHIFT_HOURS, Math.max(MIN_MAX_SHIFT_HOURS, n))
+}
+
 /**
- * Sens d'un nouveau pointage QR, à partir des pointages DU JOUR du salarié
- * (toutes sources confondues : borne, badgeuse, correction RH).
+ * Sens d'un nouveau pointage QR à partir du DERNIER pointage du salarié
+ * (toutes sources), indépendamment du jour calendaire — un poste de nuit
+ * (entrée 22 h, sortie 6 h le lendemain) se ferme normalement.
  *  - Dernier pointage il y a moins de 2 minutes → doublon, rien n'est écrit.
- *  - Aucun pointage aujourd'hui → entrée.
- *  - Sinon on alterne avec le dernier : entrée → sortie, sortie → entrée. Un
- *    dernier pointage de sens inconnu (badgeuse externe sans sens) est tranché
- *    par la parité du nombre de pointages du jour (pair → entrée).
+ *  - Dernier pointage il y a moins de `maxShiftHours` : entrée → sortie,
+ *    sortie → entrée (sens inconnu d'une badgeuse externe → entrée).
+ *  - Au-delà, ou aucun pointage → entrée. Si ce dernier pointage était une
+ *    entrée, la sortie a été oubliée : `missingOutSince` porte son heure.
  */
 export function decideAutoDirection(
   last: LastPunch | null,
-  countToday: number,
   nowMs: number,
+  maxShiftHours: number = DEFAULT_MAX_SHIFT_HOURS,
 ): AutoPunchDecision {
-  if (last && nowMs - last.punchedAt.getTime() < DUPLICATE_SCAN_MS && nowMs >= last.punchedAt.getTime()) {
+  if (!last) return { kind: 'punch', direction: 'in' }
+  const gap = nowMs - last.punchedAt.getTime()
+  if (gap < DUPLICATE_SCAN_MS && gap >= 0) {
     return { kind: 'duplicate', previousAt: last.punchedAt, previousDirection: asDirection(last.direction) }
   }
-  if (!last || countToday <= 0) return { kind: 'punch', direction: 'in' }
-  if (last.direction === 'in') return { kind: 'punch', direction: 'out' }
-  if (last.direction === 'out') return { kind: 'punch', direction: 'in' }
-  return { kind: 'punch', direction: countToday % 2 === 0 ? 'in' : 'out' }
+  if (gap < maxShiftHours * 3_600_000) {
+    return { kind: 'punch', direction: last.direction === 'in' ? 'out' : 'in' }
+  }
+  return last.direction === 'in'
+    ? { kind: 'punch', direction: 'in', missingOutSince: last.punchedAt }
+    : { kind: 'punch', direction: 'in' }
 }
 
 /** Bornes [début, fin[ du jour UTC (Abidjan = UTC+0, convention du module). */

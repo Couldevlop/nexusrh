@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   BADGE_ALPHABET, QR_WINDOW_MS, decideAutoDirection, displayName, generateBadgeCode, generateKioskToken,
-  normalizeBadgeCode, normalizeDeviceId, parseKioskToken, signRotatingToken, utcDayBounds, verifyRotatingToken,
-  checkGeofence, haversineMeters, roundCoord,
+  normalizeBadgeCode, normalizeDeviceId, parseKioskToken, signRotatingToken, verifyRotatingToken,
+  checkGeofence, haversineMeters, roundCoord, clampMaxShiftHours,
 } from './attendance-qr.tokens.js'
 
 const KIOSK_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -52,42 +52,48 @@ describe('QR tournant (mode A)', () => {
   })
 })
 
-describe('Sens automatique', () => {
+describe('sens automatique (dernier pointage de moins de 16 h)', () => {
   const at = (ms: number) => new Date(T0 + ms)
-
-  it('premier scan du jour = entrée', () => {
-    expect(decideAutoDirection(null, 0, T0)).toEqual({ kind: 'punch', direction: 'in' })
+  const H = 3_600_000
+  it('aucun pointage → entrée', () => {
+    expect(decideAutoDirection(null, T0)).toEqual({ kind: 'punch', direction: 'in' })
   })
 
   it('alternance entrée → sortie → entrée', () => {
-    expect(decideAutoDirection({ punchedAt: at(0), direction: 'in' }, 1, T0 + 3 * 3_600_000))
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'in' }, T0 + 3 * H)).toEqual({ kind: 'punch', direction: 'out' })
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'out' }, T0 + 600_000)).toEqual({ kind: 'punch', direction: 'in' })
+  })
+
+  it('double scan à moins de 2 minutes → doublon', () => {
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'in' }, T0 + 119_999).kind).toBe('duplicate')
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'in' }, T0 + 120_000).kind).toBe('punch')
+  })
+
+  it('poste de nuit : entrée 22 h, sortie 6 h le lendemain', () => {
+    const entry = new Date('2026-12-20T22:00:00Z')
+    expect(decideAutoDirection({ punchedAt: entry, direction: 'in' }, Date.parse('2026-12-21T06:00:00Z')))
       .toEqual({ kind: 'punch', direction: 'out' })
-    expect(decideAutoDirection({ punchedAt: at(0), direction: 'out' }, 2, T0 + 600_000))
-      .toEqual({ kind: 'punch', direction: 'in' })
   })
 
-  it('double scan à moins de 2 minutes → doublon, rien n’est écrit', () => {
-    const d = decideAutoDirection({ punchedAt: at(0), direction: 'in' }, 1, T0 + 119_999)
-    expect(d.kind).toBe('duplicate')
-    expect(decideAutoDirection({ punchedAt: at(0), direction: 'in' }, 1, T0 + 120_000).kind).toBe('punch')
+  it('entrée de plus de 16 h : sortie manquante, le pointage est une entrée', () => {
+    const d = decideAutoDirection({ punchedAt: at(0), direction: 'in' }, T0 + 16 * H)
+    expect(d).toEqual({ kind: 'punch', direction: 'in', missingOutSince: at(0) })
   })
 
-  it('sens inconnu (badgeuse externe) tranché par la parité du jour', () => {
-    expect(decideAutoDirection({ punchedAt: at(0), direction: 'unknown' }, 1, T0 + 600_000))
-      .toEqual({ kind: 'punch', direction: 'out' })
-    expect(decideAutoDirection({ punchedAt: at(0), direction: 'unknown' }, 2, T0 + 600_000))
-      .toEqual({ kind: 'punch', direction: 'in' })
+  it('sortie de plus de 16 h : simple entrée, aucune alerte', () => {
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'out' }, T0 + 20 * H)).toEqual({ kind: 'punch', direction: 'in' })
   })
 
-  it('dernier pointage de la veille (count du jour = 0) → entrée', () => {
-    expect(decideAutoDirection({ punchedAt: at(0), direction: 'in' }, 0, T0 + 300_000))
-      .toEqual({ kind: 'punch', direction: 'in' })
+  it('seuil réglable par tenant (borné 4–24 h)', () => {
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'in' }, T0 + 9 * H, 8).kind).toBe('punch')
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'in' }, T0 + 9 * H, 8)).toMatchObject({ direction: 'in', missingOutSince: at(0) })
+    expect(clampMaxShiftHours(null)).toBe(16)
+    expect(clampMaxShiftHours(2)).toBe(4)
+    expect(clampMaxShiftHours(48)).toBe(24)
   })
 
-  it('bornes du jour UTC (Abidjan)', () => {
-    const b = utcDayBounds(Date.parse('2026-12-20T23:59:00Z'))
-    expect(b.workDate).toBe('2026-12-20')
-    expect(b.end.toISOString()).toBe('2026-12-21T00:00:00.000Z')
+  it('sens inconnu (badgeuse externe) → entrée', () => {
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'unknown' }, T0 + 600_000)).toEqual({ kind: 'punch', direction: 'in' })
   })
 })
 
