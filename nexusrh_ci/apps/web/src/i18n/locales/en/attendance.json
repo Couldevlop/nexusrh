@@ -6,7 +6,8 @@
     "punches": "Punches",
     "days": "Lateness & absences",
     "warnings": "Warnings",
-    "config": "Configuration"
+    "config": "Configuration",
+    "kiosks": "QR kiosks"
   },
   "dashboard": {
     "loading": "Loading…",
@@ -306,5 +307,151 @@
     "maxPercentOfBase": "Deduction cap (% of base salary)",
     "saved": "Payroll link saved.",
     "saveError": "Failed to save the payroll link."
+  },
+  "sources": {
+    "device": "Time clock",
+    "manual": "HR correction",
+    "qr_phone": "Kiosk QR (phone)",
+    "qr_badge": "QR badge",
+    "unusualDevice": "Unusual device"
+  },
+  "kiosk": {
+    "screen": {
+      "loading": {
+        "title": "Starting the kiosk…",
+        "body": "Checking the pairing."
+      },
+      "unpaired": {
+        "title": "Kiosk not paired",
+        "body": "Open on this tablet the pairing link provided by your HR department (\"QR kiosks\" tab of the Time clock)."
+      },
+      "moduleDisabled": {
+        "title": "Clocking unavailable",
+        "body": "The Time clock module is not enabled for your organisation."
+      },
+      "offline": {
+        "title": "Service temporarily unavailable",
+        "body": "Please try again in a few minutes."
+      },
+      "network": {
+        "title": "Cannot connect",
+        "body": "Check the kiosk's internet connection. Retrying automatically."
+      }
+    },
+    "modeA": {
+      "title": "Scan with your phone",
+      "alt": "Clock-in QR code",
+      "loading": "Loading QR…",
+      "hint": "Open your phone camera, aim at the QR code and sign in if needed. The code changes every 30 seconds."
+    },
+    "modeB": {
+      "title": "Show your badge",
+      "hint": "Hold your QR badge in front of the reader.",
+      "cameraOn": "Turn camera on",
+      "cameraOff": "Turn camera off",
+      "cameraError": "Camera unavailable: use the badge reader.",
+      "inputLabel": "Badge reading",
+      "inputPlaceholder": "Badge reader ready"
+    },
+    "feedback": {
+      "in": "In {{time}}",
+      "out": "Out {{time}}",
+      "duplicate": "Already clocked at {{time}}",
+      "unknown": "Unknown or revoked badge",
+      "wrongSite": "This kiosk is not the one for your site",
+      "locked": "Clocking temporarily unavailable",
+      "error": "Error, please try again"
+    }
+  },
+  "pointer": {
+    "loading": "Clocking in progress…",
+    "in": "Clock-in recorded at {{time}}",
+    "out": "Clock-out recorded at {{time}}",
+    "duplicate": "Already clocked at {{time}}",
+    "expired": "QR expired, scan the QR shown on the kiosk again.",
+    "invalid": "Invalid QR, scan the QR shown on the kiosk again.",
+    "notAllowed": "Sign in with your NexusRH account.",
+    "wrongSite": "This kiosk is not the one for your site.",
+    "locked": "Clocking temporarily unavailable.",
+    "error": "Error, please try again.",
+    "login": "Sign in",
+    "unusualDevice": "Clocked from an unusual device: your HR department has been notified."
+  },
+  "kiosks": {
+    "title": "Clocking kiosks",
+    "new": "New kiosk",
+    "help": "Install a tablet at the entrance and open the pairing link on it. Mode A: the kiosk shows a QR code that employees scan with their phone. Mode B: the kiosk reads the employee's personal QR badge.",
+    "form": {
+      "name": "Kiosk name",
+      "namePlaceholder": "e.g. Main entrance",
+      "entity": "Subsidiary / site",
+      "entityAll": "All subsidiaries",
+      "modePhone": "Mode A — QR shown, scanned by the employee's phone",
+      "modeBadge": "Mode B — personal badge read by the kiosk",
+      "cancel": "Cancel",
+      "submit": "Create kiosk"
+    },
+    "pairingTitle": "Pairing link for \"{{name}}\"",
+    "pairingWarning": "This link is shown only once. Open it on the kiosk tablet, then close this message. Do not share it.",
+    "pairingDone": "I opened the link on the kiosk",
+    "copy": "Copy",
+    "copied": "Link copied",
+    "cols": {
+      "name": "Kiosk",
+      "modes": "Modes",
+      "lastSeen": "Last activity",
+      "status": "Status"
+    },
+    "modeA": "QR shown",
+    "modeB": "Badges",
+    "never": "Never",
+    "statusActive": "Active",
+    "statusRevoked": "Revoked",
+    "rotate": "Renew link",
+    "confirmRotate": "The old link will stop working and the kiosk will have to be paired again. Continue?",
+    "revoke": "Revoke kiosk",
+    "confirmRevoke": "The kiosk will no longer record clock-ins. This cannot be undone.",
+    "revoked": "Kiosk revoked",
+    "empty": "No kiosk configured.",
+    "loadError": "Unable to load kiosks.",
+    "errors": {
+      "create": "Failed to create the kiosk",
+      "rotate": "Failed to renew the link",
+      "revoke": "Failed to revoke",
+      "update": "Failed to update"
+    }
+  },
+  "badges": {
+    "title": "Personal QR badges",
+    "help": "Select employees, then print their badges. A reissued badge replaces the old one, which stops working immediately.",
+    "search": "Search an employee",
+    "issueSelected": "Issue and print ({{count}})",
+    "issue": "Issue",
+    "confirmReissueTitle": "Reissue badges",
+    "confirmReissue": "{{count}} employee(s) already have a badge: the old badge will stop working.",
+    "selectAll": "Select all",
+    "cols": {
+      "employee": "Employee",
+      "badge": "Badge"
+    },
+    "issuedOn": "Issued on {{date}}",
+    "none": "No badge",
+    "revoke": "Revoke badge",
+    "confirmRevoke": "This employee's badge will stop working.",
+    "revoked": "Badge revoked",
+    "resetDevice": "Reset phone",
+    "confirmResetDevice": "The next phone this employee uses to clock in will become their reference device.",
+    "deviceReset": "Reference phone reset",
+    "print": "Print",
+    "closePrint": "Close",
+    "printHint": "{{count}} badge(s) ready. Print them now: they cannot be shown again (reprint = reissue).",
+    "qrAlt": "QR badge of {{name}}",
+    "number": "Employee no.",
+    "loadError": "Unable to load badges.",
+    "errors": {
+      "issue": "Failed to issue badges",
+      "revoke": "Failed to revoke the badge",
+      "reset": "Failed to reset"
+    }
   }
 }

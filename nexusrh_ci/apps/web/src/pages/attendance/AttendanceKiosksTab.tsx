@@ -1,0 +1,340 @@
+/**
+ * Onglet « Bornes QR » de la Badgeuse (admin / hr_manager / hr_officer).
+ *
+ *  - Bornes : création (lien d'appairage affiché UNE seule fois), modes A/B,
+ *    renouvellement du lien, révocation.
+ *  - Badges : sélection des salariés du périmètre, émission ou réémission
+ *    (l'ancien badge cesse de fonctionner), impression, révocation,
+ *    réinitialisation de l'appareil de référence du mode A.
+ *
+ * Le code d'un badge n'est stocké que haché : la page d'impression n'existe
+ * qu'au moment de l'émission. Réimprimer = réémettre.
+ */
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { Copy, Plus, Printer, RefreshCw, ShieldOff, Smartphone, QrCode, X } from 'lucide-react'
+import { api, formatDate } from '@/lib/api'
+import { useAuthStore } from '@/stores/authStore'
+import { confirmDialog } from '@/components/shared/ConfirmDialog'
+import { svgDataUrl } from '@/lib/attendance-qr'
+
+interface KioskRow {
+  id: string; name: string; legal_entity_id: string | null; mode_phone: boolean; mode_badge: boolean
+  created_at: string; token_rotated_at: string; last_seen_at: string | null; revoked_at: string | null
+}
+interface BadgeRow {
+  employee_id: string; first_name: string; last_name: string; employee_number: string | null
+  badge_id: string | null; issued_at: string | null; last_used_at: string | null
+}
+interface IssuedBadge {
+  employeeId: string; firstName: string; lastName: string; employeeNumber: string | null; qrSvg: string; issuedAt: string
+}
+interface LegalEntity { id: string; name: string }
+
+const FIELD = 'w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm'
+
+function errorMessage(err: unknown, fallback: string): string {
+  const data = (err as { response?: { data?: { error?: string } } } | undefined)?.response?.data
+  return data?.error ?? fallback
+}
+
+export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean, msg: string) => void }) {
+  const { t } = useTranslation('attendance')
+  const qc = useQueryClient()
+  const tenant = useAuthStore((s) => s.tenantConfig)
+
+  // ── Bornes ──────────────────────────────────────────────────────────────
+  const kiosksQ = useQuery({
+    queryKey: ['attendance', 'kiosks'],
+    queryFn: async () => (await api.get('/attendance/kiosks')).data.data as KioskRow[],
+  })
+  const entitiesQ = useQuery({
+    queryKey: ['legal-entities', 'min'],
+    enabled: !!tenant?.hasSubsidiaries,
+    queryFn: async () => ((await api.get('/settings/legal-entities')).data.data ?? []) as LegalEntity[],
+  })
+  const [showForm, setShowForm] = useState(false)
+  const [form, setForm] = useState({ name: '', legalEntityId: '', modePhone: true, modeBadge: true })
+  const [pairing, setPairing] = useState<{ name: string; url: string } | null>(null)
+
+  const createMut = useMutation({
+    mutationFn: async () => (await api.post('/attendance/kiosks', {
+      name: form.name.trim(), legalEntityId: form.legalEntityId || null, modePhone: form.modePhone, modeBadge: form.modeBadge,
+    })).data.data as { name: string; pairingUrl: string },
+    onSuccess: (d) => {
+      setPairing({ name: d.name, url: d.pairingUrl })
+      setShowForm(false)
+      setForm({ name: '', legalEntityId: '', modePhone: true, modeBadge: true })
+      void qc.invalidateQueries({ queryKey: ['attendance', 'kiosks'] })
+    },
+    onError: (e) => onFlash(false, errorMessage(e, t('kiosks.errors.create'))),
+  })
+  const rotateMut = useMutation({
+    mutationFn: async (k: KioskRow) => ({ name: k.name, url: ((await api.post(`/attendance/kiosks/${k.id}/rotate`)).data.data as { pairingUrl: string }).pairingUrl }),
+    onSuccess: (d) => { setPairing(d); void qc.invalidateQueries({ queryKey: ['attendance', 'kiosks'] }) },
+    onError: (e) => onFlash(false, errorMessage(e, t('kiosks.errors.rotate'))),
+  })
+  const revokeMut = useMutation({
+    mutationFn: async (id: string) => api.post(`/attendance/kiosks/${id}/revoke`),
+    onSuccess: () => { onFlash(true, t('kiosks.revoked')); void qc.invalidateQueries({ queryKey: ['attendance', 'kiosks'] }) },
+    onError: (e) => onFlash(false, errorMessage(e, t('kiosks.errors.revoke'))),
+  })
+  const toggleModeMut = useMutation({
+    mutationFn: async (p: { id: string; modePhone?: boolean; modeBadge?: boolean }) =>
+      api.patch(`/attendance/kiosks/${p.id}`, { modePhone: p.modePhone, modeBadge: p.modeBadge }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['attendance', 'kiosks'] }) },
+    onError: (e) => onFlash(false, errorMessage(e, t('kiosks.errors.update'))),
+  })
+
+  // ── Badges ──────────────────────────────────────────────────────────────
+  const badgesQ = useQuery({
+    queryKey: ['attendance', 'badges'],
+    queryFn: async () => (await api.get('/attendance/badges')).data.data as BadgeRow[],
+  })
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [filter, setFilter] = useState('')
+  const [printed, setPrinted] = useState<IssuedBadge[] | null>(null)
+  const issueMut = useMutation({
+    mutationFn: async (ids: string[]) => (await api.post('/attendance/badges/issue', { employeeIds: ids })).data.data as { badges: IssuedBadge[]; reissued: number },
+    onSuccess: (d) => {
+      setPrinted(d.badges)
+      setSelected(new Set())
+      void qc.invalidateQueries({ queryKey: ['attendance', 'badges'] })
+    },
+    onError: (e) => onFlash(false, errorMessage(e, t('badges.errors.issue'))),
+  })
+  const revokeBadgeMut = useMutation({
+    mutationFn: async (employeeId: string) => api.post(`/attendance/badges/${employeeId}/revoke`),
+    onSuccess: () => { onFlash(true, t('badges.revoked')); void qc.invalidateQueries({ queryKey: ['attendance', 'badges'] }) },
+    onError: (e) => onFlash(false, errorMessage(e, t('badges.errors.revoke'))),
+  })
+  const resetDeviceMut = useMutation({
+    mutationFn: async (employeeId: string) => api.post(`/attendance/badges/${employeeId}/reset-device`),
+    onSuccess: () => onFlash(true, t('badges.deviceReset')),
+    onError: (e) => onFlash(false, errorMessage(e, t('badges.errors.reset'))),
+  })
+
+  const rows = (badgesQ.data ?? []).filter((r) => {
+    const q = filter.trim().toLowerCase()
+    return !q || `${r.first_name} ${r.last_name} ${r.employee_number ?? ''}`.toLowerCase().includes(q)
+  })
+  const toggle = (id: string) => setSelected((s) => {
+    const n = new Set(s)
+    if (n.has(id)) n.delete(id); else n.add(id)
+    return n
+  })
+
+  const issueSelected = async () => {
+    const ids = [...selected]
+    const replacing = (badgesQ.data ?? []).filter((r) => selected.has(r.employee_id) && r.badge_id).length
+    if (replacing > 0 && !(await confirmDialog({
+      title: t('badges.confirmReissueTitle'), message: t('badges.confirmReissue', { count: replacing }),
+      confirmLabel: t('badges.issue'), danger: true,
+    }))) return
+    issueMut.mutate(ids)
+  }
+
+  // ── Page d'impression (seulement juste après l'émission) ────────────────
+  if (printed) {
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 print:hidden">
+          <p className="text-sm text-muted-foreground">{t('badges.printHint', { count: printed.length })}</p>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">
+              <Printer className="h-4 w-4" /> {t('badges.print')}
+            </button>
+            <button type="button" onClick={() => setPrinted(null)} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm">
+              <X className="h-4 w-4" /> {t('badges.closePrint')}
+            </button>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 print:grid-cols-3" data-testid="badge-print-grid">
+          {printed.map((b) => (
+            <div key={b.employeeId} className="flex break-inside-avoid flex-col items-center gap-2 rounded-xl border border-border bg-white p-4 text-slate-900">
+              {tenant?.logoUrl
+                ? <img src={tenant.logoUrl} alt="" className="h-8 w-auto" />
+                : <p className="text-xs font-semibold uppercase tracking-wide">{tenant?.name ?? ''}</p>}
+              <img src={svgDataUrl(b.qrSvg)} alt={t('badges.qrAlt', { name: `${b.firstName} ${b.lastName}` })} className="h-40 w-40" />
+              <p className="text-center text-sm font-bold">{b.firstName} {b.lastName}</p>
+              {b.employeeNumber && <p className="text-xs">{t('badges.number')} {b.employeeNumber}</p>}
+            </div>
+          ))}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-8">
+      {/* ── Lien d'appairage (affichage unique) ── */}
+      {pairing && (
+        <div className="max-w-2xl space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-900" data-testid="pairing-link">
+          <p className="text-sm font-semibold">{t('kiosks.pairingTitle', { name: pairing.name })}</p>
+          <p className="text-xs">{t('kiosks.pairingWarning')}</p>
+          <div className="flex gap-2">
+            <input readOnly value={pairing.url} className={`${FIELD} font-mono text-xs`} onFocus={(e) => e.currentTarget.select()} />
+            <button type="button" onClick={() => { void navigator.clipboard?.writeText(pairing.url).then(() => onFlash(true, t('kiosks.copied'))) }}
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-400 px-2 text-xs"><Copy className="h-3.5 w-3.5" />{t('kiosks.copy')}</button>
+          </div>
+          <button type="button" onClick={() => setPairing(null)} className="text-xs underline">{t('kiosks.pairingDone')}</button>
+        </div>
+      )}
+
+      {/* ── Bornes ── */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-sm font-semibold"><QrCode className="h-4 w-4" />{t('kiosks.title')}</h2>
+          <button type="button" onClick={() => setShowForm((s) => !s)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground">
+            <Plus className="h-4 w-4" /> {t('kiosks.new')}
+          </button>
+        </div>
+        <p className="text-xs text-muted-foreground">{t('kiosks.help')}</p>
+
+        {showForm && (
+          <div className="max-w-2xl space-y-3 rounded-xl border border-border bg-card p-4">
+            <label className="block text-sm">
+              <span className="mb-1 block text-muted-foreground">{t('kiosks.form.name')}</span>
+              <input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className={FIELD}
+                placeholder={t('kiosks.form.namePlaceholder')} />
+            </label>
+            {tenant?.hasSubsidiaries && (
+              <label className="block text-sm">
+                <span className="mb-1 block text-muted-foreground">{t('kiosks.form.entity')}</span>
+                <select value={form.legalEntityId} onChange={(e) => setForm((f) => ({ ...f, legalEntityId: e.target.value }))} className={FIELD}>
+                  <option value="">{t('kiosks.form.entityAll')}</option>
+                  {(entitiesQ.data ?? []).map((le) => <option key={le.id} value={le.id}>{le.name}</option>)}
+                </select>
+              </label>
+            )}
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.modePhone} onChange={(e) => setForm((f) => ({ ...f, modePhone: e.target.checked }))} />
+              {t('kiosks.form.modePhone')}
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.modeBadge} onChange={(e) => setForm((f) => ({ ...f, modeBadge: e.target.checked }))} />
+              {t('kiosks.form.modeBadge')}
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowForm(false)} className="rounded-lg border border-border px-3 py-1.5 text-sm">{t('kiosks.form.cancel')}</button>
+              <button type="button" disabled={!form.name.trim() || (!form.modePhone && !form.modeBadge) || createMut.isPending}
+                onClick={() => createMut.mutate()}
+                className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50">
+                {t('kiosks.form.submit')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {kiosksQ.isError && <p className="text-sm text-destructive">{t('kiosks.loadError')}</p>}
+        {kiosksQ.data && kiosksQ.data.length === 0 && <p className="text-sm text-muted-foreground">{t('kiosks.empty')}</p>}
+        {kiosksQ.data && kiosksQ.data.length > 0 && (
+          <div className="overflow-x-auto rounded-xl border border-border">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2">{t('kiosks.cols.name')}</th>
+                  <th className="px-3 py-2">{t('kiosks.cols.modes')}</th>
+                  <th className="px-3 py-2">{t('kiosks.cols.lastSeen')}</th>
+                  <th className="px-3 py-2">{t('kiosks.cols.status')}</th>
+                  <th className="px-3 py-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {kiosksQ.data.map((k) => (
+                  <tr key={k.id} className="border-t border-border">
+                    <td className="px-3 py-2 font-medium">{k.name}</td>
+                    <td className="px-3 py-2">
+                      <label className="mr-3 inline-flex items-center gap-1 text-xs">
+                        <input type="checkbox" checked={k.mode_phone} disabled={!!k.revoked_at || toggleModeMut.isPending}
+                          onChange={(e) => toggleModeMut.mutate({ id: k.id, modePhone: e.target.checked })} />{t('kiosks.modeA')}
+                      </label>
+                      <label className="inline-flex items-center gap-1 text-xs">
+                        <input type="checkbox" checked={k.mode_badge} disabled={!!k.revoked_at || toggleModeMut.isPending}
+                          onChange={(e) => toggleModeMut.mutate({ id: k.id, modeBadge: e.target.checked })} />{t('kiosks.modeB')}
+                      </label>
+                    </td>
+                    <td className="px-3 py-2 text-xs text-muted-foreground">{k.last_seen_at ? formatDate(k.last_seen_at) : t('kiosks.never')}</td>
+                    <td className="px-3 py-2 text-xs">{k.revoked_at ? t('kiosks.statusRevoked') : t('kiosks.statusActive')}</td>
+                    <td className="px-3 py-2 text-right">
+                      {!k.revoked_at && (
+                        <div className="inline-flex gap-2">
+                          <button type="button" title={t('kiosks.rotate')} onClick={() => { void (async () => {
+                            if (await confirmDialog({ title: t('kiosks.rotate'), message: t('kiosks.confirmRotate'), confirmLabel: t('kiosks.rotate') })) rotateMut.mutate(k)
+                          })() }} className="rounded border border-border p-1.5"><RefreshCw className="h-3.5 w-3.5" /></button>
+                          <button type="button" title={t('kiosks.revoke')} onClick={() => { void (async () => {
+                            if (await confirmDialog({ title: t('kiosks.revoke'), message: t('kiosks.confirmRevoke'), confirmLabel: t('kiosks.revoke'), danger: true })) revokeMut.mutate(k.id)
+                          })() }} className="rounded border border-border p-1.5 text-destructive"><ShieldOff className="h-3.5 w-3.5" /></button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* ── Badges ── */}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">{t('badges.title')}</h2>
+          <div className="flex gap-2">
+            <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder={t('badges.search')} className={`${FIELD} w-56`} />
+            <button type="button" disabled={selected.size === 0 || issueMut.isPending} onClick={() => { void issueSelected() }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
+              <Printer className="h-4 w-4" /> {t('badges.issueSelected', { count: selected.size })}
+            </button>
+          </div>
+        </div>
+        <p className="text-xs text-muted-foreground">{t('badges.help')}</p>
+        {badgesQ.isError && <p className="text-sm text-destructive">{t('badges.loadError')}</p>}
+        {badgesQ.data && (
+          <div className="max-h-[32rem] overflow-auto rounded-xl border border-border">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-muted text-left text-xs text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2">
+                    <input type="checkbox" aria-label={t('badges.selectAll')}
+                      checked={rows.length > 0 && rows.every((r) => selected.has(r.employee_id))}
+                      onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((r) => r.employee_id)) : new Set())} />
+                  </th>
+                  <th className="px-3 py-2">{t('badges.cols.employee')}</th>
+                  <th className="px-3 py-2">{t('badges.cols.badge')}</th>
+                  <th className="px-3 py-2" />
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.employee_id} className="border-t border-border">
+                    <td className="px-3 py-2">
+                      <input type="checkbox" aria-label={`${r.first_name} ${r.last_name}`} checked={selected.has(r.employee_id)} onChange={() => toggle(r.employee_id)} />
+                    </td>
+                    <td className="px-3 py-2">{r.first_name} {r.last_name}{r.employee_number ? <span className="ml-2 text-xs text-muted-foreground">{r.employee_number}</span> : null}</td>
+                    <td className="px-3 py-2 text-xs">{r.badge_id && r.issued_at ? t('badges.issuedOn', { date: formatDate(r.issued_at) }) : t('badges.none')}</td>
+                    <td className="px-3 py-2 text-right">
+                      <div className="inline-flex gap-2">
+                        <button type="button" title={t('badges.resetDevice')} onClick={() => { void (async () => {
+                          if (await confirmDialog({ title: t('badges.resetDevice'), message: t('badges.confirmResetDevice'), confirmLabel: t('badges.resetDevice') })) resetDeviceMut.mutate(r.employee_id)
+                        })() }} className="rounded border border-border p-1.5"><Smartphone className="h-3.5 w-3.5" /></button>
+                        {r.badge_id && (
+                          <button type="button" title={t('badges.revoke')} onClick={() => { void (async () => {
+                            if (await confirmDialog({ title: t('badges.revoke'), message: t('badges.confirmRevoke'), confirmLabel: t('badges.revoke'), danger: true })) revokeBadgeMut.mutate(r.employee_id)
+                          })() }} className="rounded border border-border p-1.5 text-destructive"><ShieldOff className="h-3.5 w-3.5" /></button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
