@@ -48,6 +48,8 @@ export interface ResolvedKiosk {
   presenceCheck: boolean
   /** Photo de contrôle à chaque pointage validé par la borne. */
   photoEnabled: boolean
+  /** Dernier signal reçu AVANT cette requête (null : borne jamais vue en ligne). */
+  previousSeenAt: Date | null
   qrSecretEnc: string
 }
 
@@ -127,16 +129,22 @@ export async function resolveKiosk(rawToken: unknown, db: Pool = pool): Promise<
     }
     // Signal de vie. Après un silence, la panne est consignée AVANT de répondre :
     // le rejeu des scans hors ligne qui suit s'appuie sur cette fenêtre.
+    // Mise à jour conditionnelle (compare-and-swap sur l'ancienne valeur) :
+    // deux requêtes simultanées après un silence (signal de vie + QR) ne
+    // consignent qu'UNE panne — celle qui gagne la mise à jour.
     const nowDate = new Date()
     const prev = row.last_seen_at ? new Date(row.last_seen_at) : null
-    if (prev && nowDate.getTime() - prev.getTime() > OUTAGE_MIN_GAP_MS) {
+    const won = await db.query(
+      `UPDATE "${tenant.schema_name}".attendance_kiosks SET last_seen_at = $2
+        WHERE id = $1 AND last_seen_at IS NOT DISTINCT FROM $3 RETURNING id`,
+      [row.id, nowDate, prev],
+    ).then((r) => r.rows.length > 0).catch(() => false)
+    if (won && prev && nowDate.getTime() - prev.getTime() > OUTAGE_MIN_GAP_MS) {
       await db.query(
         `INSERT INTO "${tenant.schema_name}".attendance_kiosk_outages (kiosk_id, started_at, ended_at) VALUES ($1, $2, $3)`,
         [row.id, prev, nowDate],
       ).catch(() => undefined)
     }
-    db.query(`UPDATE "${tenant.schema_name}".attendance_kiosks SET last_seen_at = $2 WHERE id = $1`, [row.id, nowDate])
-      .catch(() => undefined)
     return {
       ok: true,
       kiosk: {
@@ -145,6 +153,7 @@ export async function resolveKiosk(rawToken: unknown, db: Pool = pool): Promise<
         modePhone: row.mode_phone, modeBadge: row.mode_badge, qrSecretEnc: row.qr_secret_enc,
         // Colonne absente (ligne d'avant la migration) : la sécurité par défaut.
         presenceCheck: row.presence_check !== false, photoEnabled: row.photo_enabled === true,
+        previousSeenAt: prev,
       },
     }
   } catch {
@@ -177,7 +186,7 @@ export interface AutoPunchInput {
    * pointages en attente » faits SOUS LE VERROU du salarié, dans la même
    * transaction que l'écriture (des rejeux parallèles ne dépassent jamais le plafond).
    */
-  offlineGuard?: { outageId: string }
+  offlineGuard?: { outageId: string | null }
   source: QrPunchSource
   kioskId: string
   /** Heure du pointage (heure serveur, ou heure de lecture corrigée d'un scan hors ligne). */
@@ -411,6 +420,14 @@ export async function previewAutoDirection(schema: string, employeeId: string, n
 
 /** Marge de part et d'autre d'une panne (horloge de la tablette déjà corrigée). */
 export const OUTAGE_MARGIN_MS = 2 * 60_000
+/**
+ * Coupure trop courte pour être consignée (< OUTAGE_MIN_GAP_MS entre deux
+ * signaux) : le serveur ne peut pas la prouver. Un scan rejoué est accepté
+ * sans panne consignée s'il a moins de 4 min 30 (seuil + marge) et que la
+ * borne était déjà connue — l'antidatage possible est borné à cette durée,
+ * et le pointage reste « à valider » par la RH.
+ */
+export const SHORT_BLIP_MAX_AGE_MS = OUTAGE_MIN_GAP_MS + OUTAGE_MARGIN_MS
 
 /**
  * Vrai si `atMs` tombe dans une panne de CETTE borne constatée par le serveur
@@ -439,13 +456,13 @@ export const OFFLINE_PENDING_MAX_PER_DAY = 4
  * sur l'identifiant de scan fourni par le client, qu'il suffirait de changer.
  */
 export async function offlineReplayRefusal(
-  db: Pick<Pool, 'query'>, schema: string, input: { kioskId: string; employeeId: string; atMs: number; outageId: string },
+  db: Pick<Pool, 'query'>, schema: string, input: { kioskId: string; employeeId: string; atMs: number; outageId: string | null },
 ): Promise<'offline_rejected' | 'offline_cap' | null> {
   if (!isValidSchemaName(schema)) return 'offline_rejected'
   const rej = await db.query(
     `SELECT 1 FROM "${schema}".attendance_offline_rejections
       WHERE kiosk_id = $1 AND employee_id = $2
-        AND (punched_at BETWEEN $3 AND $4 OR outage_id = $5)
+        AND (punched_at BETWEEN $3 AND $4 OR outage_id = $5::uuid)
       LIMIT 1`,
     [input.kioskId, input.employeeId,
       new Date(input.atMs - OFFLINE_REJECT_MATCH_MS), new Date(input.atMs + OFFLINE_REJECT_MATCH_MS), input.outageId],

@@ -47,6 +47,31 @@ export function removeQueued(scanId: string): void {
   writeQueue(readQueue().filter((x) => x.scanId !== scanId))
 }
 
+// ── Rejeux refusés : affichés sur la borne (à saisir par la RH) ────────────
+export const OFFLINE_REFUSED_KEY = 'nexusrh:kiosk-offline-refused'
+/** Durée d'affichage d'un refus sur l'écran de la borne. */
+export const REFUSED_DISPLAY_MS = 12 * 3_600_000
+
+function readRefused(): number[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(OFFLINE_REFUSED_KEY) ?? '[]')
+    return Array.isArray(parsed) ? parsed.filter((x): x is number => typeof x === 'number') : []
+  } catch {
+    return []
+  }
+}
+
+/** Mémorise un rejeu refusé ; renvoie le nombre de refus encore affichés. */
+export function recordRefused(nowMs: number = Date.now()): number {
+  const kept = [...readRefused().filter((t) => nowMs - t < REFUSED_DISPLAY_MS), nowMs].slice(-500)
+  try { localStorage.setItem(OFFLINE_REFUSED_KEY, JSON.stringify(kept)) } catch { /* affichage seulement */ }
+  return kept.length
+}
+
+export function refusedCount(nowMs: number = Date.now()): number {
+  return readRefused().filter((t) => nowMs - t < REFUSED_DISPLAY_MS).length
+}
+
 /**
  * Issue d'une requête de la borne :
  *  - `network` : panne (pas de réponse, délai, 5xx) → garder en file, réessayer ;

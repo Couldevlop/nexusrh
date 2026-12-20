@@ -178,9 +178,12 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
     return { rows: db.outages.filter((o) => o.schema === s && o.kiosk_id === p[0] && o.started_at <= (p[1] as Date) && o.ended_at >= (p[2] as Date)).map((o) => ({ id: o.id })) }
   }
   if (sql.includes('attendance_kiosks') && sql.includes('SET last_seen_at = $2')) {
+    // Compare-and-swap : mise à jour seulement si l'ancienne valeur n'a pas bougé.
     const k = db.kiosks.find((x) => x.schema === s && x.id === p[0])
-    if (k) k.last_seen_at = p[1] as Date
-    return { rows: [] }
+    const prev = p[2] as Date | null
+    if (!k || (k.last_seen_at?.getTime() ?? null) !== (prev?.getTime() ?? null)) return { rows: [] }
+    k.last_seen_at = p[1] as Date
+    return { rows: [{ id: k.id }] }
   }
   // ── rejets RH des pointages hors ligne
   if (sql.includes('attendance_offline_rejections')) {
@@ -1571,6 +1574,52 @@ describe('Réglage du seuil « sortie manquante »', () => {
     expect((await put('admin', 30)).statusCode).toBe(400)
     expect((await put('hr_officer', 10)).statusCode).toBe(403)
     expect(db.maxShiftHours).toBe(12)
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Hors ligne — coupure brève, panne consignée une seule fois, photo trop lourde', () => {
+  const scanWith = (payload: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url: '/public/attendance-kiosk/scan', headers: { 'x-kiosk-token': kioskToken }, payload })
+  const heartbeat = () =>
+    app.inject({ method: 'POST', url: '/public/attendance-kiosk/heartbeat', headers: { 'x-kiosk-token': kioskToken } })
+  function badge(): string {
+    const code = generateBadgeCode()
+    db.badges.push({ id: 'b-awa', schema: SOTRA, employee_id: EMP_AWA, token_hash: sha256Hex(code), revoked_at: null })
+    return code
+  }
+
+  it('coupure de quelques dizaines de secondes (aucune panne consignée) : rejeu accepté, à valider', async () => {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 30_000)
+    await heartbeat()
+    expect(db.outages).toHaveLength(0)
+    const code = badge()
+    const res = await scanWith({ code, scanId: '5c1f0000-0000-4000-8000-000000000a01', scannedAt: new Date(Date.now() - 40_000).toISOString() })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(db.punches[0]!.raw)).toMatchObject({ offline: true, review: 'pending' })
+  })
+
+  it('au-delà de 4 min 30 sans panne consignée : refusé', async () => {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 30_000)
+    await heartbeat()
+    const code = badge()
+    const res = await scanWith({ code, scanId: '5c1f0000-0000-4000-8000-000000000a02', scannedAt: new Date(Date.now() - 5 * 60_000).toISOString() })
+    expect(res.json().code).toBe('offline_out_of_window')
+  })
+
+  it('deux requêtes simultanées après un silence : une seule panne consignée', async () => {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 3_600_000)
+    await Promise.all([heartbeat(), heartbeat(), app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': kioskToken } })])
+    expect(db.outages).toHaveLength(1)
+  })
+
+  it('photo trop lourde : le pointage passe, marqué « sans photo »', async () => {
+    db.kiosks[0]!.photo_enabled = true
+    const code = badge()
+    const res = await scanWith({ code, photo: 'A'.repeat(300_000) })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(db.punches[0]!.raw).photo).toBe('missing')
+    expect(db.photos).toHaveLength(0)
   })
 })
 

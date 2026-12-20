@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   classifyError, clockOffset, enqueueScan, keepScreenOn, newScanId, OFFLINE_QUEUE_KEY, OFFLINE_QUEUE_MAX,
-  presenceCodeOf, readQueue, removeQueued,
+  presenceCodeOf, readQueue, recordRefused, refusedCount, REFUSED_DISPLAY_MS, removeQueued,
 } from './kiosk-runtime'
 
 const err = (status: number | null, data: Record<string, unknown> = {}) =>
@@ -81,3 +81,14 @@ describe('écran allumé', () => {
     Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: undefined })
   })
 })
+
+describe('rejeux refusés affichés', () => {
+  it('comptés, puis oubliés après 12 h', () => {
+    expect(recordRefused(1_000)).toBe(1)
+    expect(recordRefused(2_000)).toBe(2)
+    expect(refusedCount(2_000)).toBe(2)
+    expect(refusedCount(1_500 + REFUSED_DISPLAY_MS)).toBe(1)
+    expect(refusedCount(3_000 + REFUSED_DISPLAY_MS)).toBe(0)
+  })
+})
+

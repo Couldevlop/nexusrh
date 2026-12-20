@@ -188,6 +188,8 @@ describe('KioskPage — fiabilité', () => {
     const bodies = postMock.mock.calls.map((c) => c[1] as { scanId: string; scannedAt: string })
     expect(bodies[0]).toMatchObject({ scanId: '5c1f0000-0000-4000-8000-000000000001', scannedAt: '2026-12-20T07:55:00.000Z' })
     expect(bodies[1]).toMatchObject({ scanId: '5c1f0000-0000-4000-8000-000000000002' })
+    // Le refus est visible sur la borne (statut distinct de « hors ligne »).
+    expect((await screen.findByTestId('kiosk-refused-banner')).textContent).toBe('kiosk.offline.refused')
   })
 
   it('rejeu interrompu par une nouvelle panne : le reste de la file est gardé', async () => {

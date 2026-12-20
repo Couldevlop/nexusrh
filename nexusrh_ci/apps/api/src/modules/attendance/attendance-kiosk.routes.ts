@@ -35,7 +35,7 @@ import { config } from '../../config.js'
 import { decrypt } from '@nexusrhci/shared/crypto'
 import { auditTenant } from '../../utils/audit-log.js'
 import { getTenantBillingLock } from '../../services/billing-lock.service.js'
-import { findKioskOutage, kioskAcceptsEmployee, recordLivePunch, qrSvg, recordAutoPunch, resolveKiosk, type ResolvedKiosk } from './attendance-qr.service.js'
+import { findKioskOutage, kioskAcceptsEmployee, recordLivePunch, SHORT_BLIP_MAX_AGE_MS, qrSvg, recordAutoPunch, resolveKiosk, type ResolvedKiosk } from './attendance-qr.service.js'
 import { decodeJpeg, storePunchPhoto } from './attendance-photo.service.js'
 import {
   consumePresenceCode, normalizePresenceCode, presenceCodeHash, presenceLockRemainingMs, recordPresenceOutcome,
@@ -57,7 +57,9 @@ const scanBody = z.object({
   // corrigée par la borne du décalage avec l'horloge du serveur.
   scannedAt: z.string().datetime({ offset: true }).optional(),
   // Photo de contrôle (JPEG base64), si l'option est active sur la borne.
-  photo: z.string().max(200_000).optional(),
+  // Pas de borne de taille ici : une photo trop lourde ne doit jamais faire
+  // échouer le pointage (decodeJpeg la rejette → « sans photo »).
+  photo: z.string().optional(),
 }).strict()
 
 /** Retard maximal accepté pour un scan rejoué après une coupure réseau. */
@@ -106,7 +108,7 @@ function auditKiosk(kiosk: ResolvedKiosk, request: FastifyRequest, action: strin
 const presenceBody = z.object({
   code: z.string().min(1).max(40),
   scanId: z.string().regex(UUID_RE).optional(),
-  photo: z.string().max(200_000).optional(),
+  photo: z.string().optional(),
 }).strict()
 
 /** Réglages de la borne transmis à l'écran (session et signal de vie). */
@@ -219,7 +221,8 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
         // Antidatage impossible : l'heure de lecture doit tomber dans une panne
         // réelle de CETTE borne, constatée par le serveur (silence des signaux de vie).
         outageId = await findKioskOutage(kiosk.schema, kiosk.kioskId, at)
-        if (!outageId) {
+        const shortBlip = !outageId && kiosk.previousSeenAt !== null && at >= punchAtMs - SHORT_BLIP_MAX_AGE_MS
+        if (!outageId && !shortBlip) {
           return refuse('offline_out_of_window', 'Heure de lecture hors d’une coupure constatée de la borne : à saisir par la RH.')
         }
         punchAtMs = Math.min(at, punchAtMs)
@@ -257,7 +260,7 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
         // même panne) et plafond de pointages en attente, contrôlés sur le
         // salarié résolu depuis le badge, sous son verrou (cf. recordAutoPunch).
         const result = await recordAutoPunch(kiosk.schema, row.employee_id, {
-          ...(offline && outageId ? { offlineGuard: { outageId } } : {}),
+          ...(offline ? { offlineGuard: { outageId } } : {}),
           source: 'qr_badge', kioskId: kiosk.kioskId, nowMs: punchAtMs,
           context: {
             badgeId: row.id,

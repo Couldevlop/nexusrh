@@ -26,7 +26,7 @@ import {
 } from '@/lib/attendance-qr'
 import {
   capturePhoto, classifyError, clockOffset, enqueueScan, keepScreenOn, newScanId, presenceCodeOf, readQueue,
-  removeQueued,
+  recordRefused, refusedCount, removeQueued,
 } from '@/lib/kiosk-runtime'
 
 interface KioskSettings { id: string; name: string; modePhone: boolean; modeBadge: boolean; presenceCheck: boolean; photoEnabled: boolean }
@@ -70,6 +70,7 @@ export default function KioskPage() {
   const [screenError, setScreenError] = useState<ScreenError | null>(null)
   const [online, setOnline] = useState(true)
   const [pending, setPending] = useState(() => readQueue().length)
+  const [refused, setRefused] = useState(() => refusedCount())
   const [qr, setQr] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [code, setCode] = useState('')
@@ -126,7 +127,7 @@ export default function KioskPage() {
           const outcome = classifyError(err)
           // Refus définitif (déjà rejeté, hors coupure, trop ancien…) : retiré
           // de la file pour ne pas tourner en boucle ; la RH le saisira.
-          if (outcome === 'refused') { removeQueued(item.scanId); continue }
+          if (outcome === 'refused') { removeQueued(item.scanId); setRefused(recordRefused()); continue }
           if (outcome === 'auth') handleAuthError(err)
           break
         }
@@ -411,6 +412,13 @@ export default function KioskPage() {
         </div>
       )}
 
+      {refused > 0 && (
+        <div role="status" data-testid="kiosk-refused-banner"
+          className="flex items-center justify-center gap-3 bg-rose-700 px-6 py-3 text-xl font-semibold text-white">
+          <XCircle className="h-6 w-6" />{t('kiosk.offline.refused', { count: refused })}
+        </div>
+      )}
+
       <main className="flex flex-1 flex-wrap items-center justify-center gap-12 p-8">
         {session.kiosk.modePhone && (
           <section className="flex flex-col items-center gap-4" aria-label={t('kiosk.modeA.title')}>
@@ -481,7 +489,7 @@ export default function KioskPage() {
       {photoEnabled && (
         <p className="px-8 pb-4 text-center text-base text-white/60" data-testid="kiosk-photo-notice">{t('kiosk.photoNotice')}</p>
       )}
-      {photoEnabled && !cameraOn && <video ref={photoVideoRef} muted playsInline className="hidden" aria-hidden="true" />}
+      {photoEnabled && !cameraOn && <video ref={photoVideoRef} muted playsInline aria-hidden="true" className="pointer-events-none fixed bottom-0 left-0 h-px w-px opacity-0" />}
 
       {feedback && <FeedbackOverlay feedback={feedback} />}
     </div>

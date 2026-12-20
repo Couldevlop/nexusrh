@@ -777,7 +777,7 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
                   e.first_name, e.last_name, e.employee_number
              FROM "${schema}".attendance_punches p
              JOIN "${schema}".employees e ON e.id = p.employee_id
-             LEFT JOIN "${schema}".attendance_kiosks k ON k.id::text = p.device_id
+             LEFT JOIN "${schema}".attendance_kiosks k ON k.id = p.device_id
             WHERE (p.raw->>'review') = 'pending' AND ${scope}
             ORDER BY p.punched_at DESC
             LIMIT 500`,

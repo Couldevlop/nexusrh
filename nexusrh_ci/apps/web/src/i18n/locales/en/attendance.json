@@ -383,7 +383,8 @@
     "offline": {
       "banner": "Offline — {{count}} clock-in(s) pending",
       "replaying": "Back online — sending {{count}} pending clock-in(s)",
-      "modeA": "Phone clock-in is unavailable offline. Use your badge."
+      "modeA": "Phone clock-in is unavailable offline. Use your badge.",
+      "refused": "{{count}} offline clock-in(s) refused — to be entered by HR"
     },
     "keypad": {
       "label": "Presence code keypad",

@@ -383,7 +383,8 @@
     "offline": {
       "banner": "Hors ligne — {{count}} pointage(s) en attente",
       "replaying": "Connexion rétablie — envoi de {{count}} pointage(s) en attente",
-      "modeA": "Pointage par téléphone indisponible hors ligne. Utilisez votre badge."
+      "modeA": "Pointage par téléphone indisponible hors ligne. Utilisez votre badge.",
+      "refused": "{{count}} pointage(s) hors ligne refusé(s) — à saisir par la RH"
     },
     "keypad": {
       "label": "Pavé de saisie du code de présence",
