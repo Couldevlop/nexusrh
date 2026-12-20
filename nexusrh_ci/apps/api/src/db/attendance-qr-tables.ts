@@ -76,6 +76,30 @@ export function attendanceQrTableStatements(schemaName: string): string[] {
     `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS code_locked_until timestamptz`,
     // Supervision : heure du dernier pointage enregistré par la borne.
     `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS last_punch_at timestamptz`,
+    // Pannes de borne CONSTATÉES PAR LE SERVEUR : silence entre le dernier signal
+    // reçu et le premier après le retour. Seul un scan hors ligne tombant dans
+    // une de ces fenêtres peut être rejoué à son heure de lecture.
+    `CREATE TABLE IF NOT EXISTS ${s}.attendance_kiosk_outages (
+      id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      kiosk_id   uuid NOT NULL,
+      started_at timestamptz NOT NULL,
+      ended_at   timestamptz NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )`,
+    `CREATE INDEX IF NOT EXISTS "${schemaName}_att_outage_kiosk_idx" ON ${s}.attendance_kiosk_outages(kiosk_id, ended_at DESC)`,
+    // Pointages hors ligne REJETÉS par la RH : le pointage est supprimé (la
+    // journée est recalculée sans lui) et son identifiant de scan est gardé ici,
+    // pour qu'un rejeu du même scan ne le fasse pas réapparaître.
+    `CREATE TABLE IF NOT EXISTS ${s}.attendance_offline_rejections (
+      kiosk_id    uuid NOT NULL,
+      dedup_key   text NOT NULL,
+      employee_id uuid NOT NULL,
+      punched_at  timestamptz NOT NULL,
+      direction   text NOT NULL,
+      rejected_by text,
+      rejected_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (kiosk_id, dedup_key)
+    )`,
     // Photos de contrôle (option de la borne) : JPEG basse résolution, conservées
     // 30 jours (purge quotidienne du worker + filtre en lecture). Aucune
     // reconnaissance faciale, aucune donnée biométrique : une image, pour la RH.

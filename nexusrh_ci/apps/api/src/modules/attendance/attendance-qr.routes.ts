@@ -34,6 +34,7 @@ import { requestHrScope, legalEntityInHrScope, employeeInHrScope } from '../../u
 import { kioskAcceptsEmployee, previewAutoDirection, qrSvg, recordAutoPunch } from './attendance-qr.service.js'
 import { createPresenceCode, PRESENCE_QR_PREFIX } from './attendance-presence.service.js'
 import { PHOTO_RETENTION_DAYS } from './attendance-photo.service.js'
+import { recomputeAttendanceDays } from './attendance.routes.js'
 import {
   generateBadgeCode, generateKioskToken, generateQrSecret, normalizeDeviceId, sha256Hex, verifyRotatingToken, waitForFloor,
   checkGeofence, roundCoord, DEFAULT_GEOFENCE_RADIUS_M,
@@ -709,6 +710,107 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
           .send(row.photo)
       } catch {
         return reply.status(500).send({ error: 'Échec de lecture de la photo' })
+      }
+    },
+  })
+
+  // ── Pointages hors ligne : contrôle RH ──────────────────────────────────
+  // Rejoués par une borne après une coupure, ils comptent dans la journée mais
+  // restent « à valider » : aucune retenue de paie tant que la RH ne les a pas
+  // validés (cf. loadAttendanceMonth). Périmètre RH appliqué (404 hors périmètre).
+  fastify.get('/qr/offline-punches', {
+    preHandler: [fastify.authorize(...HR_ROLES)],
+    schema: { tags: ['attendance'], summary: 'Pointages hors ligne à valider (RH)' },
+    handler: async (request, reply) => {
+      const schema = request.user.schemaName
+      try {
+        const scope = await requestHrScope(request, 'e')
+        const r = await pool.query(
+          `SELECT p.id, p.employee_id, p.punched_at, p.direction, p.source, p.device_id AS kiosk_id,
+                  k.name AS kiosk_name, (p.raw->>'receivedAt') AS received_at,
+                  e.first_name, e.last_name, e.employee_number
+             FROM "${schema}".attendance_punches p
+             JOIN "${schema}".employees e ON e.id = p.employee_id
+             LEFT JOIN "${schema}".attendance_kiosks k ON k.id::text = p.device_id
+            WHERE (p.raw->>'review') = 'pending' AND ${scope}
+            ORDER BY p.punched_at DESC
+            LIMIT 500`,
+        )
+        return { data: r.rows }
+      } catch {
+        return reply.status(500).send({ error: 'Échec de lecture des pointages hors ligne' })
+      }
+    },
+  })
+
+  const REVIEW_ROLES = ['admin', 'hr_manager'] as const
+  async function pendingOfflinePunch(request: FastifyRequest, id: string) {
+    const schema = request.user.schemaName
+    const scope = await requestHrScope(request, 'e')
+    const r = await pool.query<{ id: string; employee_id: string; punched_at: Date; direction: string; device_id: string; dedup_key: string }>(
+      `SELECT p.id, p.employee_id, p.punched_at, p.direction, p.device_id, p.dedup_key
+         FROM "${schema}".attendance_punches p
+         JOIN "${schema}".employees e ON e.id = p.employee_id
+        WHERE p.id = $1 AND (p.raw->>'review') = 'pending' AND ${scope}
+        LIMIT 1`,
+      [id],
+    )
+    return r.rows[0] ?? null
+  }
+  const workDateOf = (d: Date) => new Date(d).toISOString().slice(0, 10)
+
+  fastify.post('/qr/offline-punches/:id/validate', {
+    preHandler: [fastify.authorize(...REVIEW_ROLES)],
+    schema: { tags: ['attendance'], summary: 'Valider un pointage hors ligne (RH)' },
+    handler: async (request, reply) => {
+      const schema = request.user.schemaName
+      const { id } = request.params as { id: string }
+      if (!UUID_RE.test(id)) return reply.status(404).send({ error: 'Pointage introuvable' })
+      try {
+        const row = await pendingOfflinePunch(request, id)
+        if (!row) return reply.status(404).send({ error: 'Pointage introuvable' })
+        await pool.query(
+          `UPDATE "${schema}".attendance_punches
+              SET raw = raw || jsonb_build_object('review', 'validated', 'reviewedBy', $2::text, 'reviewedAt', now())
+            WHERE id = $1`,
+          [id, request.user.sub],
+        )
+        audit(request, 'attendance.offline_punch.validated', 'attendance_punch', id, {
+          employeeId: row.employee_id, punchedAt: new Date(row.punched_at).toISOString(), direction: row.direction,
+        })
+        await recomputeAttendanceDays(schema, [row.employee_id], [workDateOf(row.punched_at)]).catch(() => undefined)
+        return { data: { id, review: 'validated' } }
+      } catch {
+        return reply.status(500).send({ error: 'Échec de la validation' })
+      }
+    },
+  })
+
+  fastify.post('/qr/offline-punches/:id/reject', {
+    preHandler: [fastify.authorize(...REVIEW_ROLES)],
+    schema: { tags: ['attendance'], summary: 'Rejeter un pointage hors ligne (RH)' },
+    handler: async (request, reply) => {
+      const schema = request.user.schemaName
+      const { id } = request.params as { id: string }
+      if (!UUID_RE.test(id)) return reply.status(404).send({ error: 'Pointage introuvable' })
+      try {
+        const row = await pendingOfflinePunch(request, id)
+        if (!row) return reply.status(404).send({ error: 'Pointage introuvable' })
+        await pool.query(
+          `INSERT INTO "${schema}".attendance_offline_rejections
+             (kiosk_id, dedup_key, employee_id, punched_at, direction, rejected_by)
+           VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (kiosk_id, dedup_key) DO NOTHING`,
+          [row.device_id, row.dedup_key, row.employee_id, row.punched_at, row.direction, request.user.sub],
+        )
+        await pool.query(`DELETE FROM "${schema}".attendance_punch_photos WHERE punch_id = $1`, [id]).catch(() => undefined)
+        await pool.query(`DELETE FROM "${schema}".attendance_punches WHERE id = $1`, [id])
+        audit(request, 'attendance.offline_punch.rejected', 'attendance_punch', id, {
+          employeeId: row.employee_id, punchedAt: new Date(row.punched_at).toISOString(), direction: row.direction,
+        })
+        await recomputeAttendanceDays(schema, [row.employee_id], [workDateOf(row.punched_at)]).catch(() => undefined)
+        return { data: { id, review: 'rejected' } }
+      } catch {
+        return reply.status(500).send({ error: 'Échec du rejet' })
       }
     },
   })

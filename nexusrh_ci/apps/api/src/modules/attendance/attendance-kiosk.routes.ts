@@ -35,7 +35,7 @@ import { config } from '../../config.js'
 import { decrypt } from '@nexusrhci/shared/crypto'
 import { auditTenant } from '../../utils/audit-log.js'
 import { getTenantBillingLock } from '../../services/billing-lock.service.js'
-import { kioskAcceptsEmployee, qrSvg, recordAutoPunch, resolveKiosk, type ResolvedKiosk } from './attendance-qr.service.js'
+import { inKioskOutage, kioskAcceptsEmployee, qrSvg, recordAutoPunch, resolveKiosk, type ResolvedKiosk } from './attendance-qr.service.js'
 import { decodeJpeg, storePunchPhoto } from './attendance-photo.service.js'
 import {
   consumePresenceCode, normalizePresenceCode, presenceCodeHash, presenceLockRemainingMs, recordPresenceOutcome,
@@ -196,14 +196,33 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
       let offline = false
       if (parsed.success && parsed.data.scannedAt) {
         const at = Date.parse(parsed.data.scannedAt)
-        if (at > punchAtMs + OFFLINE_MAX_SKEW_MS || at < punchAtMs - OFFLINE_MAX_AGE_MS) {
-          auditKiosk(kiosk, request, 'attendance.kiosk.scan_refused', 'attendance_kiosk', kiosk.kioskId, {
-            reason: at > punchAtMs ? 'offline_in_future' : 'offline_too_old', scannedAt: parsed.data.scannedAt,
+        // Refus d'un rejeu : la borne retire le scan de sa file et l'affiche
+        // comme « refusé, à saisir par la RH ». On ne l'enregistre PAS à l'heure
+        // du serveur : ce serait une heure fausse (et un sens faux) présentée
+        // comme un vrai pointage.
+        const refuse = (reason: string, error: string) => {
+          auditKiosk(kiosk, request, 'attendance.kiosk.offline_refused', 'attendance_kiosk', kiosk.kioskId, {
+            reason, scannedAt: parsed.data.scannedAt, scanId: parsed.data.scanId ?? null,
           })
-          return reply.status(422).send({
-            error: 'Pointage hors ligne trop ancien (plus de 24 h) : à saisir par la RH.', code: 'offline_too_old',
-          })
+          return reply.status(422).send({ error, code: reason })
         }
+        if (!parsed.data.scanId) {
+          return refuse('offline_scan_id_required', 'Pointage hors ligne sans identifiant de scan : refusé.')
+        }
+        if (at > punchAtMs + OFFLINE_MAX_SKEW_MS || at < punchAtMs - OFFLINE_MAX_AGE_MS) {
+          return refuse('offline_too_old', 'Pointage hors ligne trop ancien (plus de 24 h) : à saisir par la RH.')
+        }
+        // Antidatage impossible : l'heure de lecture doit tomber dans une panne
+        // réelle de CETTE borne, constatée par le serveur (silence des signaux de vie).
+        if (!(await inKioskOutage(kiosk.schema, kiosk.kioskId, at))) {
+          return refuse('offline_out_of_window', 'Heure de lecture hors d’une coupure constatée de la borne : à saisir par la RH.')
+        }
+        // Déjà rejeté par la RH : la borne le retire de sa file, rien n'est recréé.
+        const rejected = await pool.query(
+          `SELECT 1 FROM "${kiosk.schema}".attendance_offline_rejections WHERE kiosk_id = $1 AND dedup_key = $2 LIMIT 1`,
+          [kiosk.kioskId, `qr_badge|scan|${parsed.data.scanId.toLowerCase()}`],
+        )
+        if (rejected.rows.length > 0) return refuse('offline_rejected', 'Pointage hors ligne déjà rejeté par la RH.')
         punchAtMs = Math.min(at, punchAtMs)
         offline = true
       }
@@ -239,7 +258,9 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
           source: 'qr_badge', kioskId: kiosk.kioskId, nowMs: punchAtMs,
           context: {
             badgeId: row.id,
-            ...(offline ? { offline: true, receivedAt: new Date().toISOString() } : {}),
+            // Hors ligne = « à valider » par la RH (compté dans la journée, mais
+            // sans retenue de paie tant qu'il n'est pas validé).
+            ...(offline ? { offline: true, review: 'pending', receivedAt: new Date().toISOString() } : {}),
             ...(photo.status ? { photo: photo.status } : {}),
           },
           ...(parsed.success && parsed.data.scanId ? { dedupKey: `scan|${parsed.data.scanId.toLowerCase()}` } : {}),

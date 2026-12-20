@@ -65,7 +65,14 @@ interface KioskRow {
   id: string; name: string; legal_entity_id: string | null; mode_phone: boolean; mode_badge: boolean
   token_hash: string; qr_secret_enc: string; revoked_at: Date | string | null
   presence_check: boolean | null; photo_enabled: boolean | null
+  last_seen_at: Date | string | null
 }
+
+/**
+ * Silence au-delà duquel le serveur considère la borne en panne : elle envoie
+ * un signal de vie chaque minute, on tolère un signal manqué.
+ */
+export const OUTAGE_MIN_GAP_MS = 150_000
 
 /**
  * Authentifie le jeton présenté par une borne (en-tête `X-Kiosk-Token`).
@@ -95,7 +102,7 @@ export async function resolveKiosk(rawToken: unknown, db: Pool = pool): Promise<
     await ensureTenantSchema(tenant.schema_name)
     const k = await db.query<KioskRow>(
       `SELECT id, name, legal_entity_id, mode_phone, mode_badge, token_hash, qr_secret_enc, revoked_at,
-              presence_check, photo_enabled
+              presence_check, photo_enabled, last_seen_at
          FROM "${tenant.schema_name}".attendance_kiosks WHERE id = $1 LIMIT 1`,
       [parsed.kioskId],
     )
@@ -118,7 +125,17 @@ export async function resolveKiosk(rawToken: unknown, db: Pool = pool): Promise<
         },
       }
     }
-    db.query(`UPDATE "${tenant.schema_name}".attendance_kiosks SET last_seen_at = now() WHERE id = $1`, [row.id])
+    // Signal de vie. Après un silence, la panne est consignée AVANT de répondre :
+    // le rejeu des scans hors ligne qui suit s'appuie sur cette fenêtre.
+    const nowDate = new Date()
+    const prev = row.last_seen_at ? new Date(row.last_seen_at) : null
+    if (prev && nowDate.getTime() - prev.getTime() > OUTAGE_MIN_GAP_MS) {
+      await db.query(
+        `INSERT INTO "${tenant.schema_name}".attendance_kiosk_outages (kiosk_id, started_at, ended_at) VALUES ($1, $2, $3)`,
+        [row.id, prev, nowDate],
+      ).catch(() => undefined)
+    }
+    db.query(`UPDATE "${tenant.schema_name}".attendance_kiosks SET last_seen_at = $2 WHERE id = $1`, [row.id, nowDate])
       .catch(() => undefined)
     return {
       ok: true,
@@ -371,4 +388,22 @@ export async function previewAutoDirection(schema: string, employeeId: string, n
   )
   const row = last.rows[0]
   return decideAutoDirection(row ? { punchedAt: asDate(row.punched_at), direction: row.direction } : null, nowMs, maxShiftHours)
+}
+
+/** Marge de part et d'autre d'une panne (horloge de la tablette déjà corrigée). */
+export const OUTAGE_MARGIN_MS = 2 * 60_000
+
+/**
+ * Vrai si `atMs` tombe dans une panne de CETTE borne constatée par le serveur
+ * (± 2 min). Une borne jamais vue en ligne n'a aucune panne : aucun rejeu.
+ */
+export async function inKioskOutage(schema: string, kioskId: string, atMs: number): Promise<boolean> {
+  if (!isValidSchemaName(schema)) return false
+  const r = await pool.query(
+    `SELECT 1 FROM "${schema}".attendance_kiosk_outages
+      WHERE kiosk_id = $1 AND started_at <= $2 AND ended_at >= $3
+      LIMIT 1`,
+    [kioskId, new Date(atMs + OUTAGE_MARGIN_MS), new Date(atMs - OUTAGE_MARGIN_MS)],
+  )
+  return r.rows.length > 0
 }

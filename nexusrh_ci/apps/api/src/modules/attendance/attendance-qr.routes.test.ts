@@ -18,8 +18,10 @@ interface Kiosk {
   geo_lat?: number | null; geo_lng?: number | null; geo_radius_m?: number | null
   presence_check?: boolean; photo_enabled?: boolean
   code_fail_count?: number; code_fail_window_start?: Date | null; code_locked_until?: Date | null
-  last_punch_at?: Date | null
+  last_punch_at?: Date | null; last_seen_at?: Date | null
 }
+interface Outage { schema: string; kiosk_id: string; started_at: Date; ended_at: Date }
+interface Rejection { schema: string; kiosk_id: string; dedup_key: string }
 interface PresenceCode {
   id: string; schema: string; kiosk_id: string; employee_id: string; code_hash: string; direction: string
   context: string; device_hash: string | null; created_at: Date; expires_at: Date; consumed_at: Date | null
@@ -41,6 +43,8 @@ const db = vi.hoisted(() => ({
   warnings: [] as Warning[],
   codes: [] as PresenceCode[],
   photos: [] as Photo[],
+  outages: [] as Outage[],
+  rejections: [] as Rejection[],
   maxShiftHours: null as number | null,
   seq: 0,
 }))
@@ -135,6 +139,46 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
   }
   if (sql.includes('.legal_entities WHERE id')) {
     return { rows: [LE_ABJ_ID, LE_BKE_ID].includes(p[0] as string) ? [{ '?column?': 1 }] : [] }
+  }
+  // ── pannes de borne, signal de vie
+  if (sql.includes('attendance_kiosk_outages')) {
+    if (sql.includes('INSERT INTO')) {
+      db.outages.push({ schema: s, kiosk_id: p[0] as string, started_at: p[1] as Date, ended_at: p[2] as Date })
+      return { rows: [] }
+    }
+    return { rows: db.outages.filter((o) => o.schema === s && o.kiosk_id === p[0] && o.started_at <= (p[1] as Date) && o.ended_at >= (p[2] as Date)).map(() => ({ '?column?': 1 })) }
+  }
+  if (sql.includes('attendance_kiosks') && sql.includes('SET last_seen_at = $2')) {
+    const k = db.kiosks.find((x) => x.schema === s && x.id === p[0])
+    if (k) k.last_seen_at = p[1] as Date
+    return { rows: [] }
+  }
+  // ── rejets RH des pointages hors ligne
+  if (sql.includes('attendance_offline_rejections')) {
+    if (sql.includes('INSERT INTO')) {
+      if (!db.rejections.some((r) => r.schema === s && r.kiosk_id === p[0] && r.dedup_key === p[1])) {
+        db.rejections.push({ schema: s, kiosk_id: p[0] as string, dedup_key: p[1] as string })
+      }
+      return { rows: [] }
+    }
+    return { rows: db.rejections.filter((r) => r.schema === s && r.kiosk_id === p[0] && r.dedup_key === p[1]).map(() => ({ '?column?': 1 })) }
+  }
+  if (sql.includes('attendance_punches') && sql.includes("(p.raw->>'review') = 'pending'")) {
+    const rows = db.punches.filter((x) => {
+      const e = db.employees.find((y) => y.id === x.employee_id)
+      return x.schema === s && JSON.parse(x.raw).review === 'pending' && !!e && inScope(e.legal_entity_id, sql)
+        && (!sql.includes('p.id = $1') || x.id === p[0])
+    })
+    return { rows: rows.map((x) => ({ ...x, kiosk_id: x.device_id })) }
+  }
+  if (sql.includes('attendance_punches') && sql.includes('SET raw = raw ||')) {
+    const x = db.punches.find((y) => y.schema === s && y.id === p[0])
+    if (x) x.raw = JSON.stringify({ ...JSON.parse(x.raw), review: 'validated', reviewedBy: p[1] })
+    return { rows: [] }
+  }
+  if (sql.startsWith('DELETE FROM') && sql.includes('attendance_punches')) {
+    db.punches = db.punches.filter((y) => !(y.schema === s && y.id === p[0]))
+    return { rows: [] }
   }
   // ── photos de contrôle
   if (sql.includes('attendance_punch_photos')) {
@@ -253,7 +297,6 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
     k.token_hash = p[1] as string; k.qr_secret_enc = p[2] as string
     return { rows: [{ id: k.id }], rowCount: 1 }
   }
-  if (sql.includes('attendance_kiosks') && sql.includes('last_seen_at = now()')) return { rows: [] }
   if (sql.includes('FROM') && sql.includes('attendance_kiosks') && sql.includes('= $1')) {
     return { rows: db.kiosks.filter((k) => k.schema === s && k.id === p[0] && !(sql.includes('revoked_at IS NULL') && k.revoked_at) && kioskInScope(k, sql)) }
   }
@@ -384,6 +427,8 @@ function seed(): void {
   db.warnings = []
   db.codes = []
   db.photos = []
+  db.outages = []
+  db.rejections = []
   db.maxShiftHours = null
 }
 
@@ -1095,6 +1140,14 @@ describe('Mode A — preuve de présence validée PAR LA BORNE (défaut)', () =>
 // ═══════════════════════════════════════════════════════════════════════════
 describe('Coupure réseau — scans rejoués (mode B)', () => {
   const H = 3_600_000
+  const heartbeat = (token = kioskToken) =>
+    app.inject({ method: 'POST', url: '/public/attendance-kiosk/heartbeat', headers: { 'x-kiosk-token': token } })
+  /** Borne vue en ligne il y a `hours` heures, puis silencieuse : le retour (signal de vie) consigne la panne. */
+  async function outage(hours: number): Promise<void> {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - hours * H)
+    expect((await heartbeat()).statusCode).toBe(200)
+  }
+  beforeEach(async () => { await outage(5) })
   async function badge(): Promise<string> {
     const code = generateBadgeCode()
     db.badges.push({ id: 'b-awa', schema: SOTRA, employee_id: EMP_AWA, token_hash: sha256Hex(code), revoked_at: null })
@@ -1114,7 +1167,7 @@ describe('Coupure réseau — scans rejoués (mode B)', () => {
 
   it('plus de 24 h de retard : refusé (422), rien n’est écrit, refus audité', async () => {
     const code = await badge()
-    const res = await scanWith({ code, scannedAt: new Date(Date.now() - 25 * H).toISOString() })
+    const res = await scanWith({ code, scanId: '5c1f0000-0000-4000-8000-0000000000bb', scannedAt: new Date(Date.now() - 25 * H).toISOString() })
     expect(res.statusCode).toBe(422)
     expect(res.json().code).toBe('offline_too_old')
     expect(db.punches).toHaveLength(0)
@@ -1205,6 +1258,120 @@ describe('Photo de contrôle (option de la borne, désactivée par défaut)', ()
     expect(res.statusCode).toBe(200)
     expect(db.photos).toHaveLength(1)
     expect(JSON.parse(db.punches[0]!.raw).photo).toBe('taken')
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Hors ligne — antidatage impossible, contrôle RH, paie', () => {
+  const H = 3_600_000
+  const heartbeat = () =>
+    app.inject({ method: 'POST', url: '/public/attendance-kiosk/heartbeat', headers: { 'x-kiosk-token': kioskToken } })
+  async function badge(): Promise<string> {
+    const code = generateBadgeCode()
+    db.badges.push({ id: 'b-awa', schema: SOTRA, employee_id: EMP_AWA, token_hash: sha256Hex(code), revoked_at: null })
+    return code
+  }
+  const scanWith = (payload: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url: '/public/attendance-kiosk/scan', headers: { 'x-kiosk-token': kioskToken }, payload })
+  const sid = (n: number) => `5c1f0000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  const hr = () => tokenFor('hr_manager', 'rh@sotra.ci')
+
+  it('borne restée en ligne : un scannedAt antidaté (07:55 pour effacer un retard) est refusé', async () => {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 30_000)
+    await heartbeat()
+    const code = await badge()
+    const res = await scanWith({ code, scanId: sid(1), scannedAt: new Date(Date.now() - 2 * H).toISOString() })
+    expect(res.statusCode).toBe(422)
+    expect(res.json().code).toBe('offline_out_of_window')
+    expect(db.punches).toHaveLength(0)
+    expect(db.outages).toHaveLength(0)
+    const refused = auditMock.mock.calls.find((c) => JSON.stringify(c).includes('offline_out_of_window'))
+    expect(JSON.stringify(refused)).not.toContain(kioskToken)
+    expect(JSON.stringify(refused)).not.toContain(code)
+  })
+
+  it('heure hors de la panne constatée (avant le dernier signal) : refusée', async () => {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 1 * H)
+    await heartbeat()
+    const code = await badge()
+    expect((await scanWith({ code, scanId: sid(2), scannedAt: new Date(Date.now() - 3 * H).toISOString() })).statusCode).toBe(422)
+    // Dans la panne, avec la marge de 2 min : accepté.
+    expect((await scanWith({ code, scanId: sid(3), scannedAt: new Date(Date.now() - H - 60_000).toISOString() })).statusCode).toBe(200)
+  })
+
+  it('borne jamais vue en ligne : aucune fenêtre de panne, aucun rejeu', async () => {
+    db.kiosks[0]!.last_seen_at = null
+    await heartbeat()
+    const code = await badge()
+    expect((await scanWith({ code, scanId: sid(4), scannedAt: new Date(Date.now() - 10 * 60_000).toISOString() })).statusCode).toBe(422)
+    expect(db.outages).toHaveLength(0)
+  })
+
+  it('scanId obligatoire sur un rejeu hors ligne', async () => {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 2 * H)
+    await heartbeat()
+    const code = await badge()
+    const res = await scanWith({ code, scannedAt: new Date(Date.now() - H).toISOString() })
+    expect(res.statusCode).toBe(422)
+    expect(res.json().code).toBe('offline_scan_id_required')
+  })
+
+  async function replayed(): Promise<string> {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 4 * H)
+    await heartbeat()
+    const code = await badge()
+    const res = await scanWith({ code, scanId: sid(9), scannedAt: new Date(Date.now() - 2 * H).toISOString() })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(db.punches[0]!.raw)).toMatchObject({ offline: true, review: 'pending' })
+    return code
+  }
+
+  it('la RH voit les pointages hors ligne à valider (dans son périmètre seulement)', async () => {
+    await replayed()
+    const list = await app.inject({ method: 'GET', url: '/attendance/qr/offline-punches', headers: bearer(hr()) })
+    expect(list.json().data).toHaveLength(1)
+    scopeMock.mockImplementation(async (_r: unknown, alias: string) => `${alias}.legal_entity_id = '${LE_BKE}'`)
+    const other = await app.inject({ method: 'GET', url: '/attendance/qr/offline-punches', headers: bearer(hr()) })
+    expect(other.json().data).toHaveLength(0)
+    expect((await app.inject({ method: 'POST', url: `/attendance/qr/offline-punches/${db.punches[0]!.id}/validate`, headers: bearer(hr()) })).statusCode).toBe(404)
+  })
+
+  it('validation RH : marqué validé, journée recalculée, audité', async () => {
+    await replayed()
+    const id = db.punches[0]!.id
+    recomputeMock.mockClear()
+    const res = await app.inject({ method: 'POST', url: `/attendance/qr/offline-punches/${id}/validate`, headers: bearer(hr()) })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(db.punches[0]!.raw).review).toBe('validated')
+    expect(recomputeMock).toHaveBeenCalledWith(SOTRA, [EMP_AWA], [expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)])
+    expect(JSON.stringify(auditMock.mock.calls)).toContain('attendance.offline_punch.validated')
+    // Plus dans la liste à valider ; une seconde validation → 404.
+    expect((await app.inject({ method: 'POST', url: `/attendance/qr/offline-punches/${id}/validate`, headers: bearer(hr()) })).statusCode).toBe(404)
+  })
+
+  it('rejet RH : pointage retiré, journée recalculée, rejeu du même scan refusé', async () => {
+    const code = await replayed()
+    const id = db.punches[0]!.id
+    recomputeMock.mockClear()
+    const res = await app.inject({ method: 'POST', url: `/attendance/qr/offline-punches/${id}/reject`, headers: bearer(hr()) })
+    expect(res.statusCode).toBe(200)
+    expect(db.punches).toHaveLength(0)
+    expect(recomputeMock).toHaveBeenCalledTimes(1)
+    expect(JSON.stringify(auditMock.mock.calls)).toContain('attendance.offline_punch.rejected')
+    const again = await scanWith({ code, scanId: sid(9), scannedAt: new Date(Date.now() - 2 * H).toISOString() })
+    expect(again.statusCode).toBe(422)
+    expect(again.json().code).toBe('offline_rejected')
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('validation et rejet réservés à admin / hr_manager', async () => {
+    await replayed()
+    const id = db.punches[0]!.id
+    for (const role of ['hr_officer', 'manager', 'employee']) {
+      const res = await app.inject({ method: 'POST', url: `/attendance/qr/offline-punches/${id}/reject`, headers: bearer(tokenFor(role, `${role}@sotra.ci`)) })
+      expect(res.statusCode).toBe(403)
+    }
+    expect(db.punches).toHaveLength(1)
   })
 })
 
