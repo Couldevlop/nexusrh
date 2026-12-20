@@ -100,6 +100,10 @@ export function attendanceQrTableStatements(schemaName: string): string[] {
       rejected_at timestamptz NOT NULL DEFAULT now(),
       PRIMARY KEY (kiosk_id, dedup_key)
     )`,
+    // Panne dans laquelle tombait le pointage rejeté : tous les rejeux de ce
+    // salarié pour cette panne sont refusés ensuite (faits connus du serveur).
+    `ALTER TABLE ${s}.attendance_offline_rejections ADD COLUMN IF NOT EXISTS outage_id uuid`,
+    `CREATE INDEX IF NOT EXISTS "${schemaName}_att_offrej_emp_idx" ON ${s}.attendance_offline_rejections(kiosk_id, employee_id, punched_at)`,
     // Photos de contrôle (option de la borne) : JPEG basse résolution, conservées
     // 30 jours (purge quotidienne du worker + filtre en lecture). Aucune
     // reconnaissance faciale, aucune donnée biométrique : une image, pour la RH.

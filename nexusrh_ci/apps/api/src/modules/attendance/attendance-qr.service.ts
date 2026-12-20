@@ -397,13 +397,48 @@ export const OUTAGE_MARGIN_MS = 2 * 60_000
  * Vrai si `atMs` tombe dans une panne de CETTE borne constatée par le serveur
  * (± 2 min). Une borne jamais vue en ligne n'a aucune panne : aucun rejeu.
  */
-export async function inKioskOutage(schema: string, kioskId: string, atMs: number): Promise<boolean> {
-  if (!isValidSchemaName(schema)) return false
-  const r = await pool.query(
-    `SELECT 1 FROM "${schema}".attendance_kiosk_outages
+export async function findKioskOutage(schema: string, kioskId: string, atMs: number): Promise<string | null> {
+  if (!isValidSchemaName(schema)) return null
+  const r = await pool.query<{ id: string }>(
+    `SELECT id FROM "${schema}".attendance_kiosk_outages
       WHERE kiosk_id = $1 AND started_at <= $2 AND ended_at >= $3
+      ORDER BY ended_at DESC
       LIMIT 1`,
     [kioskId, new Date(atMs + OUTAGE_MARGIN_MS), new Date(atMs - OUTAGE_MARGIN_MS)],
   )
-  return r.rows.length > 0
+  return r.rows[0]?.id ?? null
+}
+
+/** Écart d'heure revendiquée en deçà duquel un rejeu est le « même » pointage qu'un pointage rejeté. */
+export const OFFLINE_REJECT_MATCH_MS = 10 * 60_000
+/** Plafond de pointages hors ligne en attente de validation, par salarié et par jour. */
+export const OFFLINE_PENDING_MAX_PER_DAY = 4
+
+/**
+ * Motif de refus d'un rejeu hors ligne, décidé sur des faits connus du SERVEUR
+ * (borne, salarié résolu depuis le badge, heure revendiquée, panne) et jamais
+ * sur l'identifiant de scan fourni par le client, qu'il suffirait de changer.
+ */
+export async function offlineReplayRefusal(
+  schema: string, input: { kioskId: string; employeeId: string; atMs: number; outageId: string },
+): Promise<'offline_rejected' | 'offline_cap' | null> {
+  if (!isValidSchemaName(schema)) return 'offline_rejected'
+  const rej = await pool.query(
+    `SELECT 1 FROM "${schema}".attendance_offline_rejections
+      WHERE kiosk_id = $1 AND employee_id = $2
+        AND (punched_at BETWEEN $3 AND $4 OR outage_id = $5)
+      LIMIT 1`,
+    [input.kioskId, input.employeeId,
+      new Date(input.atMs - OFFLINE_REJECT_MATCH_MS), new Date(input.atMs + OFFLINE_REJECT_MATCH_MS), input.outageId],
+  )
+  if (rej.rows.length > 0) return 'offline_rejected'
+  const { start, end } = utcDayBounds(input.atMs)
+  const pending = await pool.query<{ n: string }>(
+    `SELECT count(*)::text AS n FROM "${schema}".attendance_punches
+      WHERE employee_id = $1 AND (raw->>'review') = 'pending'
+        AND punched_at >= $2 AND punched_at < $3`,
+    [input.employeeId, start, end],
+  )
+  if (Number(pending.rows[0]?.n ?? 0) >= OFFLINE_PENDING_MAX_PER_DAY) return 'offline_cap'
+  return null
 }

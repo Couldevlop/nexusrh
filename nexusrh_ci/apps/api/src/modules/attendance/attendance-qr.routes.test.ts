@@ -20,8 +20,8 @@ interface Kiosk {
   code_fail_count?: number; code_fail_window_start?: Date | null; code_locked_until?: Date | null
   last_punch_at?: Date | null; last_seen_at?: Date | null
 }
-interface Outage { schema: string; kiosk_id: string; started_at: Date; ended_at: Date }
-interface Rejection { schema: string; kiosk_id: string; dedup_key: string }
+interface Outage { id: string; schema: string; kiosk_id: string; started_at: Date; ended_at: Date }
+interface Rejection { schema: string; kiosk_id: string; dedup_key: string; employee_id: string; punched_at: Date; outage_id: string | null }
 interface PresenceCode {
   id: string; schema: string; kiosk_id: string; employee_id: string; code_hash: string; direction: string
   context: string; device_hash: string | null; created_at: Date; expires_at: Date; consumed_at: Date | null
@@ -143,10 +143,10 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
   // ── pannes de borne, signal de vie
   if (sql.includes('attendance_kiosk_outages')) {
     if (sql.includes('INSERT INTO')) {
-      db.outages.push({ schema: s, kiosk_id: p[0] as string, started_at: p[1] as Date, ended_at: p[2] as Date })
+      db.outages.push({ id: nextId(), schema: s, kiosk_id: p[0] as string, started_at: p[1] as Date, ended_at: p[2] as Date })
       return { rows: [] }
     }
-    return { rows: db.outages.filter((o) => o.schema === s && o.kiosk_id === p[0] && o.started_at <= (p[1] as Date) && o.ended_at >= (p[2] as Date)).map(() => ({ '?column?': 1 })) }
+    return { rows: db.outages.filter((o) => o.schema === s && o.kiosk_id === p[0] && o.started_at <= (p[1] as Date) && o.ended_at >= (p[2] as Date)).map((o) => ({ id: o.id })) }
   }
   if (sql.includes('attendance_kiosks') && sql.includes('SET last_seen_at = $2')) {
     const k = db.kiosks.find((x) => x.schema === s && x.id === p[0])
@@ -157,11 +157,19 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
   if (sql.includes('attendance_offline_rejections')) {
     if (sql.includes('INSERT INTO')) {
       if (!db.rejections.some((r) => r.schema === s && r.kiosk_id === p[0] && r.dedup_key === p[1])) {
-        db.rejections.push({ schema: s, kiosk_id: p[0] as string, dedup_key: p[1] as string })
+        db.rejections.push({ schema: s, kiosk_id: p[0] as string, dedup_key: p[1] as string, employee_id: p[2] as string, punched_at: p[3] as Date, outage_id: (p[6] as string | null) ?? null })
       }
       return { rows: [] }
     }
-    return { rows: db.rejections.filter((r) => r.schema === s && r.kiosk_id === p[0] && r.dedup_key === p[1]).map(() => ({ '?column?': 1 })) }
+    return {
+      rows: db.rejections.filter((r) => r.schema === s && r.kiosk_id === p[0] && r.employee_id === p[1]
+        && ((r.punched_at >= (p[2] as Date) && r.punched_at <= (p[3] as Date)) || r.outage_id === p[4])).map(() => ({ '?column?': 1 })),
+    }
+  }
+  if (sql.includes('count(*)::text AS n') && sql.includes('attendance_punches')) {
+    const n = db.punches.filter((x) => x.schema === s && x.employee_id === p[0] && JSON.parse(x.raw).review === 'pending'
+      && x.punched_at >= (p[1] as Date) && x.punched_at < (p[2] as Date)).length
+    return { rows: [{ n: String(n) }] }
   }
   if (sql.includes('attendance_punches') && sql.includes("(p.raw->>'review') = 'pending'")) {
     const rows = db.punches.filter((x) => {
@@ -169,7 +177,7 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
       return x.schema === s && JSON.parse(x.raw).review === 'pending' && !!e && inScope(e.legal_entity_id, sql)
         && (!sql.includes('p.id = $1') || x.id === p[0])
     })
-    return { rows: rows.map((x) => ({ ...x, kiosk_id: x.device_id })) }
+    return { rows: rows.map((x) => ({ ...x, kiosk_id: x.device_id, outage_id: (JSON.parse(x.raw) as { outageId?: string }).outageId ?? null })) }
   }
   if (sql.includes('attendance_punches') && sql.includes('SET raw = raw ||')) {
     const x = db.punches.find((y) => y.schema === s && y.id === p[0])
@@ -1372,6 +1380,89 @@ describe('Hors ligne — antidatage impossible, contrôle RH, paie', () => {
       expect(res.statusCode).toBe(403)
     }
     expect(db.punches).toHaveLength(1)
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Hors ligne — refus fondés sur des faits serveur, plafond', () => {
+  const H = 3_600_000
+  const heartbeat = () =>
+    app.inject({ method: 'POST', url: '/public/attendance-kiosk/heartbeat', headers: { 'x-kiosk-token': kioskToken } })
+  const scanWith = (payload: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url: '/public/attendance-kiosk/scan', headers: { 'x-kiosk-token': kioskToken }, payload })
+  const sid = (n: number) => `5c1f0000-0000-4000-8000-${String(900 + n).padStart(12, '0')}`
+  const hr = () => tokenFor('hr_manager', 'rh@sotra.ci')
+  function badgeFor(employeeId: string, id: string): string {
+    const code = generateBadgeCode()
+    db.badges.push({ id, schema: SOTRA, employee_id: employeeId, token_hash: sha256Hex(code), revoked_at: null })
+    return code
+  }
+  const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
+
+  beforeEach(async () => {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 6 * H)
+    await heartbeat()
+  })
+
+  async function replayAndReject(code: string): Promise<void> {
+    const res = await scanWith({ code, scanId: sid(1), scannedAt: ago(3 * H) })
+    expect(res.statusCode).toBe(200)
+    const id = db.punches[0]!.id
+    expect((await app.inject({ method: 'POST', url: `/attendance/qr/offline-punches/${id}/reject`, headers: bearer(hr()) })).statusCode).toBe(200)
+    expect(db.punches).toHaveLength(0)
+  }
+
+  it('rejeu après rejet avec un NOUVEAU scanId : refusé, retiré de la file', async () => {
+    const code = badgeFor(EMP_AWA, 'b-awa')
+    await replayAndReject(code)
+    const res = await scanWith({ code, scanId: sid(2), scannedAt: ago(3 * H) })
+    expect(res.statusCode).toBe(422)
+    expect(res.json()).toMatchObject({ code: 'offline_rejected', dropFromQueue: true })
+    expect(db.punches).toHaveLength(0)
+    const refused = auditMock.mock.calls.find((c) => JSON.stringify(c).includes('offline_rejected'))
+    expect(JSON.stringify(refused)).toContain(EMP_AWA)
+    expect(JSON.stringify(refused)).not.toContain(code)
+  })
+
+  it('heure légèrement décalée (+ 7 min), ou autre heure de la même panne : refusé', async () => {
+    const code = badgeFor(EMP_AWA, 'b-awa')
+    await replayAndReject(code)
+    expect((await scanWith({ code, scanId: sid(3), scannedAt: ago(3 * H - 7 * 60_000) })).json().code).toBe('offline_rejected')
+    // Même fenêtre de panne, deux heures plus tard : tous ses rejeux de cette panne sont refusés.
+    expect((await scanWith({ code, scanId: sid(4), scannedAt: ago(1 * H) })).json().code).toBe('offline_rejected')
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('autre salarié sur la même borne et la même panne : accepté', async () => {
+    const awa = badgeFor(EMP_AWA, 'b-awa')
+    await replayAndReject(awa)
+    db.employees[1]!.legal_entity_id = LE_ABJ
+    const koffi = badgeFor(EMP_KOFFI, 'b-koffi')
+    const res = await scanWith({ code: koffi, scanId: sid(5), scannedAt: ago(3 * H) })
+    expect(res.statusCode).toBe(200)
+    expect(db.punches).toHaveLength(1)
+    expect(db.punches[0]!.employee_id).toBe(EMP_KOFFI)
+  })
+
+  it('plafond : au plus 4 pointages hors ligne en attente par salarié et par jour', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    // Midi UTC : les 5 scans (toutes les 20 min, dans la panne) tombent le même jour.
+    const noon = new Date(Date.UTC(2026, 11, 15, 12, 0, 0)).getTime()
+    vi.setSystemTime(noon)
+    try {
+      db.kiosks[0]!.last_seen_at = new Date(noon - 5 * H)
+      await heartbeat()
+      const code = badgeFor(EMP_AWA, 'b-awa')
+      for (let i = 0; i < 4; i++) {
+        const res = await scanWith({ code, scanId: sid(10 + i), scannedAt: new Date(noon - 4 * H + i * 20 * 60_000).toISOString() })
+        expect(res.statusCode).toBe(200)
+      }
+      const fifth = await scanWith({ code, scanId: sid(20), scannedAt: new Date(noon - 4 * H + 80 * 60_000).toISOString() })
+      expect(fifth.statusCode).toBe(422)
+      expect(fifth.json()).toMatchObject({ code: 'offline_cap', dropFromQueue: true })
+      expect(db.punches).toHaveLength(4)
+      expect(JSON.stringify(auditMock.mock.calls)).toContain('offline_cap')
+    } finally { vi.useRealTimers() }
   })
 })
 

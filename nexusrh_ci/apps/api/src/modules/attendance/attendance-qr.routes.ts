@@ -747,8 +747,8 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
   async function pendingOfflinePunch(request: FastifyRequest, id: string) {
     const schema = request.user.schemaName
     const scope = await requestHrScope(request, 'e')
-    const r = await pool.query<{ id: string; employee_id: string; punched_at: Date; direction: string; device_id: string; dedup_key: string }>(
-      `SELECT p.id, p.employee_id, p.punched_at, p.direction, p.device_id, p.dedup_key
+    const r = await pool.query<{ id: string; employee_id: string; punched_at: Date; direction: string; device_id: string; dedup_key: string; outage_id: string | null }>(
+      `SELECT p.id, p.employee_id, p.punched_at, p.direction, p.device_id, p.dedup_key, (p.raw->>'outageId') AS outage_id
          FROM "${schema}".attendance_punches p
          JOIN "${schema}".employees e ON e.id = p.employee_id
         WHERE p.id = $1 AND (p.raw->>'review') = 'pending' AND ${scope}
@@ -798,9 +798,9 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
         if (!row) return reply.status(404).send({ error: 'Pointage introuvable' })
         await pool.query(
           `INSERT INTO "${schema}".attendance_offline_rejections
-             (kiosk_id, dedup_key, employee_id, punched_at, direction, rejected_by)
-           VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (kiosk_id, dedup_key) DO NOTHING`,
-          [row.device_id, row.dedup_key, row.employee_id, row.punched_at, row.direction, request.user.sub],
+             (kiosk_id, dedup_key, employee_id, punched_at, direction, rejected_by, outage_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::uuid) ON CONFLICT (kiosk_id, dedup_key) DO NOTHING`,
+          [row.device_id, row.dedup_key, row.employee_id, row.punched_at, row.direction, request.user.sub, row.outage_id],
         )
         await pool.query(`DELETE FROM "${schema}".attendance_punch_photos WHERE punch_id = $1`, [id]).catch(() => undefined)
         await pool.query(`DELETE FROM "${schema}".attendance_punches WHERE id = $1`, [id])

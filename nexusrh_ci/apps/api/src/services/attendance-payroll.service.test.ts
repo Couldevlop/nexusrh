@@ -129,6 +129,13 @@ describe('lectures tolérantes (pas de badgeuse = pas d erreur)', () => {
     const [, params] = queryMock.mock.calls[0]!
     expect(params).toEqual(['e1', '2026-10-01', '2026-10-31'])
   })
+  it('badgeuse QR : une journée portant un pointage hors ligne non validé ne produit aucune retenue', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [] })
+    await loadAttendanceMonth('tenant_x', 'e1', '2026-10')
+    const [sql] = queryMock.mock.calls[0]! as [string]
+    expect(sql).toContain("(p.raw->>'review') = 'pending'")
+    expect(sql).toMatch(/AND NOT EXISTS \(\s*SELECT 1 FROM "tenant_x"\.attendance_punches p/)
+  })
   it('paramétrage null → aucune requête', async () => {
     expect(await resolveAttendanceForPayroll(null, 'tenant_x', 'e1', '2026-10', 300000, 26)).toBeNull()
     expect(queryMock).not.toHaveBeenCalled()
