@@ -13,6 +13,7 @@ const DECIDE_ROLES = ['admin', 'hr_manager']
 
 interface EmployeeRow { id: string; first_name: string; last_name: string }
 interface JobProfile { id: string; title: string }
+interface DeptRow { id: string; name: string }
 interface Competency { id: string; label: string; category: string | null }
 interface AssessedRow { id: string; competency_id: string; label: string; level: number }
 interface RequestRow { id: string; employee_id: string; first_name: string; last_name: string; target_title: string; status: string; reason: string | null; corrective_actions: string | null }
@@ -38,7 +39,11 @@ export default function MobilityPage() {
   // ── Passerelles ──
   const listQ = useQuery({ queryKey: ['mobility', 'requests'], queryFn: async () => (await api.get('/mobility/requests')).data.data as RequestRow[] })
   const [showForm, setShowForm] = useState(false)
-  const [form, setForm] = useState({ employeeId: '', targetJobProfileId: '', reason: '' })
+  const EMPTY_FORM = { employeeId: '', targetJobProfileId: '', reason: '', targetDepartmentId: '', targetManagerId: '' }
+  const [form, setForm] = useState(EMPTY_FORM)
+  const deptQ = useQuery({ queryKey: ['employees', 'departments'], queryFn: async () => (await api.get('/employees/departments')).data.data as DeptRow[] })
+  // Résultat de la dernière décision (fiche mise à jour) ou erreur renvoyée par l'API.
+  const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null)
   const [open, setOpen] = useState<string | null>(null)
   const detailQ = useQuery({
     queryKey: ['mobility', 'request', open], enabled: !!open,
@@ -46,12 +51,24 @@ export default function MobilityPage() {
   })
   const refresh = () => { void qc.invalidateQueries({ queryKey: ['mobility', 'requests'] }); if (open) void qc.invalidateQueries({ queryKey: ['mobility', 'request', open] }) }
   const createReq = useMutation({
-    mutationFn: async () => { await api.post('/mobility/requests', { employeeId: form.employeeId, targetJobProfileId: form.targetJobProfileId, reason: form.reason || undefined }) },
-    onSuccess: () => { setShowForm(false); setForm({ employeeId: '', targetJobProfileId: '', reason: '' }); refresh() },
+    mutationFn: async () => {
+      await api.post('/mobility/requests', {
+        employeeId: form.employeeId, targetJobProfileId: form.targetJobProfileId, reason: form.reason || undefined,
+        targetDepartmentId: form.targetDepartmentId || undefined, targetManagerId: form.targetManagerId || undefined,
+      })
+    },
+    onSuccess: () => { setShowForm(false); setForm(EMPTY_FORM); refresh() },
   })
   const patchReq = useMutation({
-    mutationFn: async ({ id, body }: { id: string; body: Record<string, unknown> }) => { await api.patch(`/mobility/requests/${id}`, body) },
-    onSuccess: refresh,
+    mutationFn: async ({ id, body }: { id: string; body: Record<string, unknown> }) => (await api.patch(`/mobility/requests/${id}`, body)).data as { applied?: { jobTitle: string } },
+    onSuccess: (res, vars) => {
+      // Approbation : la fiche du salarié a changé (poste, service, responsable) ; l'organigramme suit.
+      if (vars.body.status === 'approved' && res.applied) setNotice({ kind: 'ok', text: t('requests.applied', { title: res.applied.jobTitle }) })
+      else setNotice(null)
+      void qc.invalidateQueries({ queryKey: ['employees'] })
+      refresh()
+    },
+    onError: (err: { response?: { data?: { error?: string } } }) => setNotice({ kind: 'error', text: err.response?.data?.error ?? t('requests.decisionError') }),
   })
   const deleteReq = useMutation({
     mutationFn: async (id: string) => { await api.delete(`/mobility/requests/${id}`) },
@@ -102,6 +119,14 @@ export default function MobilityPage() {
       {/* ── Passerelles ── */}
       {tab === 'requests' && (
         <div className="space-y-4">
+          {notice && (
+            <div role={notice.kind === 'error' ? 'alert' : 'status'}
+              className={cn('flex items-start justify-between gap-3 rounded-lg border px-3 py-2 text-sm',
+                notice.kind === 'ok' ? 'border-emerald-300 bg-emerald-50 text-emerald-900' : 'border-rose-300 bg-rose-50 text-rose-900')}>
+              <span>{notice.text}</span>
+              <button type="button" onClick={() => setNotice(null)} className="text-xs underline">{t('requests.dismiss')}</button>
+            </div>
+          )}
           {showForm && (
             <div className="max-w-2xl rounded-xl border border-border bg-card p-4 space-y-2">
               <select value={form.employeeId} onChange={(e) => setForm((f) => ({ ...f, employeeId: e.target.value }))}
@@ -114,6 +139,17 @@ export default function MobilityPage() {
                 <option value="">{t('requests.target')}</option>
                 {(jobsQ.data ?? []).map((j) => <option key={j.id} value={j.id}>{j.title}</option>)}
               </select>
+              <select value={form.targetDepartmentId} onChange={(e) => setForm((f) => ({ ...f, targetDepartmentId: e.target.value }))}
+                className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm">
+                <option value="">{t('requests.targetDepartment')}</option>
+                {(deptQ.data ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+              <select value={form.targetManagerId} onChange={(e) => setForm((f) => ({ ...f, targetManagerId: e.target.value }))}
+                className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm">
+                <option value="">{t('requests.targetManager')}</option>
+                {(empQ.data ?? []).filter((e) => e.id !== form.employeeId).map((e) => <option key={e.id} value={e.id}>{e.first_name} {e.last_name}</option>)}
+              </select>
+              <p className="text-xs text-muted-foreground">{t('requests.applyHelp')}</p>
               <input type="text" placeholder={t('requests.reason')} value={form.reason} onChange={(e) => setForm((f) => ({ ...f, reason: e.target.value }))}
                 className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm" />
               <div className="flex justify-end">
@@ -140,7 +176,7 @@ export default function MobilityPage() {
                     {r.status === 'proposed' && <button type="button" onClick={() => patchReq.mutate({ id: r.id, body: { status: 'in_review' } })} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent">{t('requests.toReview')}</button>}
                     {r.status === 'in_review' && canDecide && (
                       <>
-                        <button type="button" onClick={() => patchReq.mutate({ id: r.id, body: { status: 'approved' } })} className="rounded-md bg-emerald-600 px-2 py-1 text-xs font-medium text-white hover:opacity-90">{t('requests.approve')}</button>
+                        <button type="button" onClick={async () => { if (await confirmDialog({ message: t('requests.approveConfirm', { name: `${r.first_name} ${r.last_name}`, title: r.target_title }) })) patchReq.mutate({ id: r.id, body: { status: 'approved' } }) }} className="rounded-md bg-emerald-600 px-2 py-1 text-xs font-medium text-white hover:opacity-90">{t('requests.approve')}</button>
                         <button type="button" onClick={() => patchReq.mutate({ id: r.id, body: { status: 'rejected' } })} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent">{t('requests.reject')}</button>
                       </>
                     )}

@@ -1115,6 +1115,10 @@ export async function provisionTenantSchema(schemaName: string): Promise<void> {
     updated_at            timestamptz NOT NULL DEFAULT now()
   )`)
   await q(`CREATE INDEX IF NOT EXISTS "${schemaName}_mobility_emp_idx" ON ${s}.mobility_requests(employee_id)`)
+  // Service/responsable d'arrivée et date d'application à la fiche (approbation).
+  await q(`ALTER TABLE ${s}.mobility_requests ADD COLUMN IF NOT EXISTS target_department_id uuid`)
+  await q(`ALTER TABLE ${s}.mobility_requests ADD COLUMN IF NOT EXISTS target_manager_id uuid`)
+  await q(`ALTER TABLE ${s}.mobility_requests ADD COLUMN IF NOT EXISTS applied_at timestamptz`)
 
   // Signature électronique (demandes + signataires + piste d'audit)
   await q(`CREATE TABLE IF NOT EXISTS ${s}.signature_requests (

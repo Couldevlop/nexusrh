@@ -728,6 +728,10 @@ export async function ensureTenantSchema(schemaName: string): Promise<void> {
       updated_at            timestamptz NOT NULL DEFAULT now()
     )`,
     `CREATE INDEX IF NOT EXISTS "${schemaName}_mobility_emp_idx" ON "${schemaName}".mobility_requests(employee_id)`,
+    // Service/responsable d'arrivée et date d'application à la fiche (approbation).
+    `ALTER TABLE "${schemaName}".mobility_requests ADD COLUMN IF NOT EXISTS target_department_id uuid`,
+    `ALTER TABLE "${schemaName}".mobility_requests ADD COLUMN IF NOT EXISTS target_manager_id uuid`,
+    `ALTER TABLE "${schemaName}".mobility_requests ADD COLUMN IF NOT EXISTS applied_at timestamptz`,
 
     // ── Signature électronique (demandes + signataires + piste d'audit) ───────
     `CREATE TABLE IF NOT EXISTS "${schemaName}".signature_requests (

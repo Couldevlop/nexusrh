@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 
-const { queryMock } = vi.hoisted(() => ({ queryMock: vi.fn() }))
+const { queryMock, approveMock } = vi.hoisted(() => ({ queryMock: vi.fn(), approveMock: vi.fn() }))
+vi.mock('./mobility-apply.js', () => ({ approveMobility: approveMock }))
 vi.mock('pg', () => ({ Pool: vi.fn(function () { return { query: queryMock, end: vi.fn() } }) }))
 vi.mock('../../services/redis.js', () => ({
   blacklistToken: vi.fn().mockResolvedValue(undefined),
@@ -101,19 +102,34 @@ describe('passerelles + workflow (décision réservée DRH)', () => {
     })
     expect(res.statusCode).toBe(403)
   })
-  it('hr_manager approuve (200, décideur + date posés)', async () => {
+  it('hr_manager approuve (200) : la fiche salarié est mise à jour via approveMobility', async () => {
+    approveMock.mockResolvedValueOnce({
+      ok: true,
+      plan: { jobTitle: 'Chef de quai', departmentId: 'd2', managerId: 'mgr2' },
+      previous: { jobTitle: 'Agent', departmentId: 'd1', managerId: 'mgr1' },
+    })
     queryMock
       .mockResolvedValueOnce({ rows: [{ status: 'in_review' }] }) // SELECT status
-      .mockResolvedValueOnce({ rows: [{ id: 'm1', status: 'approved' }] }) // UPDATE
-      .mockResolvedValueOnce({ rows: [] }) // audit
+      .mockResolvedValueOnce({ rows: [{ id: 'm1', status: 'approved' }] }) // relecture
     const res = await app.inject({
       method: 'PATCH', url: '/mobility/requests/m1',
       headers: { authorization: `Bearer ${tokenFor(app, 'hr_manager')}` },
       payload: { status: 'approved' },
     })
     expect(res.statusCode).toBe(200)
-    const upd = queryMock.mock.calls.find((c) => /UPDATE .*mobility_requests SET/.test(String(c[0])))
-    expect(String(upd?.[0])).toContain('decided_by')
+    expect(approveMock).toHaveBeenCalledWith(expect.anything(), expect.any(String), 'm1', expect.any(String), expect.any(String), null)
+    expect(res.json().applied).toEqual({ jobTitle: 'Chef de quai', departmentId: 'd2', managerId: 'mgr2' })
+  })
+  it('approbation refusée par la hiérarchie : le refus remonte, statut inchangé', async () => {
+    approveMock.mockResolvedValueOnce({ ok: false, status: 422, code: 'MANAGER_CYCLE', error: 'boucle' })
+    queryMock.mockResolvedValueOnce({ rows: [{ status: 'in_review' }] })
+    const res = await app.inject({
+      method: 'PATCH', url: '/mobility/requests/m1',
+      headers: { authorization: `Bearer ${tokenFor(app, 'hr_manager')}` },
+      payload: { status: 'approved' },
+    })
+    expect(res.statusCode).toBe(422)
+    expect(res.json()).toMatchObject({ code: 'MANAGER_CYCLE' })
   })
   it('refuse une transition interdite (proposed → approved) (409)', async () => {
     queryMock.mockResolvedValueOnce({ rows: [{ status: 'proposed' }] })
