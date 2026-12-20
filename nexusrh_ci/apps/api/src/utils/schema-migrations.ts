@@ -1,6 +1,7 @@
 import { platformClaudeModelStatements, tenantClaudeModelStatements } from '../db/claude-model-retirement.js'
 import { assertValidSchemaName } from './schema-name.js'
 import { onboardingTableStatements } from '../db/onboarding-tables.js'
+import { attendanceQrTableStatements } from '../db/attendance-qr-tables.js'
 import { jobLevelBackfillSql } from '../db/job-level.js'
 import { classificationTableStatements } from '../db/classification-defaults.js'
 import { pool } from '../db/pool.js'
@@ -567,6 +568,8 @@ export async function ensureTenantSchema(schemaName: string): Promise<void> {
     // Lien badgeuse -> paie (attendance-payroll.service) : paramétrage jsonb,
     // vide = désactivé. Lu de façon tolérante, jamais d'erreur de paie.
     `ALTER TABLE "${schemaName}".attendance_config ADD COLUMN IF NOT EXISTS payroll_link jsonb NOT NULL DEFAULT '{}'`,
+    // Badgeuse par QR code (bornes + badges) — DDL partagé avec provisioning.
+    ...attendanceQrTableStatements(schemaName),
 
     // ── Processus de sortie (offboarding) + solde de tout compte ──────────────
     // Motif de départ, checklist de restitution, calcul du solde (Code du travail

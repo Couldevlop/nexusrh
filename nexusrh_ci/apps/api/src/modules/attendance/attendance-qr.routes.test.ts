@@ -1,0 +1,604 @@
+/**
+ * Badgeuse par QR code — tests de bout en bout des routes (borne, mode A,
+ * mode B, bornes et badges RH) sur une base factice EN MÉMOIRE : chaque
+ * requête SQL est interprétée par `fakeQuery`, de sorte que les assertions
+ * portent sur l'effet (pointage écrit ou non, pour qui, dans quel sens) et
+ * non sur l'ordre des requêtes.
+ */
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
+import Fastify, { type FastifyInstance } from 'fastify'
+
+interface Employee {
+  id: string; email: string; first_name: string; last_name: string; employee_number: string
+  is_active: boolean; deleted_at: string | null; legal_entity_id: string | null; schema: string
+}
+interface Kiosk {
+  id: string; schema: string; name: string; legal_entity_id: string | null; mode_phone: boolean; mode_badge: boolean
+  token_hash: string; qr_secret_enc: string; revoked_at: string | null
+}
+interface Badge { id: string; schema: string; employee_id: string; token_hash: string; revoked_at: string | null }
+interface Punch { id: string; schema: string; employee_id: string; punched_at: Date; direction: string; source: string; raw: string; device_id: string }
+interface Device { schema: string; employee_id: string; device_hash: string; is_reference: boolean }
+
+const db = vi.hoisted(() => ({
+  tenants: [] as Array<{ id: string; slug: string; schema_name: string; status: string; name: string }>,
+  employees: [] as Employee[],
+  kiosks: [] as Kiosk[],
+  badges: [] as Badge[],
+  punches: [] as Punch[],
+  devices: [] as Device[],
+  seq: 0,
+}))
+
+const { queryMock, auditMock, modulesMock, billingMock, recomputeMock, scopeMock } = vi.hoisted(() => ({
+  queryMock: vi.fn(),
+  auditMock: vi.fn(),
+  modulesMock: vi.fn(),
+  billingMock: vi.fn(),
+  recomputeMock: vi.fn(),
+  scopeMock: vi.fn(),
+}))
+
+vi.mock('pg', () => ({
+  Pool: vi.fn(function () {
+    return {
+      query: queryMock,
+      end: vi.fn(),
+      connect: vi.fn(async () => ({ query: queryMock, release: vi.fn() })),
+    }
+  }),
+}))
+vi.mock('../../services/redis.js', () => ({
+  blacklistToken: vi.fn().mockResolvedValue(undefined),
+  isTokenBlacklisted: vi.fn().mockResolvedValue(false),
+}))
+vi.mock('../../config.js', () => ({
+  config: {
+    env: 'test',
+    appUrl: 'https://app.nexusrh.test',
+    jwt: { secret: 'test-secret-minimum-32-characters-ok!', expiresIn: '1h' },
+    database: { url: 'postgresql://test', poolMin: 1, poolMax: 2 },
+    redis: { url: 'redis://localhost:6380' },
+  },
+}))
+vi.mock('../../utils/schema-migrations.js', () => ({ ensureTenantSchema: vi.fn().mockResolvedValue(undefined) }))
+vi.mock('../../utils/audit-log.js', () => ({ auditTenant: auditMock }))
+vi.mock('../../services/tenant-modules.service.js', () => ({ getModulesForSchema: modulesMock }))
+vi.mock('../../services/billing-lock.service.js', () => ({ getTenantBillingLock: billingMock }))
+vi.mock('./attendance.routes.js', () => ({ recomputeAttendanceDays: recomputeMock }))
+vi.mock('@nexusrhci/shared/crypto', () => ({
+  encrypt: (s: string) => `enc:${s}`,
+  decrypt: (s: string) => s.slice(4),
+}))
+vi.mock('../../utils/hr-scope.js', () => ({
+  requestHrScope: scopeMock,
+  employeeInHrScope: async (schema: string, id: string, scope: string) =>
+    db.employees.some((e) => e.schema === schema && e.id === id && inScope(e.legal_entity_id, scope)),
+  legalEntityInHrScope: async (_schema: string, le: string | null, scope: string) => inScope(le, scope),
+}))
+
+/** Interprète le fragment de périmètre factice `<alias>.legal_entity_id = '<id>'`. */
+function inScope(le: string | null, scope: string): boolean {
+  const m = /legal_entity_id = '([0-9a-f-]+)'/.exec(scope)
+  return !m || le === m[1]
+}
+
+function schemaOf(sql: string): string { return /"(tenant_[a-z_]+)"/.exec(sql)?.[1] ?? '' }
+function nextId(): string { db.seq += 1; return `00000000-0000-4000-8000-${String(db.seq).padStart(12, '0')}` }
+
+async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: unknown[]; rowCount?: number }> {
+  const s = schemaOf(sql)
+  const p = params
+  if (/^(BEGIN|COMMIT|ROLLBACK)/.test(sql) || sql.includes('pg_advisory_xact_lock')) return { rows: [] }
+  if (sql.includes('FROM platform.tenants WHERE slug')) return { rows: db.tenants.filter((t) => t.slug === p[0]) }
+  if (sql.includes('SELECT slug FROM platform.tenants')) return { rows: db.tenants.filter((t) => t.id === p[0]) }
+  if (sql.includes('primary_color, logo_url FROM platform.tenants')) return { rows: [{ primary_color: '#E85D04', logo_url: null }] }
+  if (sql.includes('SELECT COALESCE(')) {
+    const e = db.employees.find((x) => x.schema === s && x.email === p[0])
+    return { rows: [{ id: e?.id ?? null }] }
+  }
+  if (sql.includes('.employees') && sql.includes('WHERE id = $1 AND is_active = true')) {
+    return { rows: db.employees.filter((e) => e.schema === s && e.id === p[0] && e.is_active && !e.deleted_at) }
+  }
+  if (sql.includes('.employees e') && sql.includes('= ANY($1::uuid[])')) {
+    const ids = p[0] as string[]
+    return { rows: db.employees.filter((e) => e.schema === s && ids.includes(e.id) && e.is_active && !e.deleted_at && inScope(e.legal_entity_id, sql)) }
+  }
+  if (sql.includes('LEFT JOIN') && sql.includes('attendance_badges')) {
+    return {
+      rows: db.employees.filter((e) => e.schema === s && inScope(e.legal_entity_id, sql)).map((e) => {
+        const b = db.badges.find((x) => x.employee_id === e.id && !x.revoked_at)
+        return { employee_id: e.id, first_name: e.first_name, last_name: e.last_name, badge_id: b?.id ?? null }
+      }),
+    }
+  }
+  // ── bornes
+  if (sql.includes('INSERT INTO') && sql.includes('attendance_kiosks')) {
+    db.kiosks.push({
+      id: p[0] as string, schema: s, name: p[1] as string, legal_entity_id: (p[2] as string | null) ?? null,
+      mode_phone: p[3] as boolean, mode_badge: p[4] as boolean, token_hash: p[5] as string,
+      qr_secret_enc: p[6] as string, revoked_at: null,
+    })
+    return { rows: [], rowCount: 1 }
+  }
+  if (sql.includes('attendance_kiosks') && sql.includes('SET revoked_at = now()')) {
+    const k = db.kiosks.find((x) => x.schema === s && x.id === p[0] && !x.revoked_at)
+    if (!k) return { rows: [], rowCount: 0 }
+    k.revoked_at = new Date().toISOString()
+    return { rows: [{ id: k.id }], rowCount: 1 }
+  }
+  if (sql.includes('attendance_kiosks') && sql.includes('SET token_hash')) {
+    const k = db.kiosks.find((x) => x.schema === s && x.id === p[0] && !x.revoked_at)
+    if (!k) return { rows: [], rowCount: 0 }
+    k.token_hash = p[1] as string; k.qr_secret_enc = p[2] as string
+    return { rows: [{ id: k.id }], rowCount: 1 }
+  }
+  if (sql.includes('attendance_kiosks') && sql.includes('last_seen_at = now()')) return { rows: [] }
+  if (sql.includes('FROM') && sql.includes('attendance_kiosks') && sql.includes('= $1')) {
+    return { rows: db.kiosks.filter((k) => k.schema === s && k.id === p[0]) }
+  }
+  if (sql.includes('FROM') && sql.includes('attendance_kiosks')) return { rows: db.kiosks.filter((k) => k.schema === s) }
+  // ── badges
+  if (sql.includes('UPDATE') && sql.includes('attendance_badges') && sql.includes('revoked_at = now()')) {
+    const list = db.badges.filter((b) => b.schema === s && b.employee_id === p[0] && !b.revoked_at)
+    for (const b of list) b.revoked_at = new Date().toISOString()
+    return { rows: list.map((b) => ({ id: b.id })), rowCount: list.length }
+  }
+  if (sql.includes('INSERT INTO') && sql.includes('attendance_badges')) {
+    db.badges.push({ id: nextId(), schema: s, employee_id: p[0] as string, token_hash: p[1] as string, revoked_at: null })
+    return { rows: [], rowCount: 1 }
+  }
+  if (sql.includes('attendance_badges') && sql.includes('last_used_at = now()')) return { rows: [] }
+  if (sql.includes('FROM') && sql.includes('attendance_badges b') && sql.includes('token_hash = $1')) {
+    const b = db.badges.find((x) => x.schema === s && x.token_hash === p[0])
+    const e = b && db.employees.find((x) => x.id === b.employee_id)
+    return { rows: b && e ? [{ ...e, id: b.id, employee_id: b.employee_id, revoked_at: b.revoked_at }] : [] }
+  }
+  // ── appareils
+  if (sql.includes('DELETE FROM') && sql.includes('attendance_qr_devices')) {
+    const before = db.devices.length
+    db.devices = db.devices.filter((d) => !(d.schema === s && d.employee_id === p[0]))
+    return { rows: [], rowCount: before - db.devices.length }
+  }
+  if (sql.includes('FROM') && sql.includes('attendance_qr_devices')) {
+    return { rows: db.devices.filter((d) => d.schema === s && d.employee_id === p[0]) }
+  }
+  if (sql.includes('INSERT INTO') && sql.includes('attendance_qr_devices')) {
+    if (!db.devices.some((d) => d.schema === s && d.employee_id === p[0] && d.device_hash === p[1])) {
+      db.devices.push({ schema: s, employee_id: p[0] as string, device_hash: p[1] as string, is_reference: sql.includes('true)') })
+    }
+    return { rows: [] }
+  }
+  // ── pointages
+  if (sql.includes('INSERT INTO') && sql.includes('attendance_punches')) {
+    const id = nextId()
+    db.punches.push({
+      id, schema: s, employee_id: p[0] as string, device_id: p[1] as string, punched_at: p[2] as Date,
+      direction: p[3] as string, source: p[4] as string, raw: p[5] as string,
+    })
+    return { rows: [{ id }], rowCount: 1 }
+  }
+  if (sql.includes('FROM') && sql.includes('attendance_punches')) {
+    const [emp, start, end, from] = p as [string, Date, Date, Date]
+    const mine = db.punches.filter((x) => x.schema === s && x.employee_id === emp)
+    const total = mine.filter((x) => x.punched_at >= start && x.punched_at < end).length
+    const last = mine.filter((x) => x.punched_at >= from && x.punched_at < end)
+      .sort((a, b) => b.punched_at.getTime() - a.punched_at.getTime())[0]
+    return { rows: last ? [{ punched_at: last.punched_at, direction: last.direction, total }] : [] }
+  }
+  return { rows: [] }
+}
+
+import authPlugin from '../../plugins/auth.js'
+import { attendanceQrRoutes } from './attendance-qr.routes.js'
+import { attendanceKioskRoutes } from './attendance-kiosk.routes.js'
+import { generateBadgeCode, generateKioskToken, sha256Hex, signRotatingToken, QR_WINDOW_MS } from './attendance-qr.tokens.js'
+
+const SOTRA = 'tenant_sotra'
+const OTHER = 'tenant_woyaa'
+const LE_ABJ = 'aaaaaaaa-0000-4000-8000-000000000001'
+const LE_BKE = 'aaaaaaaa-0000-4000-8000-000000000002'
+const EMP_AWA = '11111111-1111-4111-8111-111111111111'
+const EMP_KOFFI = '22222222-2222-4222-8222-222222222222'
+const EMP_OLD = '33333333-3333-4333-8333-333333333333'
+const EMP_OTHER = '44444444-4444-4444-8444-444444444444'
+const KIOSK_SOTRA = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+const KIOSK_BKE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+const KIOSK_OTHER = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+const SECRET = 'secret-hmac-borne-sotra-0123456789abcdef'
+const DEVICE_1 = 'd'.repeat(32)
+const DEVICE_2 = 'e'.repeat(32)
+
+let app: FastifyInstance
+let kioskToken = ''
+let kioskTokenOther = ''
+
+function tokenFor(role: string, email: string, schemaName = SOTRA, extra: Record<string, unknown> = {}): string {
+  return app.jwt.sign({
+    sub: `u-${email}`, tenantId: schemaName === SOTRA ? 't-sotra' : 't-woyaa', schemaName, role,
+    email, firstName: 'T', lastName: 'U', employeeId: null, ...extra,
+  })
+}
+const bearer = (t: string) => ({ authorization: `Bearer ${t}` })
+
+function seed(): void {
+  db.seq = 0
+  db.tenants = [
+    { id: 't-sotra', slug: 'sotra', schema_name: SOTRA, status: 'active', name: 'SOTRA' },
+    { id: 't-woyaa', slug: 'woyaa', schema_name: OTHER, status: 'active', name: 'Woyaa' },
+  ]
+  const emp = (id: string, email: string, first: string, last: string, le: string | null, schema = SOTRA, extra: Partial<Employee> = {}): Employee => ({
+    id, email, first_name: first, last_name: last, employee_number: `M-${id.slice(0, 4)}`, is_active: true,
+    deleted_at: null, legal_entity_id: le, schema, ...extra,
+  })
+  db.employees = [
+    emp(EMP_AWA, 'awa@sotra.ci', 'Awa', 'Koné', LE_ABJ),
+    emp(EMP_KOFFI, 'koffi@sotra.ci', 'Koffi', 'Yao', LE_BKE),
+    emp(EMP_OLD, 'parti@sotra.ci', 'Ancien', 'Salarié', LE_ABJ, SOTRA, { is_active: false }),
+    emp(EMP_OTHER, 'awa@woyaa.ci', 'Awa', 'Autre', null, OTHER),
+  ]
+  const k1 = generateKioskToken('sotra', KIOSK_SOTRA)
+  const k3 = generateKioskToken('woyaa', KIOSK_OTHER)
+  kioskToken = k1.token
+  kioskTokenOther = k3.token
+  db.kiosks = [
+    { id: KIOSK_SOTRA, schema: SOTRA, name: 'Entrée siège', legal_entity_id: null, mode_phone: true, mode_badge: true, token_hash: k1.hash, qr_secret_enc: `enc:${SECRET}`, revoked_at: null },
+    { id: KIOSK_BKE, schema: SOTRA, name: 'Entrée Bouaké', legal_entity_id: LE_BKE, mode_phone: true, mode_badge: true, token_hash: generateKioskToken('sotra', KIOSK_BKE).hash, qr_secret_enc: `enc:${SECRET}`, revoked_at: null },
+    { id: KIOSK_OTHER, schema: OTHER, name: 'Entrée Woyaa', legal_entity_id: null, mode_phone: true, mode_badge: true, token_hash: k3.hash, qr_secret_enc: `enc:${SECRET}`, revoked_at: null },
+  ]
+  db.badges = []
+  db.punches = []
+  db.devices = []
+}
+
+beforeAll(async () => {
+  queryMock.mockImplementation(fakeQuery)
+  app = Fastify()
+  await app.register(authPlugin)
+  await app.register(attendanceQrRoutes, { prefix: '/attendance' })
+  await app.register(attendanceKioskRoutes, { prefix: '/public/attendance-kiosk' })
+  await app.ready()
+})
+afterAll(async () => { await app.close() })
+beforeEach(() => {
+  seed()
+  queryMock.mockImplementation(fakeQuery)
+  auditMock.mockReset()
+  modulesMock.mockReset().mockResolvedValue({ attendance: true })
+  billingMock.mockReset().mockResolvedValue({ locked: false, invoiceNumber: null, message: null })
+  recomputeMock.mockReset().mockResolvedValue(1)
+  scopeMock.mockReset().mockResolvedValue('TRUE')
+})
+
+/** Contenu (URL) du QR que la borne affiche maintenant. */
+function currentQr(kioskId = KIOSK_SOTRA, nowMs = Date.now()): { k: string; t: string } {
+  return { k: kioskId, t: signRotatingToken(SECRET, kioskId, nowMs).token }
+}
+
+function phonePunch(token: string, body: Record<string, unknown>) {
+  return app.inject({ method: 'POST', url: '/attendance/qr/punch', headers: bearer(token), payload: body })
+}
+
+/** Aucun jeton (borne, badge, QR) ne doit jamais apparaître dans la piste d'audit. */
+function expectNoSecretInAudit(...secrets: string[]): void {
+  const dump = JSON.stringify(auditMock.mock.calls)
+  for (const s of secrets) expect(dump).not.toContain(s)
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Borne — authentification par jeton d’appairage', () => {
+  it('sans jeton / jeton inconnu → 401 générique', async () => {
+    const a = await app.inject({ method: 'GET', url: '/public/attendance-kiosk/session' })
+    expect(a.statusCode).toBe(401)
+    const b = await app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': 'nxq_sotra.x.y' } })
+    expect(b.statusCode).toBe(401)
+  })
+
+  it('jeton valide → nom de la borne et modes', async () => {
+    const res = await app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': kioskToken } })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().data.kiosk).toMatchObject({ id: KIOSK_SOTRA, name: 'Entrée siège', modePhone: true, modeBadge: true })
+  })
+
+  it('borne révoquée → même 401 que inconnue (aucun oracle)', async () => {
+    db.kiosks[0]!.revoked_at = new Date().toISOString()
+    const revoked = await app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': kioskToken } })
+    const forged = generateKioskToken('sotra', KIOSK_SOTRA).token
+    db.kiosks[0]!.revoked_at = null
+    const unknown = await app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': forged } })
+    expect(revoked.statusCode).toBe(401)
+    expect(revoked.json()).toEqual(unknown.json())
+  })
+
+  it('jeton forgé avec le slug d’un autre tenant → 401 identique, et module/statut non révélés', async () => {
+    db.tenants[0]!.status = 'suspended'
+    modulesMock.mockResolvedValue({ attendance: false })
+    const forged = generateKioskToken('sotra', KIOSK_SOTRA).token
+    const res = await app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': forged } })
+    expect(res.statusCode).toBe(401)
+    expect(res.json().code).toBe('kiosk_unknown')
+  })
+
+  it('module attendance désactivé → 403 moduleDisabled', async () => {
+    modulesMock.mockResolvedValue({ attendance: false })
+    const res = await app.inject({ method: 'GET', url: '/public/attendance-kiosk/qr', headers: { 'x-kiosk-token': kioskToken } })
+    expect(res.statusCode).toBe(403)
+    expect(res.json().moduleDisabled).toBe(true)
+  })
+
+  it('refus plancher : inconnu et révoqué prennent au moins 250 ms', async () => {
+    const t0 = Date.now()
+    await app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': 'nxq_absent.aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.' + 'a'.repeat(43) } })
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(240)
+  })
+
+  it('QR du mode A : SVG non mis en cache, URL limitée à k et t', async () => {
+    const res = await app.inject({ method: 'GET', url: '/public/attendance-kiosk/qr', headers: { 'x-kiosk-token': kioskToken } })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['cache-control']).toBe('no-store')
+    const { svg, refreshInMs } = res.json().data as { svg: string; refreshInMs: number }
+    expect(svg).toContain('<svg')
+    expect(refreshInMs).toBeGreaterThan(0)
+    expect(refreshInMs).toBeLessThanOrEqual(QR_WINDOW_MS)
+    expect(svg).not.toContain('sotra')
+    expect(svg).not.toContain('SOTRA')
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Mode A — QR affiché, scanné par le salarié', () => {
+  it('pointe pour le salarié du JETON DE SESSION : entrée puis doublon à moins de 2 min', async () => {
+    const res = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), { ...currentQr(), d: DEVICE_1 })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().data).toMatchObject({ status: 'punched', direction: 'in', kioskName: 'Entrée siège', unusualDevice: false })
+    expect(db.punches).toHaveLength(1)
+    expect(db.punches[0]).toMatchObject({ employee_id: EMP_AWA, source: 'qr_phone', device_id: KIOSK_SOTRA, direction: 'in' })
+    expect(JSON.parse(db.punches[0]!.raw)).toMatchObject({ kioskId: KIOSK_SOTRA, deviceStatus: 'registered' })
+    expect(recomputeMock).toHaveBeenCalledWith(SOTRA, [EMP_AWA], [expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)])
+
+    const again = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), { ...currentQr(), d: DEVICE_1 })
+    expect(again.json().data.status).toBe('duplicate')
+    expect(db.punches).toHaveLength(1)
+  })
+
+  it('alternance : sortie après une entrée de plus de 2 minutes', async () => {
+    db.punches.push({ id: 'p0', schema: SOTRA, employee_id: EMP_AWA, punched_at: new Date(Date.now() - 3_600_000), direction: 'in', source: 'qr_phone', raw: '{}', device_id: KIOSK_SOTRA })
+    const res = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), currentQr())
+    expect(res.json().data.direction).toBe('out')
+  })
+
+  it('un identifiant de salarié glissé dans le corps est refusé (aucun pointage pour un tiers)', async () => {
+    const res = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), { ...currentQr(), employeeId: EMP_KOFFI })
+    expect(res.statusCode).toBe(403)
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('QR expiré → 410 « rescannez »', async () => {
+    const res = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), currentQr(KIOSK_SOTRA, Date.now() - 3 * QR_WINDOW_MS))
+    expect(res.statusCode).toBe(410)
+    expect(res.json().code).toBe('qr_expired')
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('jeton d’une autre borne → QR invalide', async () => {
+    const res = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), { k: KIOSK_SOTRA, t: currentQr(KIOSK_BKE).t })
+    expect(res.statusCode).toBe(400)
+    expect(res.json().code).toBe('qr_invalid')
+  })
+
+  const NEUTRAL = { error: 'Connectez-vous avec votre compte NexusRH.', code: 'not_allowed' }
+
+  it('sans session → 401, rien n’est pointé', async () => {
+    const res = await app.inject({ method: 'POST', url: '/attendance/qr/punch', payload: currentQr() })
+    expect(res.statusCode).toBe(401)
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it.each([
+    ['compte sans fiche employé', () => tokenFor('hr_manager', 'rh-sans-fiche@sotra.ci')],
+    ['fiche inactive / archivée', () => tokenFor('employee', 'parti@sotra.ci')],
+    ['salarié d’un AUTRE tenant (borne inconnue chez lui)', () => tokenFor('employee', 'awa@woyaa.ci', OTHER)],
+    ['compte cabinet (session déléguée)', () => tokenFor('admin', 'awa@sotra.ci', SOTRA, { actorType: 'agency', agencyId: 'ag-1' })],
+    ['super_admin', () => tokenFor('super_admin', 'superadmin@nexusrh-ci.com', 'platform')],
+  ])('refus neutre : %s — ni borne, ni tenant, ni salarié révélés', async (_label, tok) => {
+    const res = await phonePunch(tok(), currentQr())
+    expect(res.statusCode).toBe(403)
+    expect(res.json()).toEqual(NEUTRAL)
+    expect(res.body).not.toMatch(/Entrée|SOTRA|sotra|Awa|Koné/)
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('borne rattachée à un autre site → « Cette borne n’est pas celle de votre site »', async () => {
+    const res = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), currentQr(KIOSK_BKE))
+    expect(res.statusCode).toBe(403)
+    expect(res.json().code).toBe('wrong_site')
+    expect(db.punches).toHaveLength(0)
+    const ok = await phonePunch(tokenFor('employee', 'koffi@sotra.ci'), currentQr(KIOSK_BKE))
+    expect(ok.json().data.status).toBe('punched')
+  })
+
+  it('appareil inhabituel : accepté mais marqué ; la RH peut réinitialiser', async () => {
+    await phonePunch(tokenFor('employee', 'awa@sotra.ci'), { ...currentQr(), d: DEVICE_1 })
+    db.punches[0]!.punched_at = new Date(Date.now() - 3_600_000)
+    const other = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), { ...currentQr(), d: DEVICE_2 })
+    expect(other.statusCode).toBe(200)
+    expect(other.json().data.unusualDevice).toBe(true)
+    expect(JSON.parse(db.punches[1]!.raw).deviceStatus).toBe('unusual')
+    // L'identifiant d'appareil n'est stocké qu'haché.
+    expect(JSON.stringify(db.devices)).not.toContain(DEVICE_1)
+
+    const reset = await app.inject({ method: 'POST', url: `/attendance/badges/${EMP_AWA}/reset-device`, headers: bearer(tokenFor('admin', 'admin@sotra.ci')) })
+    expect(reset.statusCode).toBe(200)
+    expect(db.devices).toHaveLength(0)
+  })
+
+  it('refus audité sans le jeton du QR', async () => {
+    const qr = currentQr(KIOSK_SOTRA, Date.now() - 3 * QR_WINDOW_MS)
+    await phonePunch(tokenFor('employee', 'awa@sotra.ci'), qr)
+    expect(auditMock).toHaveBeenCalledWith(SOTRA, expect.objectContaining({ action: 'attendance.qr.scan_refused' }))
+    expectNoSecretInAudit(qr.t, SECRET)
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Mode B — badge personnel lu par la borne', () => {
+  async function issue(ids: string[], token = tokenFor('admin', 'admin@sotra.ci')) {
+    return app.inject({ method: 'POST', url: '/attendance/badges/issue', headers: bearer(token), payload: { employeeIds: ids } })
+  }
+  function scan(code: string, token = kioskToken) {
+    return app.inject({ method: 'POST', url: '/public/attendance-kiosk/scan', headers: { 'x-kiosk-token': token }, payload: { code } })
+  }
+  /** Émet un badge avec un code CONNU (le code réel n'existe que dans le SVG). */
+  function plantBadge(employeeId: string, schema = SOTRA): string {
+    const code = generateBadgeCode()
+    db.badges.push({ id: `b-${employeeId}`, schema, employee_id: employeeId, token_hash: sha256Hex(code), revoked_at: null })
+    return code
+  }
+
+  it('émission : QR SVG, code jamais stocké en clair ni renvoyé hors SVG', async () => {
+    const res = await issue([EMP_AWA])
+    expect(res.statusCode).toBe(201)
+    const badge = res.json().data.badges[0]
+    expect(badge).toMatchObject({ employeeId: EMP_AWA, firstName: 'Awa' })
+    expect(badge.qrSvg).toContain('<svg')
+    expect(Object.keys(badge)).not.toContain('code')
+    expect(db.badges[0]!.token_hash).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('badge valide → entrée, prénom + initiale seulement', async () => {
+    const code = plantBadge(EMP_AWA)
+    const res = await scan(code)
+    expect(res.statusCode).toBe(200)
+    expect(res.json().data).toMatchObject({ status: 'punched', direction: 'in', displayName: 'Awa K.' })
+    expect(res.body).not.toContain('Koné')
+    expect(res.body).not.toContain('M-1111')
+    expect(db.punches[0]).toMatchObject({ employee_id: EMP_AWA, source: 'qr_badge', device_id: KIOSK_SOTRA })
+    expect(JSON.parse(db.punches[0]!.raw).deviceStatus).toBeUndefined()
+  })
+
+  it('douchette : code en minuscules suivi d’un retour chariot accepté', async () => {
+    const code = plantBadge(EMP_AWA)
+    const res = await scan(`${code.toLowerCase()}\r\n`)
+    expect(res.json().data.status).toBe('punched')
+  })
+
+  it('inconnu, révoqué, autre tenant et texte quelconque → réponse identique', async () => {
+    const revokedCode = plantBadge(EMP_AWA)
+    db.badges[0]!.revoked_at = new Date().toISOString()
+    const otherTenantCode = plantBadge(EMP_OTHER, OTHER)
+    const bodies = await Promise.all([
+      scan(generateBadgeCode()), scan(revokedCode), scan(otherTenantCode), scan('https://exemple.ci/x'),
+    ])
+    for (const r of bodies) {
+      expect(r.statusCode).toBe(404)
+      expect(r.json()).toEqual({ error: 'Badge inconnu ou révoqué.', code: 'badge_unknown' })
+    }
+    expect(db.punches).toHaveLength(0)
+    expectNoSecretInAudit(revokedCode, otherTenantCode)
+  })
+
+  it('réémission : l’ancien badge devient invalide', async () => {
+    const oldCode = plantBadge(EMP_AWA)
+    const res = await issue([EMP_AWA])
+    expect(res.json().data.reissued).toBe(1)
+    expect((await scan(oldCode)).statusCode).toBe(404)
+    expect(db.badges.filter((b) => b.employee_id === EMP_AWA && !b.revoked_at)).toHaveLength(1)
+  })
+
+  it('révocation RH : le badge cesse de fonctionner', async () => {
+    const code = plantBadge(EMP_AWA)
+    const rev = await app.inject({ method: 'POST', url: `/attendance/badges/${EMP_AWA}/revoke`, headers: bearer(tokenFor('hr_officer', 'rh@sotra.ci')) })
+    expect(rev.statusCode).toBe(200)
+    expect((await scan(code)).statusCode).toBe(404)
+  })
+
+  it('borne rattachée à un autre site → wrong_site', async () => {
+    const code = plantBadge(EMP_AWA)
+    const bke = generateKioskToken('sotra', KIOSK_BKE)
+    db.kiosks[1]!.token_hash = bke.hash
+    const res = await scan(code, bke.token)
+    expect(res.statusCode).toBe(403)
+    expect(res.json().code).toBe('wrong_site')
+  })
+
+  it('badge SOTRA présenté à la borne d’un autre tenant → badge inconnu', async () => {
+    const code = plantBadge(EMP_AWA)
+    const res = await scan(code, kioskTokenOther)
+    expect(res.statusCode).toBe(404)
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('borne révoquée ou mode B désactivé : aucun pointage', async () => {
+    const code = plantBadge(EMP_AWA)
+    db.kiosks[0]!.mode_badge = false
+    expect((await scan(code)).statusCode).toBe(409)
+    db.kiosks[0]!.mode_badge = true
+    db.kiosks[0]!.revoked_at = new Date().toISOString()
+    expect((await scan(code)).statusCode).toBe(401)
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('tenant en lecture seule pour impayé → 402', async () => {
+    billingMock.mockResolvedValue({ locked: true, invoiceNumber: 'NX-2026-0001', message: 'Lecture seule' })
+    const res = await scan(plantBadge(EMP_AWA))
+    expect(res.statusCode).toBe(402)
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('périmètre RH : salarié hors périmètre → 404, rien n’est émis', async () => {
+    scopeMock.mockResolvedValue(`e.legal_entity_id = '${LE_ABJ}'`)
+    const tok = tokenFor('hr_manager', 'rh@sotra.ci')
+    const res = await issue([EMP_AWA, EMP_KOFFI], tok)
+    expect(res.statusCode).toBe(404)
+    expect(db.badges).toHaveLength(0)
+    const rev = await app.inject({ method: 'POST', url: `/attendance/badges/${EMP_KOFFI}/revoke`, headers: bearer(tok) })
+    expect(rev.statusCode).toBe(404)
+    const list = await app.inject({ method: 'GET', url: '/attendance/badges', headers: bearer(tok) })
+    expect((list.json().data as Array<{ employee_id: string }>).map((r) => r.employee_id)).toEqual([EMP_AWA, EMP_OLD])
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Gestion des bornes (RH)', () => {
+  it('employee et manager → 403', async () => {
+    for (const role of ['employee', 'manager', 'readonly']) {
+      const res = await app.inject({ method: 'GET', url: '/attendance/kiosks', headers: bearer(tokenFor(role, `${role}@sotra.ci`)) })
+      expect(res.statusCode).toBe(403)
+    }
+  })
+
+  it('création : lien d’appairage (fragment) affiché une fois, jeton haché en base, non audité', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/attendance/kiosks', headers: bearer(tokenFor('hr_officer', 'rh@sotra.ci')),
+      payload: { name: 'Hall B', modePhone: true, modeBadge: false },
+    })
+    expect(res.statusCode).toBe(201)
+    const { pairingUrl, id } = res.json().data as { pairingUrl: string; id: string }
+    expect(pairingUrl).toMatch(/^https:\/\/app\.nexusrh\.test\/borne#pair=nxq_sotra\./)
+    const token = decodeURIComponent(pairingUrl.split('#pair=')[1] ?? '')
+    const stored = db.kiosks.find((k) => k.id === id)
+    expect(stored?.token_hash).toBe(sha256Hex(token))
+    expect(stored?.qr_secret_enc.startsWith('enc:')).toBe(true)
+    expectNoSecretInAudit(token)
+    // La borne fonctionne avec ce jeton, puis plus après révocation.
+    expect((await app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': token } })).statusCode).toBe(200)
+    await app.inject({ method: 'POST', url: `/attendance/kiosks/${id}/revoke`, headers: bearer(tokenFor('admin', 'admin@sotra.ci')) })
+    expect((await app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': token } })).statusCode).toBe(401)
+  })
+
+  it('au moins un mode requis', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/attendance/kiosks', headers: bearer(tokenFor('admin', 'admin@sotra.ci')),
+      payload: { name: 'X', modePhone: false, modeBadge: false },
+    })
+    expect(res.statusCode).toBe(400)
+  })
+
+  it('renouvellement : l’ancien jeton cesse de fonctionner', async () => {
+    const res = await app.inject({ method: 'POST', url: `/attendance/kiosks/${KIOSK_SOTRA}/rotate`, headers: bearer(tokenFor('admin', 'admin@sotra.ci')) })
+    expect(res.statusCode).toBe(200)
+    expect((await app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': kioskToken } })).statusCode).toBe(401)
+    const fresh = decodeURIComponent((res.json().data.pairingUrl as string).split('#pair=')[1] ?? '')
+    expect((await app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': fresh } })).statusCode).toBe(200)
+  })
+})

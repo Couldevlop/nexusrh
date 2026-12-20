@@ -1,0 +1,133 @@
+import { describe, it, expect } from 'vitest'
+import {
+  BADGE_ALPHABET, QR_WINDOW_MS, decideAutoDirection, displayName, generateBadgeCode, generateKioskToken,
+  normalizeBadgeCode, normalizeDeviceId, parseKioskToken, signRotatingToken, utcDayBounds, verifyRotatingToken,
+} from './attendance-qr.tokens.js'
+
+const KIOSK_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const KIOSK_B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+const SECRET = 'secret-hmac-de-la-borne-a-0123456789abcdef'
+// Début exact d'une fenêtre, pour raisonner à la milliseconde.
+const T0 = 1_766_000_000_000 - (1_766_000_000_000 % QR_WINDOW_MS)
+
+describe('QR tournant (mode A)', () => {
+  it('valide dans la fenêtre courante', () => {
+    const { token, refreshInMs } = signRotatingToken(SECRET, KIOSK_A, T0 + 1_000)
+    expect(refreshInMs).toBe(29_000)
+    expect(verifyRotatingToken(SECRET, KIOSK_A, token, T0 + 29_999)).toBe('valid')
+  })
+
+  it('encore valide sur la fenêtre suivante (fenêtre précédente acceptée)', () => {
+    const { token } = signRotatingToken(SECRET, KIOSK_A, T0 + 29_000)
+    expect(verifyRotatingToken(SECRET, KIOSK_A, token, T0 + QR_WINDOW_MS + 29_999)).toBe('valid')
+  })
+
+  it('expiré au-delà de deux fenêtres (60 s au plus)', () => {
+    const { token } = signRotatingToken(SECRET, KIOSK_A, T0)
+    expect(verifyRotatingToken(SECRET, KIOSK_A, token, T0 + 2 * QR_WINDOW_MS)).toBe('expired')
+  })
+
+  it('signature falsifiée → invalide', () => {
+    const { token } = signRotatingToken(SECRET, KIOSK_A, T0)
+    const [w, sig] = token.split('.') as [string, string]
+    const forged = `${w}.${sig.slice(0, -1)}${sig.endsWith('A') ? 'B' : 'A'}`
+    expect(verifyRotatingToken(SECRET, KIOSK_A, forged, T0)).toBe('invalid')
+    // Fenêtre décalée avec l'ancienne signature : la signature couvre la fenêtre.
+    expect(verifyRotatingToken(SECRET, KIOSK_A, `${Number(w) + 1}.${sig}`, T0 + QR_WINDOW_MS)).toBe('invalid')
+  })
+
+  it('jeton d’une autre borne ou d’un autre secret → invalide', () => {
+    const { token } = signRotatingToken(SECRET, KIOSK_A, T0)
+    expect(verifyRotatingToken(SECRET, KIOSK_B, token, T0)).toBe('invalid')
+    expect(verifyRotatingToken('autre-secret-0123456789', KIOSK_A, token, T0)).toBe('invalid')
+  })
+
+  it('fenêtre future → invalide ; formes absurdes → invalide', () => {
+    const { token } = signRotatingToken(SECRET, KIOSK_A, T0 + QR_WINDOW_MS)
+    expect(verifyRotatingToken(SECRET, KIOSK_A, token, T0)).toBe('invalid')
+    for (const bad of ['', 'abc', '12.', null, 42, 'x'.repeat(200)]) {
+      expect(verifyRotatingToken(SECRET, KIOSK_A, bad, T0)).toBe('invalid')
+    }
+  })
+})
+
+describe('Sens automatique', () => {
+  const at = (ms: number) => new Date(T0 + ms)
+
+  it('premier scan du jour = entrée', () => {
+    expect(decideAutoDirection(null, 0, T0)).toEqual({ kind: 'punch', direction: 'in' })
+  })
+
+  it('alternance entrée → sortie → entrée', () => {
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'in' }, 1, T0 + 3 * 3_600_000))
+      .toEqual({ kind: 'punch', direction: 'out' })
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'out' }, 2, T0 + 600_000))
+      .toEqual({ kind: 'punch', direction: 'in' })
+  })
+
+  it('double scan à moins de 2 minutes → doublon, rien n’est écrit', () => {
+    const d = decideAutoDirection({ punchedAt: at(0), direction: 'in' }, 1, T0 + 119_999)
+    expect(d.kind).toBe('duplicate')
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'in' }, 1, T0 + 120_000).kind).toBe('punch')
+  })
+
+  it('sens inconnu (badgeuse externe) tranché par la parité du jour', () => {
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'unknown' }, 1, T0 + 600_000))
+      .toEqual({ kind: 'punch', direction: 'out' })
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'unknown' }, 2, T0 + 600_000))
+      .toEqual({ kind: 'punch', direction: 'in' })
+  })
+
+  it('dernier pointage de la veille (count du jour = 0) → entrée', () => {
+    expect(decideAutoDirection({ punchedAt: at(0), direction: 'in' }, 0, T0 + 300_000))
+      .toEqual({ kind: 'punch', direction: 'in' })
+  })
+
+  it('bornes du jour UTC (Abidjan)', () => {
+    const b = utcDayBounds(Date.parse('2026-12-20T23:59:00Z'))
+    expect(b.workDate).toBe('2026-12-20')
+    expect(b.end.toISOString()).toBe('2026-12-21T00:00:00.000Z')
+  })
+})
+
+describe('Jeton de borne', () => {
+  it('se relit (slug + borne) et n’est stocké que haché', () => {
+    const { token, hash } = generateKioskToken('sotra', KIOSK_A)
+    expect(parseKioskToken(token)).toEqual({ slug: 'sotra', kioskId: KIOSK_A })
+    expect(hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(hash).not.toContain(token)
+  })
+  it('refuse les formes malformées', () => {
+    for (const bad of ['', 'nxq_', `nxq_sotra.${KIOSK_A}`, `nxk_sotra.${KIOSK_A}.${'a'.repeat(43)}`, 'nxq_SOTRA.x.y', null]) {
+      expect(parseKioskToken(bad)).toBeNull()
+    }
+  })
+})
+
+describe('Code de badge (mode B)', () => {
+  it('opaque, sans URL ni donnée personnelle, lettres identiques AZERTY/QWERTY', () => {
+    const code = generateBadgeCode()
+    expect(code).toMatch(/^NXB[A-Z]{32}$/)
+    expect(code.slice(3)).not.toMatch(/[AQZWM0-9:/.]/)
+    for (const ch of code.slice(3)) expect(BADGE_ALPHABET).toContain(ch)
+    expect(generateBadgeCode()).not.toBe(code)
+  })
+  it('normalise la saisie douchette (espaces, minuscules)', () => {
+    const code = generateBadgeCode()
+    expect(normalizeBadgeCode(` ${code.toLowerCase()}\r\n`)).toBe(code)
+    expect(normalizeBadgeCode('https://exemple.ci')).toBeNull()
+    expect(normalizeBadgeCode('NXBAAAA')).toBeNull()
+  })
+})
+
+describe('Divers', () => {
+  it('affiche prénom + initiale seulement', () => {
+    expect(displayName('Awa', 'Koné')).toBe('Awa K.')
+    expect(displayName('Awa', '')).toBe('Awa')
+  })
+  it('identifiant d’appareil : forme bornée', () => {
+    expect(normalizeDeviceId('a'.repeat(32))).toBe('a'.repeat(32))
+    expect(normalizeDeviceId('court')).toBeNull()
+    expect(normalizeDeviceId('<script>'.repeat(5))).toBeNull()
+  })
+})

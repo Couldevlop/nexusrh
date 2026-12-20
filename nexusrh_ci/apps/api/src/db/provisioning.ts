@@ -1,5 +1,6 @@
 import { assertValidSchemaName } from '../utils/schema-name.js'
 import { onboardingTableStatements } from './onboarding-tables.js'
+import { attendanceQrTableStatements } from './attendance-qr-tables.js'
 import { classificationTableStatements } from './classification-defaults.js'
 import { payrollReminderTableStatements } from './payroll-reminders.js'
 import { disaPerEntityStatements } from './disa-records.js'
@@ -944,6 +945,11 @@ export async function provisionTenantSchema(schemaName: string): Promise<void> {
 
   // Parcours d'intégration (onboarding) — DDL partagé avec la migration lazy
   for (const stmt of onboardingTableStatements(schemaName)) {
+    await q(stmt)
+  }
+
+  // Badgeuse par QR code (bornes + badges) — DDL partagé avec la migration lazy
+  for (const stmt of attendanceQrTableStatements(schemaName)) {
     await q(stmt)
   }
 

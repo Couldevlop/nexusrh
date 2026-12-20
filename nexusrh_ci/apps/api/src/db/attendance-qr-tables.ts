@@ -1,0 +1,66 @@
+import { assertValidSchemaName } from '../utils/schema-name.js'
+
+/**
+ * Badgeuse par QR code — DDL partagé entre le provisionnement d'un tenant
+ * (`provisionTenantSchema`) et la migration paresseuse (`ensureTenantSchema`).
+ * Une seule définition : les deux chemins ne peuvent pas diverger.
+ *
+ * `attendance_kiosks` — bornes d'entrée (tablette ou écran). Aucun secret en
+ * clair : `token_hash` est l'empreinte SHA-256 du jeton d'appairage,
+ * `qr_secret_enc` le secret HMAC du QR tournant chiffré en AES-256-GCM.
+ *
+ * `attendance_badges` — badges QR personnels. `token_hash` seul est stocké ;
+ * au plus UN badge actif par salarié (index unique partiel), l'historique des
+ * badges révoqués est conservé pour la piste d'audit.
+ *
+ * `attendance_qr_devices` — appareils (téléphones) depuis lesquels un salarié a
+ * pointé en mode A, identifiant aléatoire du navigateur stocké HACHÉ. Le
+ * premier appareil devient l'appareil de référence ; un pointage depuis un
+ * autre est accepté mais marqué « appareil inhabituel » (jamais bloquant :
+ * un changement de téléphone est légitime). La RH peut réinitialiser.
+ *
+ * Tout est idempotent (IF NOT EXISTS) : rejouable sans effet.
+ */
+export function attendanceQrTableStatements(schemaName: string): string[] {
+  assertValidSchemaName(schemaName)
+  const s = `"${schemaName}"`
+  return [
+    `CREATE TABLE IF NOT EXISTS ${s}.attendance_kiosks (
+      id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      name             varchar(150) NOT NULL,
+      legal_entity_id  uuid,
+      mode_phone       boolean NOT NULL DEFAULT true,
+      mode_badge       boolean NOT NULL DEFAULT true,
+      token_hash       varchar(64) NOT NULL,
+      qr_secret_enc    text NOT NULL,
+      created_by       uuid,
+      created_at       timestamptz NOT NULL DEFAULT now(),
+      updated_at       timestamptz NOT NULL DEFAULT now(),
+      token_rotated_at timestamptz NOT NULL DEFAULT now(),
+      last_seen_at     timestamptz,
+      revoked_at       timestamptz,
+      revoked_by       uuid
+    )`,
+    `CREATE TABLE IF NOT EXISTS ${s}.attendance_badges (
+      id           uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      employee_id  uuid NOT NULL,
+      token_hash   varchar(64) NOT NULL,
+      issued_by    uuid,
+      issued_at    timestamptz NOT NULL DEFAULT now(),
+      last_used_at timestamptz,
+      revoked_at   timestamptz,
+      revoked_by   uuid
+    )`,
+    `CREATE TABLE IF NOT EXISTS ${s}.attendance_qr_devices (
+      id            uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      employee_id   uuid NOT NULL,
+      device_hash   varchar(64) NOT NULL,
+      is_reference  boolean NOT NULL DEFAULT false,
+      first_seen_at timestamptz NOT NULL DEFAULT now(),
+      last_seen_at  timestamptz NOT NULL DEFAULT now(),
+      UNIQUE (employee_id, device_hash)
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "${schemaName}_att_badge_hash_uq" ON ${s}.attendance_badges(token_hash)`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "${schemaName}_att_badge_active_uq" ON ${s}.attendance_badges(employee_id) WHERE revoked_at IS NULL`,
+  ]
+}

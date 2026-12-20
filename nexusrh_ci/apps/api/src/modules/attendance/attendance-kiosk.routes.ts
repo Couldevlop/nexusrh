@@ -1,0 +1,191 @@
+/**
+ * Badgeuse par QR code — routes de la BORNE (prefix /public/attendance-kiosk).
+ *
+ * La borne (tablette ou écran à l'entrée) n'a pas de session utilisateur :
+ * elle s'authentifie par son jeton d'appairage, présenté dans l'en-tête
+ * `X-Kiosk-Token` — jamais dans l'URL. Le préfixe `/public/` la soustrait aux
+ * hooks globaux fondés sur le JWT ; `resolveKiosk` refait donc ici tous les
+ * contrôles : borne connue et non révoquée, tenant actif, module `attendance`
+ * actif (403 `moduleDisabled`), migration du schéma.
+ *
+ *  - GET  /session : la borne vérifie son appairage, lit son nom et ses modes.
+ *  - GET  /qr      : mode A — QR tournant (SVG) à afficher, rafraîchi à la
+ *                    fin de chaque fenêtre de 30 s.
+ *  - POST /scan    : mode B — un badge personnel a été lu (caméra ou douchette).
+ *
+ * Données personnelles : la réponse d'un scan ne porte que le prénom et
+ * l'initiale du nom. Un badge inconnu ou révoqué reçoit le même message, et
+ * le refus est audité sans jamais écrire le code lu.
+ *
+ * Lecture seule pour impayé : le hook global ne voit pas ces requêtes (pas de
+ * JWT) ; le scan applique le même verrou (402 `billingLocked`) que le mode A,
+ * qui passe par le hook — un tenant verrouillé n'écrit plus, quel que soit le
+ * canal.
+ */
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
+import { z } from 'zod'
+import { pool } from '../../db/pool.js'
+import { config } from '../../config.js'
+import { decrypt } from '@nexusrhci/shared/crypto'
+import { auditTenant } from '../../utils/audit-log.js'
+import { getTenantBillingLock } from '../../services/billing-lock.service.js'
+import { kioskAcceptsEmployee, qrSvg, recordAutoPunch, resolveKiosk, type ResolvedKiosk } from './attendance-qr.service.js'
+import {
+  displayName, normalizeBadgeCode, parseKioskToken, sha256Hex, signRotatingToken, waitForFloor,
+} from './attendance-qr.tokens.js'
+
+const KIOSK_HEADER = 'x-kiosk-token'
+
+const scanBody = z.object({ code: z.string().min(1).max(200) }).strict()
+
+function kioskToken(request: FastifyRequest): string {
+  const v = request.headers[KIOSK_HEADER]
+  return typeof v === 'string' ? v.trim() : ''
+}
+
+/**
+ * Clé de limitation : borne + IP. Pas l'IP seule (le personnel partage
+ * l'adresse NAT de l'entreprise) ; pas la borne seule (un tiers qui connaît
+ * l'identifiant d'une borne pourrait épuiser son quota depuis l'extérieur).
+ */
+function kioskRateKey(request: FastifyRequest): string {
+  const parsed = parseKioskToken(kioskToken(request))
+  return parsed ? `kiosk:${parsed.kioskId}|${request.ip}` : `kiosk-ip:${request.ip}`
+}
+
+/** Authentifie la borne ; répond lui-même au refus (renvoie `null`). */
+async function authenticateKiosk(request: FastifyRequest, reply: FastifyReply): Promise<ResolvedKiosk | null> {
+  const res = await resolveKiosk(kioskToken(request))
+  if (!res.ok) {
+    // Pas d'`await` : FastifyReply est « thenable », l'attendre suspendrait
+    // jusqu'à la fin de l'envoi. L'appelant renvoie `reply` tel quel.
+    void reply.status(res.status).send(res.body)
+    return null
+  }
+  return res.kiosk
+}
+
+function auditKiosk(kiosk: ResolvedKiosk, request: FastifyRequest, action: string, entity: string, id: string | null, changes: Record<string, unknown>): void {
+  auditTenant(kiosk.schema, { userId: null, action, entity, entityId: id, changes: { kioskId: kiosk.kioskId, ...changes }, ip: request.ip ?? null })
+}
+
+interface BadgeRow {
+  id: string; employee_id: string; revoked_at: string | null
+  first_name: string; last_name: string; is_active: boolean; deleted_at: string | null
+  legal_entity_id: string | null
+}
+
+export async function attendanceKioskRoutes(fastify: FastifyInstance) {
+  fastify.get('/session', {
+    config: { rateLimit: { max: 30, timeWindow: '1 minute', keyGenerator: kioskRateKey } },
+    schema: { tags: ['attendance'], summary: 'Borne QR : vérifier l’appairage' },
+    handler: async (request, reply) => {
+      const kiosk = await authenticateKiosk(request, reply)
+      if (!kiosk) return reply
+      let brand: { primary_color: string | null; logo_url: string | null } | undefined
+      try {
+        const b = await pool.query<{ primary_color: string | null; logo_url: string | null }>(
+          `SELECT primary_color, logo_url FROM platform.tenants WHERE id = $1 LIMIT 1`, [kiosk.tenantId],
+        )
+        brand = b.rows[0]
+      } catch { /* habillage facultatif */ }
+      return reply.header('Cache-Control', 'no-store').send({
+        data: {
+          kiosk: { id: kiosk.kioskId, name: kiosk.name, modePhone: kiosk.modePhone, modeBadge: kiosk.modeBadge },
+          tenant: { name: kiosk.tenantName, primaryColor: brand?.primary_color ?? null, logoUrl: brand?.logo_url ?? null },
+        },
+      })
+    },
+  })
+
+  fastify.get('/qr', {
+    config: { rateLimit: { max: 12, timeWindow: '1 minute', keyGenerator: kioskRateKey } },
+    schema: { tags: ['attendance'], summary: 'Borne QR : QR tournant du mode A' },
+    handler: async (request, reply) => {
+      const kiosk = await authenticateKiosk(request, reply)
+      if (!kiosk) return reply
+      if (!kiosk.modePhone) {
+        return reply.status(409).send({ error: 'Le mode « QR affiché » est désactivé pour cette borne.', code: 'mode_disabled' })
+      }
+      try {
+        const { token, refreshInMs } = signRotatingToken(decrypt(kiosk.qrSecretEnc), kiosk.kioskId, Date.now())
+        const url = `${config.appUrl.replace(/\/+$/, '')}/pointer?k=${kiosk.kioskId}&t=${encodeURIComponent(token)}`
+        const svg = await qrSvg(url)
+        // Jamais mis en cache : un QR servi depuis un cache serait déjà expiré.
+        return reply.header('Cache-Control', 'no-store').send({ data: { svg, refreshInMs } })
+      } catch {
+        return reply.status(500).send({ error: 'Échec de génération du QR' })
+      }
+    },
+  })
+
+  fastify.post('/scan', {
+    config: { rateLimit: { max: 60, timeWindow: '1 minute', keyGenerator: kioskRateKey } },
+    schema: { tags: ['attendance'], summary: 'Borne QR : lecture d’un badge personnel (mode B)' },
+    handler: async (request, reply) => {
+      const kiosk = await authenticateKiosk(request, reply)
+      if (!kiosk) return reply
+      if (!kiosk.modeBadge) {
+        return reply.status(409).send({ error: 'Le mode « badge personnel » est désactivé pour cette borne.', code: 'mode_disabled' })
+      }
+      const lock = await getTenantBillingLock(pool, kiosk.schema)
+      if (lock.locked) {
+        return reply.status(402).send({ error: lock.message, statusCode: 402, billingLocked: true })
+      }
+      const startedAt = Date.now()
+      const parsed = scanBody.safeParse(request.body)
+      // Un texte qui n'est pas un code de badge est haché quand même : la
+      // requête en base a lieu dans tous les cas, « malformé », « inconnu »,
+      // « révoqué » et « badge d'un autre tenant » (absent de CE schéma) ont
+      // le même coût, la même réponse et la même durée plancher.
+      const code = parsed.success ? normalizeBadgeCode(parsed.data.code) : null
+      const probe = code ?? `invalid|${parsed.success ? parsed.data.code : ''}`
+      const refused = { error: 'Badge inconnu ou révoqué.', code: 'badge_unknown' }
+      try {
+        const row = (await pool.query<BadgeRow>(
+          `SELECT b.id, b.employee_id, b.revoked_at, e.first_name, e.last_name, e.is_active, e.deleted_at,
+                  e.legal_entity_id
+             FROM "${kiosk.schema}".attendance_badges b
+             JOIN "${kiosk.schema}".employees e ON e.id = b.employee_id
+            WHERE b.token_hash = $1 LIMIT 1`,
+          [sha256Hex(probe)],
+        )).rows[0]
+        if (!code || !row || row.revoked_at || !row.is_active || row.deleted_at) {
+          auditKiosk(kiosk, request, 'attendance.kiosk.scan_refused', 'attendance_kiosk', kiosk.kioskId, {
+            reason: !code || !row ? 'badge_unknown' : row.revoked_at ? 'badge_revoked' : 'employee_inactive',
+            ...(code && row ? { employeeId: row.employee_id } : {}),
+          })
+          await waitForFloor(startedAt)
+          return reply.status(404).send(refused)
+        }
+        if (!kioskAcceptsEmployee(kiosk.legalEntityId, row.legal_entity_id)) {
+          auditKiosk(kiosk, request, 'attendance.kiosk.scan_refused', 'attendance_kiosk', kiosk.kioskId, {
+            reason: 'wrong_site', employeeId: row.employee_id,
+          })
+          await waitForFloor(startedAt)
+          return reply.status(403).send({ error: 'Cette borne n’est pas celle de votre site.', code: 'wrong_site' })
+        }
+        const result = await recordAutoPunch(kiosk.schema, row.employee_id, {
+          source: 'qr_badge', kioskId: kiosk.kioskId, nowMs: Date.now(), context: { badgeId: row.id },
+        })
+        pool.query(`UPDATE "${kiosk.schema}".attendance_badges SET last_used_at = now() WHERE id = $1`, [row.id])
+          .catch(() => undefined)
+        if (result.status === 'punched') {
+          auditKiosk(kiosk, request, 'attendance.kiosk.punched', 'attendance_punch', result.punchId, {
+            employeeId: row.employee_id, direction: result.direction, source: 'qr_badge',
+          })
+        }
+        return reply.send({
+          data: {
+            status: result.status,
+            direction: result.direction,
+            at: result.at.toISOString(),
+            displayName: displayName(row.first_name, row.last_name),
+          },
+        })
+      } catch {
+        return reply.status(500).send({ error: 'Échec du pointage' })
+      }
+    },
+  })
+}

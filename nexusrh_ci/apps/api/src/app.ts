@@ -86,6 +86,8 @@ import interviewSimRoutes, { interviewSimPublicRoutes } from './modules/intervie
 import dgRoutes from './modules/dg/dg.routes.js'
 import employerBrandRoutes from './modules/employer-brand/employer-brand.routes.js'
 import { attendanceRoutes } from './modules/attendance/attendance.routes.js'
+import { attendanceQrRoutes } from './modules/attendance/attendance-qr.routes.js'
+import { attendanceKioskRoutes } from './modules/attendance/attendance-kiosk.routes.js'
 import habilitationStructureRoutes from './modules/habilitations/structure.routes.js'
 import habilitationFicheRoutes from './modules/habilitations/fiche.routes.js'
 import habilitationDelegationRoutes from './modules/habilitations/delegation.routes.js'
@@ -504,6 +506,11 @@ export async function buildApp() {
   await fastify.register(dgRoutes,           { prefix: '/dg' })
   // Badgeuse / Pointage — module opt-in (attendance), enforcement via le hook modules.
   await fastify.register(attendanceRoutes,   { prefix: '/attendance' })
+  // Badgeuse par QR code : bornes, badges et mode A (même module, même gate).
+  await fastify.register(attendanceQrRoutes, { prefix: '/attendance' })
+  // Écran de la borne : authentifié par son jeton d'appairage (pas de JWT),
+  // contrôles tenant/module refaits par resolveKiosk.
+  await fastify.register(attendanceKioskRoutes, { prefix: '/public/attendance-kiosk' })
   // Habilitations RH — administration de la grille, réservée à l'admin du tenant.
   await fastify.register(habilitationStructureRoutes, { prefix: '/habilitations' })
   // Circuit de fiche : ouvert aux acteurs désignés par la fiche (cf. fiche.routes.ts).

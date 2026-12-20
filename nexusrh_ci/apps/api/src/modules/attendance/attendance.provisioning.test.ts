@@ -13,3 +13,11 @@ describe('provisioning attendance', () => {
     expect(src).toMatch(/attendance_punches[\s\S]*UNIQUE\s*\(device_id, dedup_key\)/)
   })
 })
+
+describe('provisioning badgeuse QR (bornes, badges, appareils)', () => {
+  const prov = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../db/provisioning.ts'), 'utf8')
+  it('le DDL partagé est appliqué par le provisionnement ET par la migration paresseuse', () => {
+    expect(prov).toContain('attendanceQrTableStatements(schemaName)')
+    expect(src).toContain('...attendanceQrTableStatements(schemaName)')
+  })
+})
