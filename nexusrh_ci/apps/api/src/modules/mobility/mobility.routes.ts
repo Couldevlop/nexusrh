@@ -16,6 +16,7 @@ import {
   type MobilityStatus, type RequiredItem,
 } from './mobility.service.js'
 import { auditTenant } from '../../utils/audit-log.js'
+import { approveMobility } from './mobility-apply.js'
 import { badRequest } from '../../utils/http-errors.js'
 import { ensureTenantSchemaHook } from '../../utils/tenant-schema-hook.js'
 import { requestHrScope, requestEmployeeScope, employeeInHrScope } from '../../utils/hr-scope.js'
@@ -33,11 +34,16 @@ const requestSchema = z.object({
   employeeId: z.guid(),
   targetJobProfileId: z.guid(),
   reason: z.string().max(2000).optional().nullable(),
+  // Service et responsable d'arrivée (facultatifs) : appliqués à la fiche à l'approbation.
+  targetDepartmentId: z.guid().optional().nullable(),
+  targetManagerId: z.guid().optional().nullable(),
 })
 const requestUpdateSchema = z.object({
   status: z.enum(MOBILITY_STATUSES).optional(),
   notes: z.string().max(2000).optional().nullable(),
   correctiveActions: z.string().max(2000).optional().nullable(),
+  targetDepartmentId: z.guid().optional().nullable(),
+  targetManagerId: z.guid().optional().nullable(),
 })
 
 function audit(
@@ -197,9 +203,11 @@ const mobilityRoutes: FastifyPluginAsync = async (fastify) => {
       const b = parsed.data
       if (!(await targetInHrScope(request, b.employeeId))) return reply.status(404).send({ error: 'Employé introuvable' })
       const res = await rawPool.query(
-        `INSERT INTO "${schema}".mobility_requests (employee_id, target_job_profile_id, reason, requested_by, status)
-         VALUES ($1,$2,$3,$4,'proposed') RETURNING *`,
-        [b.employeeId, b.targetJobProfileId, b.reason ?? null, request.user.sub],
+        `INSERT INTO "${schema}".mobility_requests
+           (employee_id, target_job_profile_id, reason, requested_by, status, target_department_id, target_manager_id)
+         VALUES ($1,$2,$3,$4,'proposed',$5,$6) RETURNING *`,
+        [b.employeeId, b.targetJobProfileId, b.reason ?? null, request.user.sub,
+          b.targetDepartmentId ?? null, b.targetManagerId ?? null],
       )
       const row = res.rows[0] as { id: string }
       audit(schema, request.user.sub, 'mobility.requested', 'mobility_request', row.id, { employeeId: b.employeeId, targetJobProfileId: b.targetJobProfileId }, request.ip ?? null)
@@ -236,6 +244,27 @@ const mobilityRoutes: FastifyPluginAsync = async (fastify) => {
       let i = 1
       if (b.notes !== undefined)              { sets.push(`notes = $${i++}`); params.push(b.notes) }
       if (b.correctiveActions !== undefined)  { sets.push(`corrective_actions = $${i++}`); params.push(b.correctiveActions) }
+      if (b.targetDepartmentId !== undefined) { sets.push(`target_department_id = $${i++}`); params.push(b.targetDepartmentId) }
+      if (b.targetManagerId !== undefined)    { sets.push(`target_manager_id = $${i++}`); params.push(b.targetManagerId) }
+
+      // APPROBATION : la fiche salarié change réellement (poste, service,
+      // responsable) dans la même transaction que le statut. Les champs
+      // annexes envoyés avec la décision sont enregistrés d'abord.
+      if (b.status === 'approved') {
+        const scope = await requestEmployeeScope(request, 'mobility_requests.employee_id')
+        if (sets.length > 0) {
+          await rawPool.query(
+            `UPDATE "${schema}".mobility_requests SET ${sets.join(', ')}, updated_at = now()
+              WHERE id = $${i} AND status = 'in_review' AND ${scope}`, [...params, id])
+        }
+        const applied = await approveMobility(rawPool, schema, id, request.user.sub, scope)
+        if (!applied.ok) return reply.status(applied.status).send({ error: applied.error, code: applied.code })
+        audit(schema, request.user.sub, 'mobility.approved_applied', 'mobility_request', id,
+          { previous: applied.previous, next: applied.plan }, request.ip ?? null)
+        const fresh = await rawPool.query(`SELECT * FROM "${schema}".mobility_requests WHERE id = $1`, [id])
+        return reply.send({ data: fresh.rows[0], applied: applied.plan })
+      }
+
       if (b.status !== undefined) {
         sets.push(`status = $${i++}`); params.push(b.status)
         if (isDecision(b.status)) {

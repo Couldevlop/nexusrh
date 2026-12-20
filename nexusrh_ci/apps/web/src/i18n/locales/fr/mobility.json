@@ -22,7 +22,14 @@
     "approve": "Approuver",
     "reject": "Rejeter",
     "correctiveActions": "Actions correctives (formations, accompagnement…)",
-    "decidedBy": "Décidé"
+    "decidedBy": "Décidé",
+    "targetDepartment": "Service d'arrivée (facultatif : sinon celui du poste, sinon inchangé)",
+    "targetManager": "Responsable d'arrivée (facultatif : sinon le responsable du service)",
+    "applyHelp": "À l'approbation, la fiche du salarié est mise à jour : poste, service et responsable. L'organigramme suit automatiquement.",
+    "approveConfirm": "Approuver la mobilité de {{name}} vers « {{title}} » ? Sa fiche (poste, service, responsable) sera mise à jour immédiatement.",
+    "applied": "Mobilité approuvée : la fiche du salarié est à jour (poste « {{title}} », service et responsable).",
+    "decisionError": "La décision n'a pas pu être enregistrée.",
+    "dismiss": "Fermer"
   },
   "gap": {
     "title": "Écart de compétences vs poste cible",

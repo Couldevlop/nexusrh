@@ -22,7 +22,14 @@
     "approve": "Approve",
     "reject": "Reject",
     "correctiveActions": "Corrective actions (training, coaching…)",
-    "decidedBy": "Decided"
+    "decidedBy": "Decided",
+    "targetDepartment": "Destination department (optional: otherwise the job's, otherwise unchanged)",
+    "targetManager": "Destination manager (optional: otherwise the department head)",
+    "applyHelp": "On approval, the employee record is updated: job title, department and manager. The org chart follows automatically.",
+    "approveConfirm": "Approve the move of {{name}} to “{{title}}”? Their record (job title, department, manager) will be updated immediately.",
+    "applied": "Move approved: the employee record is up to date (job title “{{title}}”, department and manager).",
+    "decisionError": "The decision could not be saved.",
+    "dismiss": "Dismiss"
   },
   "gap": {
     "title": "Competency gap vs target job",
