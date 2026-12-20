@@ -35,7 +35,7 @@ import { config } from '../../config.js'
 import { decrypt } from '@nexusrhci/shared/crypto'
 import { auditTenant } from '../../utils/audit-log.js'
 import { getTenantBillingLock } from '../../services/billing-lock.service.js'
-import { findKioskOutage, kioskAcceptsEmployee, recordLivePunch, SHORT_BLIP_MAX_AGE_MS, qrSvg, recordAutoPunch, resolveKiosk, type ResolvedKiosk } from './attendance-qr.service.js'
+import { findKioskOutage, kioskAcceptsEmployee, latestOutageStart, OUTAGE_MARGIN_MS, recordLivePunch, qrSvg, recordAutoPunch, resolveKiosk, type ResolvedKiosk } from './attendance-qr.service.js'
 import { decodeJpeg, storePunchPhoto } from './attendance-photo.service.js'
 import {
   consumePresenceCode, normalizePresenceCode, presenceCodeHash, presenceLockRemainingMs, recordPresenceOutcome,
@@ -197,6 +197,9 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
       let punchAtMs = Date.now()
       let offline = false
       let outageId: string | null = null
+      // Heure revendiquée hors de toute panne constatée : le pointage est pris
+      // à l'heure du SERVEUR (jamais antidaté), marqué « heure non vérifiable ».
+      let claimedAt: string | null = null
       // Refus d'un rejeu : 422 avec `dropFromQueue` — la borne retire le scan de
       // sa file et l'affiche « refusé, à saisir par la RH » (distinct d'une panne
       // réseau, qui le garde en file). On ne l'enregistre PAS à l'heure du
@@ -215,18 +218,31 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
         if (!parsed.data.scanId) {
           return refuse('offline_scan_id_required', 'Pointage hors ligne sans identifiant de scan : refusé.')
         }
-        if (at > punchAtMs + OFFLINE_MAX_SKEW_MS || at < punchAtMs - OFFLINE_MAX_AGE_MS) {
+        if (at > punchAtMs + OFFLINE_MAX_SKEW_MS) {
+          return refuse('offline_in_future', 'Heure de lecture dans le futur : refusée.')
+        }
+        if (at < punchAtMs - OFFLINE_MAX_AGE_MS) {
           return refuse('offline_too_old', 'Pointage hors ligne trop ancien (plus de 24 h) : à saisir par la RH.')
         }
-        // Antidatage impossible : l'heure de lecture doit tomber dans une panne
-        // réelle de CETTE borne, constatée par le serveur (silence des signaux de vie).
+        // Antidatage impossible : l'heure de lecture n'est retenue que si elle
+        // tombe dans une panne de CETTE borne constatée par le serveur (silence
+        // de plus de 2 signaux de vie, du dernier signal au premier contact).
         outageId = await findKioskOutage(kiosk.schema, kiosk.kioskId, at)
-        const shortBlip = !outageId && kiosk.previousSeenAt !== null && at >= punchAtMs - SHORT_BLIP_MAX_AGE_MS
-        if (!outageId && !shortBlip) {
-          return refuse('offline_out_of_window', 'Heure de lecture hors d’une coupure constatée de la borne : à saisir par la RH.')
+        if (outageId) {
+          punchAtMs = Math.min(at, punchAtMs)
+          offline = true
+        } else {
+          // Antérieure au dernier contact qui a précédé la dernière panne : refusée.
+          const lastStart = await latestOutageStart(kiosk.schema, kiosk.kioskId, punchAtMs - OFFLINE_MAX_AGE_MS)
+          if (lastStart && at < lastStart.getTime() - OUTAGE_MARGIN_MS) {
+            return refuse('offline_before_last_contact', 'Heure de lecture antérieure au dernier contact de la borne : à saisir par la RH.')
+          }
+          // Aucune panne constatée : heure du serveur, l'heure revendiquée est gardée pour la RH.
+          claimedAt = new Date(at).toISOString()
+          auditKiosk(kiosk, request, 'attendance.kiosk.offline_time_unverified', 'attendance_kiosk', kiosk.kioskId, {
+            scannedAt: claimedAt, scanId: parsed.data.scanId,
+          })
         }
-        punchAtMs = Math.min(at, punchAtMs)
-        offline = true
       }
       const code = parsed.success ? normalizeBadgeCode(parsed.data.code) : null
       const probe = code ?? `invalid|${parsed.success ? parsed.data.code : ''}`
@@ -260,13 +276,14 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
         // même panne) et plafond de pointages en attente, contrôlés sur le
         // salarié résolu depuis le badge, sous son verrou (cf. recordAutoPunch).
         const result = await recordAutoPunch(kiosk.schema, row.employee_id, {
-          ...(offline ? { offlineGuard: { outageId } } : {}),
+          ...(offline && outageId ? { offlineGuard: { outageId } } : {}),
           source: 'qr_badge', kioskId: kiosk.kioskId, nowMs: punchAtMs,
           context: {
             badgeId: row.id,
             // Hors ligne = « à valider » par la RH (compté dans la journée, mais
             // sans retenue de paie tant qu'il n'est pas validé).
             ...(offline ? { offline: true, review: 'pending', outageId, receivedAt: new Date().toISOString() } : {}),
+            ...(claimedAt ? { timeUnverified: true, claimedAt } : {}),
             ...(photo.status ? { photo: photo.status } : {}),
           },
           ...(parsed.success && parsed.data.scanId ? { dedupKey: `scan|${parsed.data.scanId.toLowerCase()}` } : {}),

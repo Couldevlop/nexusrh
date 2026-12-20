@@ -171,6 +171,11 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
   }
   // ── pannes de borne, signal de vie
   if (sql.includes('attendance_kiosk_outages')) {
+    if (sql.includes('SELECT started_at')) {
+      const o = db.outages.filter((x) => x.schema === s && x.kiosk_id === p[0] && x.ended_at >= (p[1] as Date))
+        .sort((a, b) => b.ended_at.getTime() - a.ended_at.getTime())[0]
+      return { rows: o ? [{ started_at: o.started_at }] : [] }
+    }
     if (sql.includes('INSERT INTO')) {
       db.outages.push({ id: nextId(), schema: s, kiosk_id: p[0] as string, started_at: p[1] as Date, ended_at: p[2] as Date })
       return { rows: [] }
@@ -1320,20 +1325,6 @@ describe('Hors ligne — antidatage impossible, contrôle RH, paie', () => {
   const sid = (n: number) => `5c1f0000-0000-4000-8000-${String(n).padStart(12, '0')}`
   const hr = () => tokenFor('hr_manager', 'rh@sotra.ci')
 
-  it('borne restée en ligne : un scannedAt antidaté (07:55 pour effacer un retard) est refusé', async () => {
-    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 30_000)
-    await heartbeat()
-    const code = await badge()
-    const res = await scanWith({ code, scanId: sid(1), scannedAt: new Date(Date.now() - 2 * H).toISOString() })
-    expect(res.statusCode).toBe(422)
-    expect(res.json().code).toBe('offline_out_of_window')
-    expect(db.punches).toHaveLength(0)
-    expect(db.outages).toHaveLength(0)
-    const refused = auditMock.mock.calls.find((c) => JSON.stringify(c).includes('offline_out_of_window'))
-    expect(JSON.stringify(refused)).not.toContain(kioskToken)
-    expect(JSON.stringify(refused)).not.toContain(code)
-  })
-
   it('heure hors de la panne constatée (avant le dernier signal) : refusée', async () => {
     db.kiosks[0]!.last_seen_at = new Date(Date.now() - 1 * H)
     await heartbeat()
@@ -1341,14 +1332,6 @@ describe('Hors ligne — antidatage impossible, contrôle RH, paie', () => {
     expect((await scanWith({ code, scanId: sid(2), scannedAt: new Date(Date.now() - 3 * H).toISOString() })).statusCode).toBe(422)
     // Dans la panne, avec la marge de 2 min : accepté.
     expect((await scanWith({ code, scanId: sid(3), scannedAt: new Date(Date.now() - H - 60_000).toISOString() })).statusCode).toBe(200)
-  })
-
-  it('borne jamais vue en ligne : aucune fenêtre de panne, aucun rejeu', async () => {
-    db.kiosks[0]!.last_seen_at = null
-    await heartbeat()
-    const code = await badge()
-    expect((await scanWith({ code, scanId: sid(4), scannedAt: new Date(Date.now() - 10 * 60_000).toISOString() })).statusCode).toBe(422)
-    expect(db.outages).toHaveLength(0)
   })
 
   it('scanId obligatoire sur un rejeu hors ligne', async () => {
@@ -1589,24 +1572,6 @@ describe('Hors ligne — coupure brève, panne consignée une seule fois, photo 
     return code
   }
 
-  it('coupure de quelques dizaines de secondes (aucune panne consignée) : rejeu accepté, à valider', async () => {
-    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 30_000)
-    await heartbeat()
-    expect(db.outages).toHaveLength(0)
-    const code = badge()
-    const res = await scanWith({ code, scanId: '5c1f0000-0000-4000-8000-000000000a01', scannedAt: new Date(Date.now() - 40_000).toISOString() })
-    expect(res.statusCode).toBe(200)
-    expect(JSON.parse(db.punches[0]!.raw)).toMatchObject({ offline: true, review: 'pending' })
-  })
-
-  it('au-delà de 4 min 30 sans panne consignée : refusé', async () => {
-    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 30_000)
-    await heartbeat()
-    const code = badge()
-    const res = await scanWith({ code, scanId: '5c1f0000-0000-4000-8000-000000000a02', scannedAt: new Date(Date.now() - 5 * 60_000).toISOString() })
-    expect(res.json().code).toBe('offline_out_of_window')
-  })
-
   it('deux requêtes simultanées après un silence : une seule panne consignée', async () => {
     db.kiosks[0]!.last_seen_at = new Date(Date.now() - 3_600_000)
     await Promise.all([heartbeat(), heartbeat(), app.inject({ method: 'GET', url: '/public/attendance-kiosk/session', headers: { 'x-kiosk-token': kioskToken } })])
@@ -1620,6 +1585,81 @@ describe('Hors ligne — coupure brève, panne consignée une seule fois, photo 
     expect(res.statusCode).toBe(200)
     expect(JSON.parse(db.punches[0]!.raw).photo).toBe('missing')
     expect(db.photos).toHaveLength(0)
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Hors ligne — seule une panne constatée par le serveur permet l’heure de lecture', () => {
+  const scanWith = (payload: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url: '/public/attendance-kiosk/scan', headers: { 'x-kiosk-token': kioskToken }, payload })
+  const heartbeat = () =>
+    app.inject({ method: 'POST', url: '/public/attendance-kiosk/heartbeat', headers: { 'x-kiosk-token': kioskToken } })
+  function badge(): string {
+    const code = generateBadgeCode()
+    db.badges.push({ id: 'b-awa', schema: SOTRA, employee_id: EMP_AWA, token_hash: sha256Hex(code), revoked_at: null })
+    return code
+  }
+  const sid = (n: number) => `5c1f0000-0000-4000-8000-${String(n).padStart(12, '0')}`
+
+  it('borne en ligne sans interruption, scannedAt 3 min plus tôt : pointé à l’heure du SERVEUR', async () => {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 30_000)
+    await heartbeat()
+    const code = badge()
+    const before = Date.now()
+    const res = await scanWith({ code, scanId: sid(301), scannedAt: new Date(Date.now() - 3 * 60_000).toISOString() })
+    expect(res.statusCode).toBe(200)
+    expect(db.punches[0]!.punched_at.getTime()).toBeGreaterThanOrEqual(before)
+    const raw = JSON.parse(db.punches[0]!.raw) as Record<string, unknown>
+    expect(raw).toMatchObject({ timeUnverified: true })
+    expect(raw.offline).toBeUndefined()
+    expect(raw.review).toBeUndefined()
+    expect(db.outages).toHaveLength(0)
+    expect(JSON.stringify(auditMock.mock.calls)).toContain('attendance.kiosk.offline_time_unverified')
+  })
+
+  it('borne jamais vue en ligne : aucune panne, heure du serveur', async () => {
+    db.kiosks[0]!.last_seen_at = null
+    const code = badge()
+    const before = Date.now()
+    await scanWith({ code, scanId: sid(302), scannedAt: new Date(Date.now() - 10 * 60_000).toISOString() })
+    expect(db.punches[0]!.punched_at.getTime()).toBeGreaterThanOrEqual(before)
+    expect(db.outages).toHaveLength(0)
+  })
+
+  it('silence de 3 min puis rejeu d’un scan lu dans ce silence : accepté à son heure, à valider', async () => {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 3 * 60_000)
+    await heartbeat()
+    expect(db.outages).toHaveLength(1)
+    const code = badge()
+    const at = new Date(Date.now() - 2 * 60_000)
+    const res = await scanWith({ code, scanId: sid(303), scannedAt: at.toISOString() })
+    expect(res.statusCode).toBe(200)
+    expect(db.punches[0]!.punched_at.getTime()).toBe(at.getTime())
+    expect(JSON.parse(db.punches[0]!.raw)).toMatchObject({ offline: true, review: 'pending' })
+  })
+
+  it('silence de 90 s (moins de 2 signaux de vie) : pas de panne consignée', async () => {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 90_000)
+    await heartbeat()
+    expect(db.outages).toHaveLength(0)
+  })
+
+  it('scannedAt antérieur au dernier contact précédant la panne : refusé', async () => {
+    db.kiosks[0]!.last_seen_at = new Date(Date.now() - 3 * 60_000)
+    await heartbeat()
+    const code = badge()
+    const res = await scanWith({ code, scanId: sid(304), scannedAt: new Date(Date.now() - 20 * 60_000).toISOString() })
+    expect(res.statusCode).toBe(422)
+    expect(res.json()).toMatchObject({ code: 'offline_before_last_contact', dropFromQueue: true })
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('scannedAt dans le futur : refusé', async () => {
+    const code = badge()
+    const res = await scanWith({ code, scanId: sid(305), scannedAt: new Date(Date.now() + 10 * 60_000).toISOString() })
+    expect(res.statusCode).toBe(422)
+    expect(res.json().code).toBe('offline_in_future')
+    expect(db.punches).toHaveLength(0)
   })
 })
 

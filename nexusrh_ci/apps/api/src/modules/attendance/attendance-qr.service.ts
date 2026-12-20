@@ -48,8 +48,6 @@ export interface ResolvedKiosk {
   presenceCheck: boolean
   /** Photo de contrôle à chaque pointage validé par la borne. */
   photoEnabled: boolean
-  /** Dernier signal reçu AVANT cette requête (null : borne jamais vue en ligne). */
-  previousSeenAt: Date | null
   qrSecretEnc: string
 }
 
@@ -74,7 +72,7 @@ interface KioskRow {
  * Silence au-delà duquel le serveur considère la borne en panne : elle envoie
  * un signal de vie chaque minute, on tolère un signal manqué.
  */
-export const OUTAGE_MIN_GAP_MS = 150_000
+export const OUTAGE_MIN_GAP_MS = 120_000
 
 /**
  * Authentifie le jeton présenté par une borne (en-tête `X-Kiosk-Token`).
@@ -153,7 +151,6 @@ export async function resolveKiosk(rawToken: unknown, db: Pool = pool): Promise<
         modePhone: row.mode_phone, modeBadge: row.mode_badge, qrSecretEnc: row.qr_secret_enc,
         // Colonne absente (ligne d'avant la migration) : la sécurité par défaut.
         presenceCheck: row.presence_check !== false, photoEnabled: row.photo_enabled === true,
-        previousSeenAt: prev,
       },
     }
   } catch {
@@ -421,13 +418,21 @@ export async function previewAutoDirection(schema: string, employeeId: string, n
 /** Marge de part et d'autre d'une panne (horloge de la tablette déjà corrigée). */
 export const OUTAGE_MARGIN_MS = 2 * 60_000
 /**
- * Coupure trop courte pour être consignée (< OUTAGE_MIN_GAP_MS entre deux
- * signaux) : le serveur ne peut pas la prouver. Un scan rejoué est accepté
- * sans panne consignée s'il a moins de 4 min 30 (seuil + marge) et que la
- * borne était déjà connue — l'antidatage possible est borné à cette durée,
- * et le pointage reste « à valider » par la RH.
+ * Début de la dernière panne consignée de la borne (terminée depuis moins de
+ * 24 h) : un scannedAt antérieur précède le dernier contact avant ce silence —
+ * la borne aurait pu l'envoyer à ce moment-là.
  */
-export const SHORT_BLIP_MAX_AGE_MS = OUTAGE_MIN_GAP_MS + OUTAGE_MARGIN_MS
+export async function latestOutageStart(schema: string, kioskId: string, sinceMs: number): Promise<Date | null> {
+  if (!isValidSchemaName(schema)) return null
+  const r = await pool.query<{ started_at: Date | string }>(
+    `SELECT started_at FROM "${schema}".attendance_kiosk_outages
+      WHERE kiosk_id = $1 AND ended_at >= $2
+      ORDER BY ended_at DESC LIMIT 1`,
+    [kioskId, new Date(sinceMs)],
+  )
+  const v = r.rows[0]?.started_at
+  return v ? new Date(v) : null
+}
 
 /**
  * Vrai si `atMs` tombe dans une panne de CETTE borne constatée par le serveur
