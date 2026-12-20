@@ -1092,7 +1092,7 @@ export async function attendanceRoutes(fastify: FastifyInstance) {
                         -- Badgeuse QR : photo de contrôle (« taken » / « missing »), scan
                         -- rejoué après coupure réseau, validation par la borne.
                         (p.raw->>'photo') AS photo_status, ((p.raw->>'offline') = 'true') AS offline,
-                        (p.raw->>'presence') AS presence, (p.raw->>'review') AS review
+                        (p.raw->>'presence') AS presence, (p.raw->>'review') AS review, ((p.raw->>'timeUnverified') = 'true') AS time_unverified
                    FROM "${schema}".attendance_punches p
                    LEFT JOIN "${schema}".employees e ON e.id = p.employee_id
                   WHERE ${await requestHrScope(request, 'e')}`

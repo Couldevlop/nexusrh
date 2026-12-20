@@ -52,6 +52,8 @@ interface PunchRow {
   /** Rejoué après une coupure réseau ; `review` = pending | validated. */
   offline?: boolean | null
   review?: string | null
+  /** Rejeu hors panne constatée : pris à l'heure du serveur. */
+  time_unverified?: boolean | null
 }
 
 interface DayRow {
@@ -505,6 +507,9 @@ export default function AttendancePage() {
                           <span className={`ml-2 rounded px-1.5 py-0.5 ${p.review === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-muted text-muted-foreground'}`}>
                             {t(p.review === 'pending' ? 'sources.offlinePending' : 'sources.offlineValidated')}
                           </span>
+                        )}
+                        {p.time_unverified && (
+                          <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">{t('sources.timeUnverified')}</span>
                         )}
                         {p.photo_status === 'missing' && (
                           <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-rose-800">{t('sources.noPhoto')}</span>
