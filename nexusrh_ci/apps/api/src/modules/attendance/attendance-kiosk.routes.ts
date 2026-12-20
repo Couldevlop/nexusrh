@@ -12,6 +12,12 @@
  *  - GET  /qr      : mode A — QR tournant (SVG) à afficher, rafraîchi à la
  *                    fin de chaque fenêtre de 30 s.
  *  - POST /scan    : mode B — un badge personnel a été lu (caméra ou douchette).
+ *  - POST /presence: mode A — la borne valide le code de présence affiché par
+ *                    le téléphone du salarié (caméra ou pavé numérique) ;
+ *                    c'est seulement là que le pointage est créé.
+ *  - POST /heartbeat : signal de vie (chaque minute) ; renvoie l'heure du
+ *                    serveur (correction de l'horloge de la tablette) et les
+ *                    réglages courants de la borne.
  *
  * Données personnelles : la réponse d'un scan ne porte que le prénom et
  * l'initiale du nom. Un badge inconnu ou révoqué reçoit le même message, et
@@ -30,6 +36,10 @@ import { decrypt } from '@nexusrhci/shared/crypto'
 import { auditTenant } from '../../utils/audit-log.js'
 import { getTenantBillingLock } from '../../services/billing-lock.service.js'
 import { kioskAcceptsEmployee, qrSvg, recordAutoPunch, resolveKiosk, type ResolvedKiosk } from './attendance-qr.service.js'
+import {
+  consumePresenceCode, normalizePresenceCode, presenceCodeHash, presenceLockRemainingMs, recordPresenceOutcome,
+  registerPresenceFailure, resetPresenceFailures,
+} from './attendance-presence.service.js'
 import {
   displayName, normalizeBadgeCode, parseKioskToken, sha256Hex, signRotatingToken, waitForFloor,
 } from './attendance-qr.tokens.js'
@@ -75,6 +85,23 @@ function auditKiosk(kiosk: ResolvedKiosk, request: FastifyRequest, action: strin
   auditTenant(kiosk.schema, { userId: null, action, entity, entityId: id, changes: { kioskId: kiosk.kioskId, ...changes }, ip: request.ip ?? null })
 }
 
+const presenceBody = z.object({
+  code: z.string().min(1).max(40),
+  scanId: z.string().regex(UUID_RE).optional(),
+}).strict()
+
+/** Réglages de la borne transmis à l'écran (session et signal de vie). */
+function kioskSettings(kiosk: ResolvedKiosk) {
+  return {
+    id: kiosk.kioskId, name: kiosk.name, modePhone: kiosk.modePhone, modeBadge: kiosk.modeBadge,
+    presenceCheck: kiosk.presenceCheck, photoEnabled: kiosk.photoEnabled,
+  }
+}
+
+interface PresenceEmployeeRow {
+  first_name: string; last_name: string; is_active: boolean; deleted_at: string | null; legal_entity_id: string | null
+}
+
 interface BadgeRow {
   id: string; employee_id: string; revoked_at: string | null
   first_name: string; last_name: string; is_active: boolean; deleted_at: string | null
@@ -97,7 +124,8 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
       } catch { /* habillage facultatif */ }
       return reply.header('Cache-Control', 'no-store').send({
         data: {
-          kiosk: { id: kiosk.kioskId, name: kiosk.name, modePhone: kiosk.modePhone, modeBadge: kiosk.modeBadge },
+          kiosk: kioskSettings(kiosk),
+          serverTime: new Date().toISOString(),
           tenant: { name: kiosk.tenantName, primaryColor: brand?.primary_color ?? null, logoUrl: brand?.logo_url ?? null },
         },
       })
@@ -192,6 +220,114 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
         })
       } catch {
         return reply.status(500).send({ error: 'Échec du pointage' })
+      }
+    },
+  })
+
+  // Signal de vie : `resolveKiosk` met à jour `last_seen_at`. Sert aussi de
+  // sonde de reprise après coupure et de source d'heure pour la tablette.
+  fastify.post('/heartbeat', {
+    config: { rateLimit: { max: 10, timeWindow: '1 minute', keyGenerator: kioskRateKey } },
+    schema: { tags: ['attendance'], summary: 'Borne QR : signal de vie et heure du serveur' },
+    handler: async (request, reply) => {
+      const kiosk = await authenticateKiosk(request, reply)
+      if (!kiosk) return reply
+      return reply.header('Cache-Control', 'no-store').send({
+        data: { serverTime: new Date().toISOString(), kiosk: kioskSettings(kiosk) },
+      })
+    },
+  })
+
+  fastify.post('/presence', {
+    config: { rateLimit: { max: 60, timeWindow: '1 minute', keyGenerator: kioskRateKey } },
+    schema: { tags: ['attendance'], summary: 'Borne QR : valider le code de présence d’un téléphone (mode A)' },
+    handler: async (request, reply) => {
+      const kiosk = await authenticateKiosk(request, reply)
+      if (!kiosk) return reply
+      if (!kiosk.modePhone || !kiosk.presenceCheck) {
+        return reply.status(409).send({ error: 'La validation sur la borne est désactivée pour cette borne.', code: 'mode_disabled' })
+      }
+      const lock = await getTenantBillingLock(pool, kiosk.schema)
+      if (lock.locked) {
+        return reply.status(402).send({ error: lock.message, statusCode: 402, billingLocked: true })
+      }
+      const startedAt = Date.now()
+      const invalid = { error: 'Code invalide ou expiré. Rescannez le QR de la borne.', code: 'presence_code_invalid' }
+      try {
+        const nowMs = Date.now()
+        const pause = await presenceLockRemainingMs(kiosk.schema, kiosk.kioskId, nowMs)
+        if (pause > 0) {
+          return reply.status(429).send({ error: 'Trop de codes faux : patientez quelques secondes.', code: 'too_many_attempts', retryInMs: pause })
+        }
+        const parsed = presenceBody.safeParse(request.body)
+        const code = parsed.success ? normalizePresenceCode(parsed.data.code) : null
+        // Code malformé, inconnu, expiré, déjà utilisé, d'une autre borne : même
+        // réponse, même durée plancher, et chacun compte comme une tentative.
+        const consumed = code
+          ? await consumePresenceCode(kiosk.schema, kiosk.kioskId, presenceCodeHash(kiosk.qrSecretEnc, kiosk.kioskId, code), nowMs)
+          : null
+        if (!consumed) {
+          const locked = await registerPresenceFailure(kiosk.schema, kiosk.kioskId, nowMs)
+          auditKiosk(kiosk, request, 'attendance.kiosk.presence_refused', 'attendance_kiosk', kiosk.kioskId, {
+            reason: 'code_invalid', locked: locked > 0,
+          })
+          await waitForFloor(startedAt)
+          if (locked > 0) {
+            return reply.status(429).send({ error: 'Trop de codes faux : patientez quelques secondes.', code: 'too_many_attempts', retryInMs: locked })
+          }
+          return reply.status(404).send(invalid)
+        }
+        await resetPresenceFailures(kiosk.schema, kiosk.kioskId)
+
+        // Le salarié peut avoir été désactivé ou changé de site depuis l'émission.
+        const emp = (await pool.query<PresenceEmployeeRow>(
+          `SELECT first_name, last_name, is_active, deleted_at, legal_entity_id
+             FROM "${kiosk.schema}".employees WHERE id = $1 LIMIT 1`,
+          [consumed.employeeId],
+        )).rows[0]
+        if (!emp || !emp.is_active || emp.deleted_at) {
+          await recordPresenceOutcome(kiosk.schema, consumed.id, { status: 'refused', direction: consumed.direction, at: new Date(nowMs), punchId: null })
+          auditKiosk(kiosk, request, 'attendance.kiosk.presence_refused', 'attendance_kiosk', kiosk.kioskId, {
+            reason: 'employee_inactive', employeeId: consumed.employeeId,
+          })
+          await waitForFloor(startedAt)
+          return reply.status(404).send(invalid)
+        }
+        if (!kioskAcceptsEmployee(kiosk.legalEntityId, emp.legal_entity_id)) {
+          await recordPresenceOutcome(kiosk.schema, consumed.id, { status: 'refused', direction: consumed.direction, at: new Date(nowMs), punchId: null })
+          auditKiosk(kiosk, request, 'attendance.kiosk.presence_refused', 'attendance_kiosk', kiosk.kioskId, {
+            reason: 'wrong_site', employeeId: consumed.employeeId,
+          })
+          return reply.status(403).send({ error: 'Cette borne n’est pas celle de votre site.', code: 'wrong_site' })
+        }
+
+        const result = await recordAutoPunch(kiosk.schema, consumed.employeeId, {
+          source: 'qr_phone', kioskId: kiosk.kioskId, nowMs,
+          dedupKey: `presence|${consumed.id}`, expectedDirection: consumed.direction,
+          context: { ...consumed.context, presence: 'kiosk', challengeId: consumed.id },
+          deviceHash: consumed.deviceHash,
+        })
+        await recordPresenceOutcome(kiosk.schema, consumed.id, {
+          status: result.status, direction: result.direction, at: result.at,
+          punchId: result.status === 'punched' ? result.punchId : null,
+        })
+        if (result.status === 'stale') {
+          // Il a pointé ailleurs entre-temps : le sens annoncé n'est plus le bon.
+          return reply.status(409).send({ error: 'Code périmé : rescannez le QR de la borne.', code: 'presence_stale' })
+        }
+        if (result.status === 'punched') {
+          auditKiosk(kiosk, request, 'attendance.kiosk.punched', 'attendance_punch', result.punchId, {
+            employeeId: consumed.employeeId, direction: result.direction, source: 'qr_phone', presence: 'kiosk',
+          })
+        }
+        return reply.send({
+          data: {
+            status: result.status, direction: result.direction, at: result.at.toISOString(),
+            displayName: displayName(emp.first_name, emp.last_name),
+          },
+        })
+      } catch {
+        return reply.status(500).send({ error: 'Échec de la validation' })
       }
     },
   })

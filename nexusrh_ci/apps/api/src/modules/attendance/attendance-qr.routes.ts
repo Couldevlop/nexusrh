@@ -31,7 +31,8 @@ import { auditTenant } from '../../utils/audit-log.js'
 import { actorEmployeeSql } from '../../utils/actor-employee.js'
 import { ensureTenantSchemaHook } from '../../utils/tenant-schema-hook.js'
 import { requestHrScope, legalEntityInHrScope, employeeInHrScope } from '../../utils/hr-scope.js'
-import { kioskAcceptsEmployee, qrSvg, recordAutoPunch } from './attendance-qr.service.js'
+import { kioskAcceptsEmployee, previewAutoDirection, qrSvg, recordAutoPunch } from './attendance-qr.service.js'
+import { createPresenceCode, PRESENCE_QR_PREFIX } from './attendance-presence.service.js'
 import {
   generateBadgeCode, generateKioskToken, generateQrSecret, normalizeDeviceId, sha256Hex, verifyRotatingToken, waitForFloor,
   checkGeofence, roundCoord, DEFAULT_GEOFENCE_RADIUS_M,
@@ -55,6 +56,10 @@ const kioskCreateBody = z.object({
   modePhone: z.boolean(),
   modeBadge: z.boolean(),
   geofence: geofenceBody.nullable().optional(),
+  // Validation du mode A par la borne : activée par défaut.
+  presenceCheck: z.boolean().default(true),
+  // Photo de contrôle : désactivée par défaut.
+  photoEnabled: z.boolean().default(false),
 }).strict().refine((b) => b.modePhone || b.modeBadge, {
   message: 'Activez au moins un mode (QR affiché ou badge personnel)', path: ['modePhone'],
 })
@@ -65,6 +70,8 @@ const kioskPatchBody = z.object({
   modeBadge: z.boolean().optional(),
   // undefined = inchangé · null = désactivé · objet = remplacé.
   geofence: geofenceBody.nullable().optional(),
+  presenceCheck: z.boolean().optional(),
+  photoEnabled: z.boolean().optional(),
 }).strict()
 
 const badgeIssueBody = z.object({
@@ -146,6 +153,8 @@ async function kioskScope(request: FastifyRequest): Promise<string> {
 interface KioskListRow {
   id: string; name: string; legal_entity_id: string | null; mode_phone: boolean; mode_badge: boolean
   geo_lat: number | null; geo_lng: number | null; geo_radius_m: number | null
+  presence_check: boolean; photo_enabled: boolean; last_punch_at: string | null
+  online: boolean; offline_since: string | null
   created_at: string; token_rotated_at: string; last_seen_at: string | null; revoked_at: string | null
 }
 
@@ -165,7 +174,13 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
         const scope = await kioskScope(request)
         const res = await pool.query<KioskListRow>(
           `SELECT k.id, k.name, k.legal_entity_id, k.mode_phone, k.mode_badge, k.geo_lat, k.geo_lng, k.geo_radius_m, k.created_at,
-                  k.token_rotated_at, k.last_seen_at, k.revoked_at
+                  k.token_rotated_at, k.last_seen_at, k.revoked_at, k.presence_check, k.photo_enabled, k.last_punch_at,
+                  -- État calculé par la base (jamais par l'horloge du navigateur RH) :
+                  -- signal de vie chaque minute, en ligne si reçu depuis moins de 2 min.
+                  (k.last_seen_at IS NOT NULL AND k.last_seen_at > now() - interval '2 minutes') AS online,
+                  CASE WHEN k.last_seen_at IS NULL OR k.last_seen_at <= now() - interval '2 minutes'
+                       THEN k.last_seen_at END AS offline_since,
+                  (k.last_seen_at IS NULL OR k.last_seen_at <= now() - interval '15 minutes') AS offline_alert
              FROM "${schema}".attendance_kiosks k
             WHERE ${scope}
             ORDER BY k.revoked_at NULLS FIRST, k.created_at DESC
@@ -214,12 +229,20 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
           [id, b.name, b.legalEntityId ?? null, b.modePhone, b.modeBadge, hash, encrypt(generateQrSecret()), request.user.sub,
             b.geofence?.lat ?? null, b.geofence?.lng ?? null, b.geofence?.radiusM ?? null],
         )
+        await pool.query(
+          `UPDATE "${schema}".attendance_kiosks SET presence_check = $2, photo_enabled = $3 WHERE id = $1`,
+          [id, b.presenceCheck, b.photoEnabled],
+        )
         audit(request, 'attendance.kiosk.created', 'attendance_kiosk', id, {
           name: b.name, legalEntityId: b.legalEntityId ?? null, modePhone: b.modePhone, modeBadge: b.modeBadge,
           geofence: b.geofence ? { radiusM: b.geofence.radiusM } : null,
+          presenceCheck: b.presenceCheck, photoEnabled: b.photoEnabled,
         })
         return reply.status(201).send({
-          data: { id, name: b.name, modePhone: b.modePhone, modeBadge: b.modeBadge, pairingUrl: pairingUrl(token) },
+          data: {
+            id, name: b.name, modePhone: b.modePhone, modeBadge: b.modeBadge,
+            presenceCheck: b.presenceCheck, photoEnabled: b.photoEnabled, pairingUrl: pairingUrl(token),
+          },
         })
       } catch {
         return reply.status(500).send({ error: 'Échec de création de la borne' })
@@ -237,7 +260,8 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
       const parsed = kioskPatchBody.safeParse(request.body)
       if (!parsed.success) return reply.status(400).send(validationError(parsed.error.issues))
       const b = parsed.data
-      if (b.name === undefined && b.modePhone === undefined && b.modeBadge === undefined && b.geofence === undefined) {
+      if (b.name === undefined && b.modePhone === undefined && b.modeBadge === undefined && b.geofence === undefined
+        && b.presenceCheck === undefined && b.photoEnabled === undefined) {
         return reply.status(400).send({ error: 'Aucun champ' })
       }
       try {
@@ -259,6 +283,14 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
             WHERE id = $1`,
           [id, b.name ?? null, modePhone, modeBadge],
         )
+        if (b.presenceCheck !== undefined || b.photoEnabled !== undefined) {
+          await pool.query(
+            `UPDATE "${schema}".attendance_kiosks
+                SET presence_check = COALESCE($2, presence_check), photo_enabled = COALESCE($3, photo_enabled)
+              WHERE id = $1`,
+            [id, b.presenceCheck ?? null, b.photoEnabled ?? null],
+          )
+        }
         if (b.geofence !== undefined) {
           await pool.query(
             `UPDATE "${schema}".attendance_kiosks SET geo_lat = $2, geo_lng = $3, geo_radius_m = $4 WHERE id = $1`,
@@ -523,8 +555,9 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
           id: string; name: string; qr_secret_enc: string; mode_phone: boolean
           revoked_at: string | null; legal_entity_id: string | null
           geo_lat: number | null; geo_lng: number | null; geo_radius_m: number | null
+          presence_check: boolean | null
         }>(
-          `SELECT id, name, qr_secret_enc, mode_phone, revoked_at, legal_entity_id, geo_lat, geo_lng, geo_radius_m
+          `SELECT id, name, qr_secret_enc, mode_phone, revoked_at, legal_entity_id, geo_lat, geo_lng, geo_radius_m, presence_check
              FROM "${schema}".attendance_kiosks WHERE id = $1 LIMIT 1`,
           [kioskId],
         )
@@ -587,10 +620,41 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
         }
 
         const deviceId = normalizeDeviceId(d)
+        const deviceHash = deviceId ? sha256Hex(`device|${employee.id}|${deviceId}`) : null
+
+        // Validation par la borne (défaut) : AUCUN pointage n'est écrit ici. Le
+        // téléphone reçoit un code à usage unique que seule la borne peut valider.
+        if (kiosk.presence_check !== false) {
+          const preview = await previewAutoDirection(schema, employee.id, nowMs)
+          if (preview.kind === 'duplicate') {
+            return reply.send({
+              data: {
+                status: 'duplicate', direction: preview.previousDirection, at: preview.previousAt.toISOString(),
+                kioskName: kiosk.name, unusualDevice: false,
+              },
+            })
+          }
+          const created = await createPresenceCode({
+            schema, kioskId: kiosk.id, qrSecretEnc: kiosk.qr_secret_enc, employeeId: employee.id,
+            direction: preview.direction, context: { userId: request.user.sub, ...geoContext }, deviceHash, nowMs,
+          })
+          // Ni le code ni son empreinte dans la piste d'audit.
+          audit(request, 'attendance.qr.presence_issued', 'attendance_kiosk', kiosk.id, {
+            employeeId: employee.id, direction: preview.direction, challengeId: created.challengeId,
+          })
+          return reply.header('Cache-Control', 'no-store').send({
+            data: {
+              status: 'pending', challengeId: created.challengeId, code: created.code,
+              codeQrSvg: await qrSvg(`${PRESENCE_QR_PREFIX}${created.code}`),
+              expiresAt: created.expiresAt.toISOString(), direction: preview.direction, kioskName: kiosk.name,
+            },
+          })
+        }
+
         const result = await recordAutoPunch(schema, employee.id, {
           source: 'qr_phone', kioskId: kiosk.id, nowMs, context: { userId: request.user.sub, ...geoContext },
           ...(scanId ? { dedupKey: `scan|${scanId.toLowerCase()}` } : {}),
-          deviceHash: deviceId ? sha256Hex(`device|${employee.id}|${deviceId}`) : null,
+          deviceHash,
         })
         if (result.status === 'punched') {
           audit(request, 'attendance.qr.punched', 'attendance_punch', result.punchId, {
@@ -609,6 +673,47 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
         })
       } catch {
         return reply.status(500).send({ error: 'Échec du pointage' })
+      }
+    },
+  })
+
+  // Le téléphone interroge l'issue de son code de présence (validé par la
+  // borne, expiré, ou encore en attente). Strictement limité au salarié de la
+  // session : le code d'un autre renvoie 404, comme un code inexistant.
+  fastify.get('/qr/challenge/:id', {
+    preHandler: [fastify.authenticate],
+    config: { rateLimit: { max: 120, timeWindow: '1 minute', keyGenerator: subjectKey(fastify) } },
+    schema: { tags: ['attendance'], summary: 'Issue de mon code de présence (mode A)' },
+    handler: async (request, reply) => {
+      const schema = request.user.schemaName
+      const { id } = request.params as { id: string }
+      const notFound = () => reply.status(404).send({ error: 'Code introuvable', code: 'challenge_unknown' })
+      if (!UUID_RE.test(id) || schema === 'platform' || request.user.actorType === 'agency') return notFound()
+      try {
+        const self = await pool.query<{ id: string | null }>(actorEmployeeSql(schema), [request.user.email])
+        const selfId = self.rows[0]?.id
+        if (!selfId) return notFound()
+        const r = await pool.query<{
+          expires_at: Date | string; consumed_at: Date | string | null
+          result_status: string | null; result_direction: string | null; result_at: Date | string | null
+        }>(
+          `SELECT expires_at, consumed_at, result_status, result_direction, result_at
+             FROM "${schema}".attendance_presence_codes WHERE id = $1 AND employee_id = $2 LIMIT 1`,
+          [id, selfId],
+        )
+        const row = r.rows[0]
+        if (!row) return notFound()
+        const iso = (v: Date | string | null) => (v ? new Date(v).toISOString() : null)
+        let status: string
+        if (row.result_status) status = row.result_status
+        else if (row.consumed_at) status = 'processing'
+        else if (new Date(row.expires_at).getTime() <= Date.now()) status = 'expired'
+        else status = 'pending'
+        return reply.header('Cache-Control', 'no-store').send({
+          data: { status, direction: row.result_direction, at: iso(row.result_at), expiresAt: iso(row.expires_at) },
+        })
+      } catch {
+        return reply.status(500).send({ error: 'Échec de lecture du code' })
       }
     },
   })

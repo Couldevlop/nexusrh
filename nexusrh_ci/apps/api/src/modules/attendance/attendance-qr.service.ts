@@ -44,6 +44,10 @@ export interface ResolvedKiosk {
   legalEntityId: string | null
   modePhone: boolean
   modeBadge: boolean
+  /** Mode A : le pointage n'est créé que lorsque la borne valide le code de présence. */
+  presenceCheck: boolean
+  /** Photo de contrôle à chaque pointage validé par la borne. */
+  photoEnabled: boolean
   qrSecretEnc: string
 }
 
@@ -60,6 +64,7 @@ interface TenantRow { id: string; schema_name: string; status: string; name: str
 interface KioskRow {
   id: string; name: string; legal_entity_id: string | null; mode_phone: boolean; mode_badge: boolean
   token_hash: string; qr_secret_enc: string; revoked_at: Date | string | null
+  presence_check: boolean | null; photo_enabled: boolean | null
 }
 
 /**
@@ -89,7 +94,8 @@ export async function resolveKiosk(rawToken: unknown, db: Pool = pool): Promise<
     if (!tenant || !isValidSchemaName(tenant.schema_name)) return unknown()
     await ensureTenantSchema(tenant.schema_name)
     const k = await db.query<KioskRow>(
-      `SELECT id, name, legal_entity_id, mode_phone, mode_badge, token_hash, qr_secret_enc, revoked_at
+      `SELECT id, name, legal_entity_id, mode_phone, mode_badge, token_hash, qr_secret_enc, revoked_at,
+              presence_check, photo_enabled
          FROM "${tenant.schema_name}".attendance_kiosks WHERE id = $1 LIMIT 1`,
       [parsed.kioskId],
     )
@@ -120,6 +126,8 @@ export async function resolveKiosk(rawToken: unknown, db: Pool = pool): Promise<
         schema: tenant.schema_name, tenantId: tenant.id, tenantName: tenant.name,
         kioskId: row.id, name: row.name, legalEntityId: row.legal_entity_id,
         modePhone: row.mode_phone, modeBadge: row.mode_badge, qrSecretEnc: row.qr_secret_enc,
+        // Colonne absente (ligne d'avant la migration) : la sécurité par défaut.
+        presenceCheck: row.presence_check !== false, photoEnabled: row.photo_enabled === true,
       },
     }
   } catch {
@@ -156,6 +164,11 @@ export interface AutoPunchInput {
    * Un rejeu de la même clé renvoie le pointage déjà écrit, jamais un second.
    */
   dedupKey?: string
+  /**
+   * Sens annoncé au salarié (code de présence). Si le sens réel a changé
+   * entre-temps (il a pointé ailleurs), rien n'est écrit : `stale`.
+   */
+  expectedDirection?: 'in' | 'out'
   /** Contexte non sensible conservé dans `raw` (jamais de jeton ni de code). */
   context?: Record<string, unknown>
   /**
@@ -169,6 +182,7 @@ export interface AutoPunchInput {
 export type AutoPunchResult =
   | { status: 'punched'; punchId: string; direction: 'in' | 'out'; at: Date; deviceStatus: DeviceStatus | null; missingOutSince: Date | null }
   | { status: 'duplicate'; direction: 'in' | 'out' | 'unknown'; at: Date; replay: boolean }
+  | { status: 'stale'; direction: 'in' | 'out'; at: Date }
 
 interface LastPunchRow { punched_at: Date | string; direction: string }
 
@@ -274,6 +288,9 @@ export async function recordAutoPunch(schema: string, employeeId: string, input:
     if (decision.kind === 'duplicate') {
       await client.query('COMMIT')
       result = { status: 'duplicate', direction: decision.previousDirection, at: decision.previousAt, replay: false }
+    } else if (input.expectedDirection && decision.direction !== input.expectedDirection) {
+      await client.query('COMMIT')
+      result = { status: 'stale', direction: decision.direction, at: now }
     } else {
       const deviceStatus = input.deviceHash === undefined
         ? null
@@ -312,6 +329,10 @@ export async function recordAutoPunch(schema: string, employeeId: string, input:
           ],
         )
       }
+      await client.query(
+        `UPDATE "${schema}".attendance_kiosks SET last_punch_at = $2 WHERE id = $1 AND (last_punch_at IS NULL OR last_punch_at < $2)`,
+        [input.kioskId, now],
+      )
       await client.query('COMMIT')
       result = {
         status: 'punched', punchId, direction: decision.direction, at: now, deviceStatus,
@@ -331,4 +352,23 @@ export async function recordAutoPunch(schema: string, employeeId: string, input:
     await recomputeAttendanceDays(schema, [employeeId], [workDate]).catch(() => undefined)
   }
   return result
+}
+
+/**
+ * Sens qu'aurait un pointage maintenant (lecture seule, sans verrou) : annoncé
+ * au salarié avec son code de présence. Le pointage réel le recalcule sous
+ * verrou et refuse (`stale`) s'il a changé.
+ */
+export async function previewAutoDirection(schema: string, employeeId: string, nowMs: number): Promise<ReturnType<typeof decideAutoDirection>> {
+  if (!isValidSchemaName(schema)) throw new Error('Schéma tenant invalide')
+  const maxShiftHours = await loadMaxShiftHours(pool, schema)
+  const last = await pool.query<LastPunchRow>(
+    `SELECT punched_at, direction FROM "${schema}".attendance_punches
+      WHERE employee_id = $1 AND punched_at <= $2
+      ORDER BY punched_at DESC
+      LIMIT 1`,
+    [employeeId, new Date(nowMs)],
+  )
+  const row = last.rows[0]
+  return decideAutoDirection(row ? { punchedAt: asDate(row.punched_at), direction: row.direction } : null, nowMs, maxShiftHours)
 }

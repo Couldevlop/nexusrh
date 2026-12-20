@@ -16,6 +16,14 @@ interface Kiosk {
   id: string; schema: string; name: string; legal_entity_id: string | null; mode_phone: boolean; mode_badge: boolean
   token_hash: string; qr_secret_enc: string; revoked_at: string | null
   geo_lat?: number | null; geo_lng?: number | null; geo_radius_m?: number | null
+  presence_check?: boolean; photo_enabled?: boolean
+  code_fail_count?: number; code_fail_window_start?: Date | null; code_locked_until?: Date | null
+  last_punch_at?: Date | null
+}
+interface PresenceCode {
+  id: string; schema: string; kiosk_id: string; employee_id: string; code_hash: string; direction: string
+  context: string; device_hash: string | null; created_at: Date; expires_at: Date; consumed_at: Date | null
+  result_status: string | null; result_direction: string | null; result_at: Date | null; punch_id: string | null
 }
 interface Badge { id: string; schema: string; employee_id: string; token_hash: string; revoked_at: string | null }
 interface Punch { id: string; schema: string; employee_id: string; punched_at: Date; direction: string; source: string; raw: string; device_id: string; dedup_key?: string }
@@ -30,6 +38,7 @@ const db = vi.hoisted(() => ({
   punches: [] as Punch[],
   devices: [] as Device[],
   warnings: [] as Warning[],
+  codes: [] as PresenceCode[],
   maxShiftHours: null as number | null,
   seq: 0,
 }))
@@ -124,6 +133,75 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
   }
   if (sql.includes('.legal_entities WHERE id')) {
     return { rows: [LE_ABJ_ID, LE_BKE_ID].includes(p[0] as string) ? [{ '?column?': 1 }] : [] }
+  }
+  // ── codes de présence
+  if (sql.includes('attendance_presence_codes')) {
+    if (sql.startsWith('DELETE')) { db.codes = db.codes.filter((c) => !(c.schema === s && c.created_at < (p[0] as Date))); return { rows: [] } }
+    if (sql.includes('INSERT INTO')) {
+      const [kiosk, emp, hash, dir, ctx, dev, now, exp] = p as [string, string, string, string, string, string | null, Date, Date]
+      if (db.codes.some((c) => c.schema === s && c.kiosk_id === kiosk && c.code_hash === hash && !c.consumed_at && c.expires_at > now)) return { rows: [] }
+      const id = nextId()
+      db.codes.push({ id, schema: s, kiosk_id: kiosk, employee_id: emp, code_hash: hash, direction: dir, context: ctx, device_hash: dev,
+        created_at: now, expires_at: exp, consumed_at: null, result_status: null, result_direction: null, result_at: null, punch_id: null })
+      return { rows: [{ id }] }
+    }
+    if (sql.includes('SET expires_at = $2')) {
+      for (const c of db.codes) if (c.schema === s && c.employee_id === p[0] && !c.consumed_at && c.expires_at > (p[1] as Date)) c.expires_at = p[1] as Date
+      return { rows: [] }
+    }
+    if (sql.includes('SET consumed_at = $3')) {
+      const c = db.codes.find((x) => x.schema === s && x.kiosk_id === p[0] && x.code_hash === p[1] && !x.consumed_at && x.expires_at > (p[2] as Date))
+      if (!c) return { rows: [] }
+      c.consumed_at = p[2] as Date
+      return { rows: [{ id: c.id, employee_id: c.employee_id, direction: c.direction, context: c.context, device_hash: c.device_hash }] }
+    }
+    if (sql.includes('SET result_status')) {
+      const c = db.codes.find((x) => x.schema === s && x.id === p[0])
+      if (c) Object.assign(c, { result_status: p[1], result_direction: p[2], result_at: p[3], punch_id: p[4] })
+      return { rows: [] }
+    }
+    if (sql.includes('SELECT expires_at')) {
+      return { rows: db.codes.filter((c) => c.schema === s && c.id === p[0] && c.employee_id === p[1]) }
+    }
+    return { rows: [] }
+  }
+  if (sql.includes('.employees WHERE id = $1 LIMIT 1') && sql.includes('first_name, last_name, is_active')) {
+    return { rows: db.employees.filter((e) => e.schema === s && e.id === p[0]) }
+  }
+  // ── bornes : options, limitation des codes faux, supervision
+  if (sql.includes('attendance_kiosks') && sql.includes('SET presence_check')) {
+    const k = db.kiosks.find((x) => x.schema === s && x.id === p[0])
+    if (k) {
+      if (p[1] !== null && p[1] !== undefined) k.presence_check = p[1] as boolean
+      if (p[2] !== null && p[2] !== undefined) k.photo_enabled = p[2] as boolean
+    }
+    return { rows: [], rowCount: k ? 1 : 0 }
+  }
+  if (sql.includes('SELECT code_locked_until')) {
+    return { rows: db.kiosks.filter((x) => x.schema === s && x.id === p[0]).map((k) => ({ code_locked_until: k.code_locked_until ?? null })) }
+  }
+  if (sql.includes('SET code_fail_count = CASE')) {
+    const k = db.kiosks.find((x) => x.schema === s && x.id === p[0])
+    if (!k) return { rows: [] }
+    const fresh = !k.code_fail_window_start || k.code_fail_window_start < (p[1] as Date)
+    k.code_fail_count = fresh ? 1 : (k.code_fail_count ?? 0) + 1
+    if (fresh) k.code_fail_window_start = p[2] as Date
+    return { rows: [{ code_fail_count: k.code_fail_count }] }
+  }
+  if (sql.includes('SET code_locked_until')) {
+    const k = db.kiosks.find((x) => x.schema === s && x.id === p[0])
+    if (k) Object.assign(k, { code_locked_until: p[1], code_fail_count: 0, code_fail_window_start: null })
+    return { rows: [] }
+  }
+  if (sql.includes('SET code_fail_count = 0')) {
+    const k = db.kiosks.find((x) => x.schema === s && x.id === p[0])
+    if (k) Object.assign(k, { code_fail_count: 0, code_fail_window_start: null })
+    return { rows: [] }
+  }
+  if (sql.includes('SET last_punch_at')) {
+    const k = db.kiosks.find((x) => x.schema === s && x.id === p[0])
+    if (k) k.last_punch_at = p[1] as Date
+    return { rows: [] }
   }
   // ── bornes
   if (sql.includes('INSERT INTO') && sql.includes('attendance_kiosks')) {
@@ -273,14 +351,15 @@ function seed(): void {
   kioskToken = k1.token
   kioskTokenOther = k3.token
   db.kiosks = [
-    { id: KIOSK_SOTRA, schema: SOTRA, name: 'Entrée siège', legal_entity_id: null, mode_phone: true, mode_badge: true, token_hash: k1.hash, qr_secret_enc: `enc:${SECRET}`, revoked_at: null },
-    { id: KIOSK_BKE, schema: SOTRA, name: 'Entrée Bouaké', legal_entity_id: LE_BKE, mode_phone: true, mode_badge: true, token_hash: generateKioskToken('sotra', KIOSK_BKE).hash, qr_secret_enc: `enc:${SECRET}`, revoked_at: null },
-    { id: KIOSK_OTHER, schema: OTHER, name: 'Entrée Woyaa', legal_entity_id: null, mode_phone: true, mode_badge: true, token_hash: k3.hash, qr_secret_enc: `enc:${SECRET}`, revoked_at: null },
+    { id: KIOSK_SOTRA, schema: SOTRA, name: 'Entrée siège', legal_entity_id: null, mode_phone: true, mode_badge: true, token_hash: k1.hash, qr_secret_enc: `enc:${SECRET}`, revoked_at: null, presence_check: false },
+    { id: KIOSK_BKE, schema: SOTRA, name: 'Entrée Bouaké', legal_entity_id: LE_BKE, mode_phone: true, mode_badge: true, token_hash: generateKioskToken('sotra', KIOSK_BKE).hash, qr_secret_enc: `enc:${SECRET}`, revoked_at: null, presence_check: false },
+    { id: KIOSK_OTHER, schema: OTHER, name: 'Entrée Woyaa', legal_entity_id: null, mode_phone: true, mode_badge: true, token_hash: k3.hash, qr_secret_enc: `enc:${SECRET}`, revoked_at: null, presence_check: false },
   ]
   db.badges = []
   db.punches = []
   db.devices = []
   db.warnings = []
+  db.codes = []
   db.maxShiftHours = null
 }
 
@@ -846,3 +925,145 @@ describe('Fiabilité — idempotence, poste de nuit, sortie manquante', () => {
   })
 })
 
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Mode A — preuve de présence validée PAR LA BORNE (défaut)', () => {
+  beforeEach(() => { db.kiosks[0]!.presence_check = true; db.kiosks[1]!.presence_check = true })
+  const awa = () => tokenFor('employee', 'awa@sotra.ci')
+  function present(code: string, token = kioskToken) {
+    return app.inject({ method: 'POST', url: '/public/attendance-kiosk/presence', headers: { 'x-kiosk-token': token }, payload: { code } })
+  }
+  function poll(id: string, token = awa()) {
+    return app.inject({ method: 'GET', url: `/attendance/qr/challenge/${id}`, headers: bearer(token) })
+  }
+  async function issue(): Promise<{ challengeId: string; code: string }> {
+    const res = await phonePunch(awa(), { ...currentQr(), d: DEVICE_1 })
+    expect(res.statusCode).toBe(200)
+    return res.json().data as { challengeId: string; code: string }
+  }
+
+  it('une borne créée a la validation activée par défaut', async () => {
+    const res = await app.inject({
+      method: 'POST', url: '/attendance/kiosks', headers: bearer(tokenFor('admin', 'admin@sotra.ci')),
+      payload: { name: 'Hall', modePhone: true, modeBadge: true },
+    })
+    expect(res.json().data).toMatchObject({ presenceCheck: true, photoEnabled: false })
+    expect(db.kiosks.find((k) => k.name === 'Hall')).toMatchObject({ presence_check: true, photo_enabled: false })
+  })
+
+  it('le téléphone reçoit un code (6 chiffres + QR) et AUCUN pointage n’est écrit', async () => {
+    const res = await phonePunch(awa(), { ...currentQr(), d: DEVICE_1 })
+    const d = res.json().data as { status: string; code: string; codeQrSvg: string; direction: string; expiresAt: string }
+    expect(d).toMatchObject({ status: 'pending', direction: 'in' })
+    expect(d.code).toMatch(/^\d{6}$/)
+    expect(d.codeQrSvg).toContain('<svg')
+    expect(new Date(d.expiresAt).getTime() - Date.now()).toBeLessThanOrEqual(60_000)
+    expect(db.punches).toHaveLength(0)
+    // Code haché en base, jamais en clair ; ni le code ni son empreinte dans l'audit.
+    expect(db.codes[0]!.code_hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(db.codes[0]!.code_hash).not.toBe(d.code)
+    const dump = JSON.stringify(auditMock.mock.calls)
+    expect(dump).not.toContain(`"${d.code}"`)
+    expect(dump).not.toContain(db.codes[0]!.code_hash)
+  })
+
+  it('la borne valide le code (pavé ou QR « NXP… ») : pointage créé, le téléphone le voit', async () => {
+    const { challengeId, code } = await issue()
+    expect((await poll(challengeId)).json().data.status).toBe('pending')
+    const ok = await present(`NXP${code}`)
+    expect(ok.statusCode).toBe(200)
+    expect(ok.json().data).toMatchObject({ status: 'punched', direction: 'in', displayName: 'Awa K.' })
+    expect(db.punches).toHaveLength(1)
+    expect(db.punches[0]).toMatchObject({ employee_id: EMP_AWA, source: 'qr_phone', device_id: KIOSK_SOTRA })
+    expect(JSON.parse(db.punches[0]!.raw)).toMatchObject({ presence: 'kiosk', challengeId, deviceStatus: 'registered' })
+    expect((await poll(challengeId)).json().data).toMatchObject({ status: 'punched', direction: 'in' })
+  })
+
+  it('usage unique : le même code présenté deux fois → refusé la seconde fois', async () => {
+    const { code } = await issue()
+    expect((await present(code)).statusCode).toBe(200)
+    const again = await present(code)
+    expect(again.statusCode).toBe(404)
+    expect(again.json().code).toBe('presence_code_invalid')
+    expect(db.punches).toHaveLength(1)
+  })
+
+  it('code valable pour UNE borne : présenté sur une autre borne → refusé', async () => {
+    const kb = generateKioskToken('sotra', KIOSK_BKE)
+    db.kiosks[1]!.token_hash = kb.hash
+    const { code } = await issue()
+    const res = await present(code, kb.token)
+    expect(res.statusCode).toBe(404)
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('code expiré (60 s) : refusé, et le téléphone voit « expiré »', async () => {
+    const { challengeId, code } = await issue()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.now() + 61_000)
+    try {
+      expect((await present(code)).statusCode).toBe(404)
+      expect((await poll(challengeId)).json().data.status).toBe('expired')
+    } finally { vi.useRealTimers() }
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('tentatives limitées par borne : 5 codes faux → pause de 30 s, même pour un code juste', async () => {
+    const { code } = await issue()
+    const wrong = code === '000000' ? '111111' : '000000'
+    for (let i = 0; i < 4; i++) expect((await present(wrong)).statusCode).toBe(404)
+    const fifth = await present(wrong)
+    expect(fifth.statusCode).toBe(429)
+    expect(fifth.json()).toMatchObject({ code: 'too_many_attempts' })
+    expect((await present(code)).statusCode).toBe(429)
+    expect(db.punches).toHaveLength(0)
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(Date.now() + 31_000)
+    try {
+      expect((await present(code)).statusCode).toBe(200)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('un seul code actif par salarié : le nouveau annule l’ancien', async () => {
+    const first = await issue()
+    const second = await issue()
+    expect((await present(first.code)).statusCode).toBe(404)
+    expect((await present(second.code)).statusCode).toBe(200)
+  })
+
+  it('le code d’un collègue ne s’interroge pas (404)', async () => {
+    const { challengeId } = await issue()
+    expect((await poll(challengeId, tokenFor('employee', 'koffi@sotra.ci'))).statusCode).toBe(404)
+  })
+
+  it('salarié désactivé entre l’émission et la validation : refusé, rien n’est pointé', async () => {
+    const { code } = await issue()
+    db.employees[0]!.is_active = false
+    expect((await present(code)).statusCode).toBe(404)
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('sens changé entre-temps (pointage ailleurs) : code périmé, rien n’est écrit', async () => {
+    const { code } = await issue()
+    db.punches.push({ id: 'p-x', schema: SOTRA, employee_id: EMP_AWA, punched_at: new Date(Date.now() - 3 * 60_000), direction: 'in', source: 'qr_badge', raw: '{}', device_id: KIOSK_BKE })
+    const res = await present(code)
+    expect(res.statusCode).toBe(409)
+    expect(res.json().code).toBe('presence_stale')
+    expect(db.punches).toHaveLength(1)
+  })
+
+  it('validation désactivée sur la borne : /presence refusé (409), le mode A pointe directement', async () => {
+    db.kiosks[0]!.presence_check = false
+    expect((await present('123456')).statusCode).toBe(409)
+    const res = await phonePunch(awa(), { ...currentQr(), d: DEVICE_1 })
+    expect(res.json().data.status).toBe('punched')
+  })
+
+  it('signal de vie : heure du serveur et réglages courants de la borne', async () => {
+    const res = await app.inject({ method: 'POST', url: '/public/attendance-kiosk/heartbeat', headers: { 'x-kiosk-token': kioskToken } })
+    expect(res.statusCode).toBe(200)
+    const d = res.json().data as { serverTime: string; kiosk: Record<string, unknown> }
+    expect(Math.abs(Date.parse(d.serverTime) - Date.now())).toBeLessThan(5_000)
+    expect(d.kiosk).toMatchObject({ presenceCheck: true, photoEnabled: false })
+  })
+})

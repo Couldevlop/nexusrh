@@ -65,6 +65,36 @@ export function attendanceQrTableStatements(schemaName: string): string[] {
     `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS geo_lat double precision`,
     `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS geo_lng double precision`,
     `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS geo_radius_m integer`,
+    // Validation du mode A par la borne (code de présence) : ACTIVÉE par défaut,
+    // y compris pour les bornes déjà créées.
+    `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS presence_check boolean NOT NULL DEFAULT true`,
+    // Photo de contrôle à chaque pointage validé par la borne : désactivée par défaut.
+    `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS photo_enabled boolean NOT NULL DEFAULT false`,
+    // Limitation des codes de présence faux (5 / min puis 30 s de pause).
+    `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS code_fail_count integer NOT NULL DEFAULT 0`,
+    `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS code_fail_window_start timestamptz`,
+    `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS code_locked_until timestamptz`,
+    // Supervision : heure du dernier pointage enregistré par la borne.
+    `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS last_punch_at timestamptz`,
+    // Codes de présence (mode A) : empreinte HMAC seule, usage unique, 60 s.
+    `CREATE TABLE IF NOT EXISTS ${s}.attendance_presence_codes (
+      id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      kiosk_id         uuid NOT NULL,
+      employee_id      uuid NOT NULL,
+      code_hash        varchar(64) NOT NULL,
+      direction        varchar(10) NOT NULL,
+      context          jsonb,
+      device_hash      varchar(64),
+      created_at       timestamptz NOT NULL DEFAULT now(),
+      expires_at       timestamptz NOT NULL,
+      consumed_at      timestamptz,
+      result_status    varchar(12),
+      result_direction varchar(10),
+      result_at        timestamptz,
+      punch_id         uuid
+    )`,
+    `CREATE INDEX IF NOT EXISTS "${schemaName}_att_presence_kiosk_idx" ON ${s}.attendance_presence_codes(kiosk_id, code_hash)`,
+    `CREATE INDEX IF NOT EXISTS "${schemaName}_att_presence_emp_idx" ON ${s}.attendance_presence_codes(employee_id, created_at DESC)`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "${schemaName}_att_badge_hash_uq" ON ${s}.attendance_badges(token_hash)`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "${schemaName}_att_badge_active_uq" ON ${s}.attendance_badges(employee_id) WHERE revoked_at IS NULL`,
   ]

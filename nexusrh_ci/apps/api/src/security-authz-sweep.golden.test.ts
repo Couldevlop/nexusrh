@@ -153,6 +153,8 @@ const PUBLIC_ROUTES = new Set<string>([
   'GET /public/attendance-kiosk/session',
   'GET /public/attendance-kiosk/qr',
   'POST /public/attendance-kiosk/scan',
+  'POST /public/attendance-kiosk/presence',
+  'POST /public/attendance-kiosk/heartbeat',
   // Webhook provider signé HMAC (pas de JWT possible)
   'POST /mobile-money/webhooks/:provider',
 ])
