@@ -243,3 +243,44 @@ export async function waitForFloor(startedAtMs: number, floorMs: number = REFUSA
   const remaining = startedAtMs + floorMs - Date.now()
   if (remaining > 0) await new Promise<void>((resolve) => setTimeout(resolve, remaining))
 }
+
+// ─── Preuve de présence (géorepérage facultatif d'une borne) ─────────────────
+
+/** Rayon proposé quand la RH active le géorepérage sans en préciser un. */
+export const DEFAULT_GEOFENCE_RADIUS_M = 150
+
+export interface GeoFix { lat: number; lng: number; accuracy?: number | null }
+export interface Geofence { lat: number; lng: number; radiusM: number }
+
+export type GeofenceCheck =
+  | { ok: true; distanceM: number }
+  | { ok: false; reason: 'missing' | 'too_far' | 'inaccurate'; distanceM: number | null }
+
+/** Distance orthodromique (haversine) en mètres. */
+export function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const R = 6_371_000
+  const rad = (d: number) => (d * Math.PI) / 180
+  const dLat = rad(lat2 - lat1)
+  const dLng = rad(lng2 - lng1)
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)))
+}
+
+/**
+ * Position du téléphone confrontée au géorepérage de la borne.
+ * Refus si la position manque, si sa précision annoncée dépasse 2 × le rayon
+ * (une position à ± 2 km ne prouve rien), ou si elle est hors du rayon.
+ * Dissuasif, pas infaillible : un navigateur peut annoncer une fausse position.
+ */
+export function checkGeofence(fence: Geofence, fix: GeoFix | null | undefined): GeofenceCheck {
+  if (!fix || !Number.isFinite(fix.lat) || !Number.isFinite(fix.lng)) return { ok: false, reason: 'missing', distanceM: null }
+  const distanceM = Math.round(haversineMeters(fence.lat, fence.lng, fix.lat, fix.lng))
+  if (typeof fix.accuracy === 'number' && fix.accuracy > 2 * fence.radiusM) return { ok: false, reason: 'inaccurate', distanceM }
+  if (distanceM > fence.radiusM) return { ok: false, reason: 'too_far', distanceM }
+  return { ok: true, distanceM }
+}
+
+/** Coordonnée arrondie à 4 décimales (~11 m) — seule précision conservée. */
+export function roundCoord(v: number): number {
+  return Math.round(v * 10_000) / 10_000
+}

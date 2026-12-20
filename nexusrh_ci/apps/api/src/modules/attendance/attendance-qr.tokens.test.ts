@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   BADGE_ALPHABET, QR_WINDOW_MS, decideAutoDirection, displayName, generateBadgeCode, generateKioskToken,
   normalizeBadgeCode, normalizeDeviceId, parseKioskToken, signRotatingToken, utcDayBounds, verifyRotatingToken,
+  checkGeofence, haversineMeters, roundCoord,
 } from './attendance-qr.tokens.js'
 
 const KIOSK_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -131,3 +132,22 @@ describe('Divers', () => {
     expect(normalizeDeviceId('<script>'.repeat(5))).toBeNull()
   })
 })
+
+describe('géorepérage', () => {
+  const fence = { lat: 5.32, lng: -4.02, radiusM: 150 }
+  it('haversine : 0,001° de latitude ≈ 111 m', () => {
+    expect(Math.round(haversineMeters(5.32, -4.02, 5.321, -4.02))).toBe(111)
+  })
+  it('dans le rayon / hors du rayon / position absente / précision insuffisante', () => {
+    expect(checkGeofence(fence, { lat: 5.3205, lng: -4.02, accuracy: 30 })).toMatchObject({ ok: true })
+    expect(checkGeofence(fence, { lat: 5.322, lng: -4.02, accuracy: 30 })).toMatchObject({ ok: false, reason: 'too_far' })
+    expect(checkGeofence(fence, null)).toMatchObject({ ok: false, reason: 'missing' })
+    expect(checkGeofence(fence, { lat: 5.32, lng: -4.02, accuracy: 300 })).toMatchObject({ ok: true })
+    expect(checkGeofence(fence, { lat: 5.32, lng: -4.02, accuracy: 301 })).toMatchObject({ ok: false, reason: 'inaccurate' })
+  })
+  it('arrondi à 4 décimales', () => {
+    expect(roundCoord(5.320_456_7)).toBe(5.3205)
+    expect(roundCoord(-4.020_44)).toBe(-4.0204)
+  })
+})
+

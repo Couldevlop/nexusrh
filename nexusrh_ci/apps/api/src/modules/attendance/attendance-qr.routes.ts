@@ -34,6 +34,7 @@ import { requestHrScope, legalEntityInHrScope, employeeInHrScope } from '../../u
 import { kioskAcceptsEmployee, qrSvg, recordAutoPunch } from './attendance-qr.service.js'
 import {
   generateBadgeCode, generateKioskToken, generateQrSecret, normalizeDeviceId, sha256Hex, verifyRotatingToken, waitForFloor,
+  checkGeofence, roundCoord, DEFAULT_GEOFENCE_RADIUS_M,
 } from './attendance-qr.tokens.js'
 
 const HR_ROLES = ['admin', 'hr_manager', 'hr_officer'] as const
@@ -41,11 +42,19 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const uuid = z.string().regex(UUID_RE, 'Identifiant invalide (uuid attendu)')
 
+/** Géorepérage facultatif d'une borne (preuve de présence du mode A). */
+const geofenceBody = z.object({
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  radiusM: z.number().int().min(20, 'Rayon minimal : 20 m').max(5_000, 'Rayon maximal : 5 000 m').default(DEFAULT_GEOFENCE_RADIUS_M),
+}).strict()
+
 const kioskCreateBody = z.object({
   name: z.string().trim().min(1, 'Nom requis').max(150),
   legalEntityId: uuid.nullable().optional(),
   modePhone: z.boolean(),
   modeBadge: z.boolean(),
+  geofence: geofenceBody.nullable().optional(),
 }).strict().refine((b) => b.modePhone || b.modeBadge, {
   message: 'Activez au moins un mode (QR affiché ou badge personnel)', path: ['modePhone'],
 })
@@ -54,6 +63,8 @@ const kioskPatchBody = z.object({
   name: z.string().trim().min(1).max(150).optional(),
   modePhone: z.boolean().optional(),
   modeBadge: z.boolean().optional(),
+  // undefined = inchangé · null = désactivé · objet = remplacé.
+  geofence: geofenceBody.nullable().optional(),
 }).strict()
 
 const badgeIssueBody = z.object({
@@ -66,6 +77,12 @@ const qrPunchBody = z.object({
   t: z.string().min(1).max(64),
   // Identifiant aléatoire de l'appareil du salarié (localStorage), facultatif.
   d: z.string().max(100).optional(),
+  // Position du téléphone, envoyée seulement si la borne exige une preuve de présence.
+  geo: z.object({
+    lat: z.number().min(-90).max(90),
+    lng: z.number().min(-180).max(180),
+    accuracy: z.number().min(0).max(1_000_000).nullable().optional(),
+  }).strict().optional(),
 }).strict()
 
 /** Seul message renvoyé à une personne qui n'a pas le droit d'utiliser ce QR. */
@@ -126,6 +143,7 @@ async function kioskScope(request: FastifyRequest): Promise<string> {
 
 interface KioskListRow {
   id: string; name: string; legal_entity_id: string | null; mode_phone: boolean; mode_badge: boolean
+  geo_lat: number | null; geo_lng: number | null; geo_radius_m: number | null
   created_at: string; token_rotated_at: string; last_seen_at: string | null; revoked_at: string | null
 }
 
@@ -144,7 +162,7 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
       try {
         const scope = await kioskScope(request)
         const res = await pool.query<KioskListRow>(
-          `SELECT k.id, k.name, k.legal_entity_id, k.mode_phone, k.mode_badge, k.created_at,
+          `SELECT k.id, k.name, k.legal_entity_id, k.mode_phone, k.mode_badge, k.geo_lat, k.geo_lng, k.geo_radius_m, k.created_at,
                   k.token_rotated_at, k.last_seen_at, k.revoked_at
              FROM "${schema}".attendance_kiosks k
             WHERE ${scope}
@@ -188,12 +206,15 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
         const { token, hash } = generateKioskToken(slug, id)
         await pool.query(
           `INSERT INTO "${schema}".attendance_kiosks
-             (id, name, legal_entity_id, mode_phone, mode_badge, token_hash, qr_secret_enc, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [id, b.name, b.legalEntityId ?? null, b.modePhone, b.modeBadge, hash, encrypt(generateQrSecret()), request.user.sub],
+             (id, name, legal_entity_id, mode_phone, mode_badge, token_hash, qr_secret_enc, created_by,
+              geo_lat, geo_lng, geo_radius_m)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          [id, b.name, b.legalEntityId ?? null, b.modePhone, b.modeBadge, hash, encrypt(generateQrSecret()), request.user.sub,
+            b.geofence?.lat ?? null, b.geofence?.lng ?? null, b.geofence?.radiusM ?? null],
         )
         audit(request, 'attendance.kiosk.created', 'attendance_kiosk', id, {
           name: b.name, legalEntityId: b.legalEntityId ?? null, modePhone: b.modePhone, modeBadge: b.modeBadge,
+          geofence: b.geofence ? { radiusM: b.geofence.radiusM } : null,
         })
         return reply.status(201).send({
           data: { id, name: b.name, modePhone: b.modePhone, modeBadge: b.modeBadge, pairingUrl: pairingUrl(token) },
@@ -214,7 +235,7 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
       const parsed = kioskPatchBody.safeParse(request.body)
       if (!parsed.success) return reply.status(400).send(validationError(parsed.error.issues))
       const b = parsed.data
-      if (b.name === undefined && b.modePhone === undefined && b.modeBadge === undefined) {
+      if (b.name === undefined && b.modePhone === undefined && b.modeBadge === undefined && b.geofence === undefined) {
         return reply.status(400).send({ error: 'Aucun champ' })
       }
       try {
@@ -236,7 +257,17 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
             WHERE id = $1`,
           [id, b.name ?? null, modePhone, modeBadge],
         )
-        audit(request, 'attendance.kiosk.updated', 'attendance_kiosk', id, { ...b })
+        if (b.geofence !== undefined) {
+          await pool.query(
+            `UPDATE "${schema}".attendance_kiosks SET geo_lat = $2, geo_lng = $3, geo_radius_m = $4 WHERE id = $1`,
+            [id, b.geofence?.lat ?? null, b.geofence?.lng ?? null, b.geofence?.radiusM ?? null],
+          )
+        }
+        // Les coordonnées de la borne ne vont pas dans la piste d'audit : seul le fait.
+        const { geofence, ...rest } = b
+        audit(request, 'attendance.kiosk.updated', 'attendance_kiosk', id, {
+          ...rest, ...(geofence !== undefined ? { geofence: geofence ? { radiusM: geofence.radiusM } : null } : {}),
+        })
         return reply.send({ data: { id, updated: true } })
       } catch {
         return reply.status(500).send({ error: 'Échec de mise à jour de la borne' })
@@ -473,7 +504,7 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
       }
       const parsed = qrPunchBody.safeParse(request.body)
       if (!parsed.success) return neutral()
-      const { k, t, d } = parsed.data
+      const { k, t, d, geo } = parsed.data
       const kioskId = k.toLowerCase()
       try {
         // Identité EXCLUSIVEMENT tirée du jeton de session (jamais du corps).
@@ -489,8 +520,9 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
         const kq = await pool.query<{
           id: string; name: string; qr_secret_enc: string; mode_phone: boolean
           revoked_at: string | null; legal_entity_id: string | null
+          geo_lat: number | null; geo_lng: number | null; geo_radius_m: number | null
         }>(
-          `SELECT id, name, qr_secret_enc, mode_phone, revoked_at, legal_entity_id
+          `SELECT id, name, qr_secret_enc, mode_phone, revoked_at, legal_entity_id, geo_lat, geo_lng, geo_radius_m
              FROM "${schema}".attendance_kiosks WHERE id = $1 LIMIT 1`,
           [kioskId],
         )
@@ -527,9 +559,34 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
           return reply.status(403).send({ error: 'Cette borne n’est pas celle de votre site.', code: 'wrong_site' })
         }
 
+        // Preuve de présence, si la borne l'exige. Jamais de contrôle par IP ou
+        // réseau : les téléphones sortent en 4G, l'adresse ne dit rien du lieu.
+        let geoContext: Record<string, unknown> = {}
+        if (typeof kiosk.geo_lat === 'number' && typeof kiosk.geo_lng === 'number' && typeof kiosk.geo_radius_m === 'number') {
+          const geoCheck = checkGeofence({ lat: kiosk.geo_lat, lng: kiosk.geo_lng, radiusM: kiosk.geo_radius_m }, geo)
+          if (!geo || !geoCheck.ok) {
+            const reason = geoCheck.ok ? 'missing' : geoCheck.reason
+            audit(request, 'attendance.qr.scan_refused', 'attendance_kiosk', kiosk.id, {
+              reason: `geo_${reason}`, employeeId: employee.id, distanceM: geoCheck.distanceM,
+            })
+            return reply.status(403).send({
+              error: 'Vous devez être sur place pour pointer.',
+              code: reason === 'missing' ? 'geo_required' : 'geo_out_of_range',
+            })
+          }
+          // Position arrondie à 4 décimales (~11 m) et distance : rien de plus.
+          geoContext = {
+            geo: {
+              lat: roundCoord(geo.lat), lng: roundCoord(geo.lng),
+              accuracyM: typeof geo.accuracy === 'number' ? Math.round(geo.accuracy) : null,
+              distanceM: geoCheck.distanceM,
+            },
+          }
+        }
+
         const deviceId = normalizeDeviceId(d)
         const result = await recordAutoPunch(schema, employee.id, {
-          source: 'qr_phone', kioskId: kiosk.id, nowMs, context: { userId: request.user.sub },
+          source: 'qr_phone', kioskId: kiosk.id, nowMs, context: { userId: request.user.sub, ...geoContext },
           deviceHash: deviceId ? sha256Hex(`device|${employee.id}|${deviceId}`) : null,
         })
         if (result.status === 'punched') {

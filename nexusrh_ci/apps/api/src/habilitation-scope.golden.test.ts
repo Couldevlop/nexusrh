@@ -74,7 +74,13 @@ const SCOPED_MODULES = [
 ] as const
 
 /** Fichiers qui touchent employees mais restent volontairement hors périmètre (raison obligatoire). */
-const EXEMPT: Record<string, string> = {}
+const EXEMPT: Record<string, string> = {
+  // Routes de la BORNE (/public/attendance-kiosk) : aucun utilisateur RH, donc
+  // aucun périmètre d'habilitation à appliquer. Le périmètre est celui de la
+  // borne elle-même (sa filiale, `kioskAcceptsEmployee`), fixé à sa création
+  // par un RH dont le périmètre a été vérifié (attendance-qr.routes.ts).
+  'attendance/attendance-kiosk.routes.ts': 'borne sans utilisateur : bornée par la filiale de la borne',
+}
 
 /** Services / dépôts qui lisent employees : mêmes règles, exemptions motivées. */
 const EXEMPT_NON_ROUTES: Record<string, string> = {

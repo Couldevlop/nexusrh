@@ -60,6 +60,11 @@ export function attendanceQrTableStatements(schemaName: string): string[] {
       last_seen_at  timestamptz NOT NULL DEFAULT now(),
       UNIQUE (employee_id, device_hash)
     )`,
+    // Géorepérage facultatif (preuve de présence du mode A) : les trois
+    // colonnes sont NULL ensemble quand il est désactivé.
+    `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS geo_lat double precision`,
+    `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS geo_lng double precision`,
+    `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS geo_radius_m integer`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "${schemaName}_att_badge_hash_uq" ON ${s}.attendance_badges(token_hash)`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "${schemaName}_att_badge_active_uq" ON ${s}.attendance_badges(employee_id) WHERE revoked_at IS NULL`,
   ]

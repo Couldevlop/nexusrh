@@ -15,6 +15,7 @@ interface Employee {
 interface Kiosk {
   id: string; schema: string; name: string; legal_entity_id: string | null; mode_phone: boolean; mode_badge: boolean
   token_hash: string; qr_secret_enc: string; revoked_at: string | null
+  geo_lat?: number | null; geo_lng?: number | null; geo_radius_m?: number | null
 }
 interface Badge { id: string; schema: string; employee_id: string; token_hash: string; revoked_at: string | null }
 interface Punch { id: string; schema: string; employee_id: string; punched_at: Date; direction: string; source: string; raw: string; device_id: string }
@@ -127,8 +128,14 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
       id: p[0] as string, schema: s, name: p[1] as string, legal_entity_id: (p[2] as string | null) ?? null,
       mode_phone: p[3] as boolean, mode_badge: p[4] as boolean, token_hash: p[5] as string,
       qr_secret_enc: p[6] as string, revoked_at: null,
+      geo_lat: (p[8] as number | null) ?? null, geo_lng: (p[9] as number | null) ?? null, geo_radius_m: (p[10] as number | null) ?? null,
     })
     return { rows: [], rowCount: 1 }
+  }
+  if (sql.includes('attendance_kiosks') && sql.includes('SET geo_lat')) {
+    const k = db.kiosks.find((x) => x.schema === s && x.id === p[0])
+    if (k) { k.geo_lat = p[1] as number | null; k.geo_lng = p[2] as number | null; k.geo_radius_m = p[3] as number | null }
+    return { rows: [], rowCount: k ? 1 : 0 }
   }
   if (sql.includes('attendance_kiosks') && sql.includes('SET revoked_at = now()')) {
     const k = db.kiosks.find((x) => x.schema === s && x.id === p[0] && !x.revoked_at && kioskInScope(x, sql))
@@ -673,5 +680,78 @@ describe('Périmètre RH restreint (habilitations par filiale)', () => {
     }
     const mine = await app.inject({ method: 'POST', url: '/attendance/badges/issue', headers: bearer(restricted()), payload: { employeeIds: [EMP_KOFFI] } })
     expect(mine.statusCode).toBe(201)
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Mode A — preuve de présence (géorepérage facultatif de la borne)', () => {
+  // Siège SOTRA (Abidjan, Plateau) — rayon 150 m.
+  const SITE = { lat: 5.3200, lng: -4.0200 }
+  beforeEach(() => { Object.assign(db.kiosks[0]!, { geo_lat: SITE.lat, geo_lng: SITE.lng, geo_radius_m: 150 }) })
+
+  it('position absente : 403 « Vous devez être sur place », rien n’est pointé', async () => {
+    const res = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), { ...currentQr(), d: DEVICE_1 })
+    expect(res.statusCode).toBe(403)
+    expect(res.json()).toMatchObject({ code: 'geo_required', error: 'Vous devez être sur place pour pointer.' })
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('hors du rayon (≈ 1 km) : 403 geo_out_of_range, refus audité avec la distance seule', async () => {
+    const res = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), {
+      ...currentQr(), d: DEVICE_1, geo: { lat: SITE.lat + 0.009, lng: SITE.lng, accuracy: 20 },
+    })
+    expect(res.statusCode).toBe(403)
+    expect(res.json().code).toBe('geo_out_of_range')
+    expect(db.punches).toHaveLength(0)
+    const dump = JSON.stringify(auditMock.mock.calls)
+    expect(dump).toContain('geo_too_far')
+    expect(dump).not.toContain(String(SITE.lat + 0.009))
+  })
+
+  it('précision trop faible (accuracy > 2 × rayon) : refusée même au centre', async () => {
+    const res = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), {
+      ...currentQr(), d: DEVICE_1, geo: { lat: SITE.lat, lng: SITE.lng, accuracy: 301 },
+    })
+    expect(res.statusCode).toBe(403)
+    expect(res.json().code).toBe('geo_out_of_range')
+  })
+
+  it('sur place : pointé, position arrondie à 4 décimales + distance dans raw, rien de plus', async () => {
+    const res = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), {
+      ...currentQr(), d: DEVICE_1, geo: { lat: 5.320_412_34, lng: -4.020_377_7, accuracy: 18.6 },
+    })
+    expect(res.statusCode).toBe(200)
+    const raw = JSON.parse(db.punches[0]!.raw) as { geo: Record<string, number> }
+    expect(raw.geo).toEqual({ lat: 5.3204, lng: -4.0204, accuracyM: 19, distanceM: expect.any(Number) })
+    expect(raw.geo.distanceM).toBeLessThanOrEqual(150)
+    expect(db.punches[0]!.raw).not.toContain('5.32041234')
+  })
+
+  it('borne sans géorepérage : position ni demandée ni stockée (comportement inchangé)', async () => {
+    Object.assign(db.kiosks[0]!, { geo_lat: null, geo_lng: null, geo_radius_m: null })
+    const res = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), {
+      ...currentQr(), d: DEVICE_1, geo: { lat: 48.85, lng: 2.35, accuracy: 10 },
+    })
+    expect(res.statusCode).toBe(200)
+    expect(JSON.parse(db.punches[0]!.raw).geo).toBeUndefined()
+  })
+
+  it('RH : création avec géorepérage (rayon par défaut 150 m), modification puis désactivation', async () => {
+    const admin = bearer(tokenFor('admin', 'admin@sotra.ci'))
+    const created = await app.inject({
+      method: 'POST', url: '/attendance/kiosks', headers: admin,
+      payload: { name: 'Dépôt', modePhone: true, modeBadge: false, geofence: { lat: 5.3, lng: -4.0 } },
+    })
+    expect(created.statusCode).toBe(201)
+    const k = db.kiosks.find((x) => x.name === 'Dépôt')!
+    expect(k).toMatchObject({ geo_lat: 5.3, geo_lng: -4.0, geo_radius_m: 150 })
+    const upd = await app.inject({ method: 'PATCH', url: `/attendance/kiosks/${k.id}`, headers: admin, payload: { geofence: { lat: 5.31, lng: -4.01, radiusM: 300 } } })
+    expect(upd.statusCode).toBe(200)
+    expect(k).toMatchObject({ geo_lat: 5.31, geo_lng: -4.01, geo_radius_m: 300 })
+    const off = await app.inject({ method: 'PATCH', url: `/attendance/kiosks/${k.id}`, headers: admin, payload: { geofence: null } })
+    expect(off.statusCode).toBe(200)
+    expect(k).toMatchObject({ geo_lat: null, geo_lng: null, geo_radius_m: null })
+    const bad = await app.inject({ method: 'PATCH', url: `/attendance/kiosks/${k.id}`, headers: admin, payload: { geofence: { lat: 95, lng: 0 } } })
+    expect(bad.statusCode).toBe(400)
   })
 })
