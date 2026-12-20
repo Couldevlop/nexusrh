@@ -36,6 +36,7 @@ import { decrypt } from '@nexusrhci/shared/crypto'
 import { auditTenant } from '../../utils/audit-log.js'
 import { getTenantBillingLock } from '../../services/billing-lock.service.js'
 import { kioskAcceptsEmployee, qrSvg, recordAutoPunch, resolveKiosk, type ResolvedKiosk } from './attendance-qr.service.js'
+import { decodeJpeg, storePunchPhoto } from './attendance-photo.service.js'
 import {
   consumePresenceCode, normalizePresenceCode, presenceCodeHash, presenceLockRemainingMs, recordPresenceOutcome,
   registerPresenceFailure, resetPresenceFailures,
@@ -52,7 +53,24 @@ const scanBody = z.object({
   code: z.string().min(1).max(200),
   // Identifiant unique du scan, généré par la borne : un rejeu ne double jamais le pointage.
   scanId: z.string().regex(UUID_RE).optional(),
+  // Scan mis en file pendant une coupure réseau : heure de lecture, déjà
+  // corrigée par la borne du décalage avec l'horloge du serveur.
+  scannedAt: z.string().datetime({ offset: true }).optional(),
+  // Photo de contrôle (JPEG base64), si l'option est active sur la borne.
+  photo: z.string().max(200_000).optional(),
 }).strict()
+
+/** Retard maximal accepté pour un scan rejoué après une coupure réseau. */
+const OFFLINE_MAX_AGE_MS = 24 * 3_600_000
+/** Avance tolérée (horloge de la tablette légèrement en avance après correction). */
+const OFFLINE_MAX_SKEW_MS = 2 * 60_000
+
+/** Statut photo à inscrire dans `raw`, et la photo décodée à stocker. */
+function photoPlan(kiosk: ResolvedKiosk, raw: unknown): { status: 'taken' | 'missing' | null; jpeg: Buffer | null } {
+  if (!kiosk.photoEnabled) return { status: null, jpeg: null }
+  const jpeg = decodeJpeg(raw)
+  return { status: jpeg ? 'taken' : 'missing', jpeg }
+}
 
 function kioskToken(request: FastifyRequest): string {
   const v = request.headers[KIOSK_HEADER]
@@ -88,6 +106,7 @@ function auditKiosk(kiosk: ResolvedKiosk, request: FastifyRequest, action: strin
 const presenceBody = z.object({
   code: z.string().min(1).max(40),
   scanId: z.string().regex(UUID_RE).optional(),
+  photo: z.string().max(200_000).optional(),
 }).strict()
 
 /** Réglages de la borne transmis à l'écran (session et signal de vie). */
@@ -172,6 +191,22 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
       // requête en base a lieu dans tous les cas, « malformé », « inconnu »,
       // « révoqué » et « badge d'un autre tenant » (absent de CE schéma) ont
       // le même coût, la même réponse et la même durée plancher.
+      // Scan rejoué après coupure : accepté jusqu'à 24 h de retard, refusé au-delà.
+      let punchAtMs = Date.now()
+      let offline = false
+      if (parsed.success && parsed.data.scannedAt) {
+        const at = Date.parse(parsed.data.scannedAt)
+        if (at > punchAtMs + OFFLINE_MAX_SKEW_MS || at < punchAtMs - OFFLINE_MAX_AGE_MS) {
+          auditKiosk(kiosk, request, 'attendance.kiosk.scan_refused', 'attendance_kiosk', kiosk.kioskId, {
+            reason: at > punchAtMs ? 'offline_in_future' : 'offline_too_old', scannedAt: parsed.data.scannedAt,
+          })
+          return reply.status(422).send({
+            error: 'Pointage hors ligne trop ancien (plus de 24 h) : à saisir par la RH.', code: 'offline_too_old',
+          })
+        }
+        punchAtMs = Math.min(at, punchAtMs)
+        offline = true
+      }
       const code = parsed.success ? normalizeBadgeCode(parsed.data.code) : null
       const probe = code ?? `invalid|${parsed.success ? parsed.data.code : ''}`
       const refused = { error: 'Badge inconnu ou révoqué.', code: 'badge_unknown' }
@@ -199,15 +234,24 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
           await waitForFloor(startedAt)
           return reply.status(403).send({ error: 'Cette borne n’est pas celle de votre site.', code: 'wrong_site' })
         }
+        const photo = photoPlan(kiosk, parsed.success ? parsed.data.photo : undefined)
         const result = await recordAutoPunch(kiosk.schema, row.employee_id, {
-          source: 'qr_badge', kioskId: kiosk.kioskId, nowMs: Date.now(), context: { badgeId: row.id },
+          source: 'qr_badge', kioskId: kiosk.kioskId, nowMs: punchAtMs,
+          context: {
+            badgeId: row.id,
+            ...(offline ? { offline: true, receivedAt: new Date().toISOString() } : {}),
+            ...(photo.status ? { photo: photo.status } : {}),
+          },
           ...(parsed.success && parsed.data.scanId ? { dedupKey: `scan|${parsed.data.scanId.toLowerCase()}` } : {}),
         })
+        if (result.status === 'punched' && photo.jpeg) {
+          await storePunchPhoto(kiosk.schema, { punchId: result.punchId, employeeId: row.employee_id, kioskId: kiosk.kioskId, photo: photo.jpeg })
+        }
         pool.query(`UPDATE "${kiosk.schema}".attendance_badges SET last_used_at = now() WHERE id = $1`, [row.id])
           .catch(() => undefined)
         if (result.status === 'punched') {
           auditKiosk(kiosk, request, 'attendance.kiosk.punched', 'attendance_punch', result.punchId, {
-            employeeId: row.employee_id, direction: result.direction, source: 'qr_badge',
+            employeeId: row.employee_id, direction: result.direction, source: 'qr_badge', offline,
           })
         }
         return reply.send({
@@ -301,12 +345,19 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
           return reply.status(403).send({ error: 'Cette borne n’est pas celle de votre site.', code: 'wrong_site' })
         }
 
+        const photo = photoPlan(kiosk, parsed.success ? parsed.data.photo : undefined)
         const result = await recordAutoPunch(kiosk.schema, consumed.employeeId, {
           source: 'qr_phone', kioskId: kiosk.kioskId, nowMs,
           dedupKey: `presence|${consumed.id}`, expectedDirection: consumed.direction,
-          context: { ...consumed.context, presence: 'kiosk', challengeId: consumed.id },
+          context: {
+            ...consumed.context, presence: 'kiosk', challengeId: consumed.id,
+            ...(photo.status ? { photo: photo.status } : {}),
+          },
           deviceHash: consumed.deviceHash,
         })
+        if (result.status === 'punched' && photo.jpeg) {
+          await storePunchPhoto(kiosk.schema, { punchId: result.punchId, employeeId: consumed.employeeId, kioskId: kiosk.kioskId, photo: photo.jpeg })
+        }
         await recordPresenceOutcome(kiosk.schema, consumed.id, {
           status: result.status, direction: result.direction, at: result.at,
           punchId: result.status === 'punched' ? result.punchId : null,

@@ -33,6 +33,7 @@ import { ensureTenantSchemaHook } from '../../utils/tenant-schema-hook.js'
 import { requestHrScope, legalEntityInHrScope, employeeInHrScope } from '../../utils/hr-scope.js'
 import { kioskAcceptsEmployee, previewAutoDirection, qrSvg, recordAutoPunch } from './attendance-qr.service.js'
 import { createPresenceCode, PRESENCE_QR_PREFIX } from './attendance-presence.service.js'
+import { PHOTO_RETENTION_DAYS } from './attendance-photo.service.js'
 import {
   generateBadgeCode, generateKioskToken, generateQrSecret, normalizeDeviceId, sha256Hex, verifyRotatingToken, waitForFloor,
   checkGeofence, roundCoord, DEFAULT_GEOFENCE_RADIUS_M,
@@ -673,6 +674,41 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
         })
       } catch {
         return reply.status(500).send({ error: 'Échec du pointage' })
+      }
+    },
+  })
+
+  // Photo de contrôle d'un pointage (RH, dans son périmètre). Hors périmètre,
+  // inexistante ou de plus de 30 jours : même 404. Chaque consultation est auditée.
+  fastify.get('/punches/:id/photo', {
+    preHandler: [fastify.authorize(...HR_ROLES)],
+    config: { rateLimit: { max: 120, timeWindow: '1 minute' } },
+    schema: { tags: ['attendance'], summary: 'Photo de contrôle d’un pointage QR (RH)' },
+    handler: async (request, reply) => {
+      const schema = request.user.schemaName
+      const { id } = request.params as { id: string }
+      if (!UUID_RE.test(id)) return reply.status(404).send({ error: 'Photo introuvable' })
+      try {
+        const scope = await requestHrScope(request, 'e')
+        const r = await pool.query<{ photo: Buffer; employee_id: string }>(
+          `SELECT ph.photo, ph.employee_id
+             FROM "${schema}".attendance_punch_photos ph
+             JOIN "${schema}".employees e ON e.id = ph.employee_id
+            WHERE ph.punch_id = $1 AND ph.created_at > now() - make_interval(days => $2) AND ${scope}
+            LIMIT 1`,
+          [id, PHOTO_RETENTION_DAYS],
+        )
+        const row = r.rows[0]
+        if (!row) return reply.status(404).send({ error: 'Photo introuvable' })
+        audit(request, 'attendance.punch.photo_viewed', 'attendance_punch', id, { employeeId: row.employee_id })
+        return reply
+          .header('Content-Type', 'image/jpeg')
+          .header('X-Content-Type-Options', 'nosniff')
+          .header('Cache-Control', 'no-store, private')
+          .header('Content-Disposition', 'inline')
+          .send(row.photo)
+      } catch {
+        return reply.status(500).send({ error: 'Échec de lecture de la photo' })
       }
     },
   })

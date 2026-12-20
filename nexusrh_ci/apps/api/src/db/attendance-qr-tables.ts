@@ -76,6 +76,17 @@ export function attendanceQrTableStatements(schemaName: string): string[] {
     `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS code_locked_until timestamptz`,
     // Supervision : heure du dernier pointage enregistré par la borne.
     `ALTER TABLE ${s}.attendance_kiosks ADD COLUMN IF NOT EXISTS last_punch_at timestamptz`,
+    // Photos de contrôle (option de la borne) : JPEG basse résolution, conservées
+    // 30 jours (purge quotidienne du worker + filtre en lecture). Aucune
+    // reconnaissance faciale, aucune donnée biométrique : une image, pour la RH.
+    `CREATE TABLE IF NOT EXISTS ${s}.attendance_punch_photos (
+      punch_id    uuid PRIMARY KEY,
+      employee_id uuid NOT NULL,
+      kiosk_id    uuid NOT NULL,
+      photo       bytea NOT NULL,
+      created_at  timestamptz NOT NULL DEFAULT now()
+    )`,
+    `CREATE INDEX IF NOT EXISTS "${schemaName}_att_photo_created_idx" ON ${s}.attendance_punch_photos(created_at)`,
     // Codes de présence (mode A) : empreinte HMAC seule, usage unique, 60 s.
     `CREATE TABLE IF NOT EXISTS ${s}.attendance_presence_codes (
       id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),

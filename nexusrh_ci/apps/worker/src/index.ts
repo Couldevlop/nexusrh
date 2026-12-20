@@ -11,6 +11,7 @@ import { processAttendancePollJob } from './jobs/attendance-poll.js'
 import { processAttendanceEvaluateJob } from './jobs/attendance-evaluate.js'
 import { processAttendanceCronJob } from './jobs/attendance-cron.js'
 import { processInterviewSimConsentPurgeJob } from './jobs/interview-sim-consent-purge.js'
+import { processAttendancePhotoPurgeJob } from './jobs/attendance-photo-purge.js'
 import { processRecruitmentRetentionPurgeJob } from './jobs/recruitment-retention-purge.js'
 import { processHabilitationsDailyJob } from './jobs/habilitations-daily.js'
 import { processPasswordExpiryNoticeJob } from './jobs/password-expiry-notice.js'
@@ -128,6 +129,19 @@ async function scheduleAttendanceCron(): Promise<void> {
   logger.info({ pattern }, 'attendance: cron quotidien programmé')
 }
 
+// Badgeuse QR : purge quotidienne des photos de contrôle (30 jours, durée
+// annoncée sur la borne) et des codes de présence (1 jour). 04h00 Abidjan.
+async function scheduleAttendancePhotoPurgeCron(): Promise<void> {
+  const pattern = process.env['ATTENDANCE_PHOTO_PURGE_CRON'] ?? '0 4 * * *'
+  const q = new Queue('attendance-photo-purge', { connection })
+  await q.upsertJobScheduler(
+    'attendance-photo-purge-daily',
+    { pattern, tz: 'Africa/Abidjan' },
+    { name: 'attendance-photo-purge-daily', data: {} },
+  )
+  logger.info({ pattern }, 'attendance-photo-purge: cron quotidien programmé')
+}
+
 // Simulations d'entretien : purge quotidienne des preuves de consentement RGPD
 // (interview_sim_consents) au-delà de la durée de conservation par tenant
 // (par défaut 03h30 Africa/Abidjan — obligatoire, une conservation illimitée
@@ -242,6 +256,7 @@ async function registerSchedulers(): Promise<void> {
   await scheduleLegislationWatchCron()
   await scheduleAttendanceCron()
   await scheduleInterviewSimConsentPurgeCron()
+  await scheduleAttendancePhotoPurgeCron()
   await scheduleRecruitmentRetentionPurgeCron()
   await scheduleHabilitationsDailyCron()
   await schedulePasswordExpiryCron()
@@ -280,6 +295,7 @@ async function start(): Promise<void> {
   workers.push(createWorker('attendance-evaluate', processAttendanceEvaluateJob as JobHandler))
   workers.push(createWorker('attendance-cron', processAttendanceCronJob as JobHandler))
   workers.push(createWorker('interview-sim-consent-purge', processInterviewSimConsentPurgeJob as JobHandler))
+  workers.push(createWorker('attendance-photo-purge', processAttendancePhotoPurgeJob as JobHandler))
   workers.push(createWorker('recruitment-retention-purge', processRecruitmentRetentionPurgeJob as JobHandler))
   workers.push(createWorker('habilitations-daily', processHabilitationsDailyJob as JobHandler))
   workers.push(createWorker('password-expiry-notice', processPasswordExpiryNoticeJob as JobHandler))
@@ -294,7 +310,7 @@ async function start(): Promise<void> {
       queues: [
         'email', 'payroll-ci', 'cnps-declaration', 'ai-scoring-ci',
         'legal-watch', 'legislation-watch', 'attendance-poll', 'attendance-evaluate',
-        'attendance-cron', 'interview-sim-consent-purge', 'recruitment-retention-purge', 'habilitations-daily',
+        'attendance-cron', 'interview-sim-consent-purge', 'attendance-photo-purge', 'recruitment-retention-purge', 'habilitations-daily',
         'platform-report', 'billing-daily',
       ],
     },

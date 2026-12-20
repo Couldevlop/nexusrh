@@ -1088,7 +1088,11 @@ export async function attendanceRoutes(fastify: FastifyInstance) {
       // device_status : badgeuse QR (mode A) — « unusual » = pointage depuis un
       // autre appareil que celui de référence du salarié (signalé, non bloquant).
       let sql = `SELECT p.id, p.employee_id, p.raw_employee_ref, p.device_id, p.punched_at,
-                        p.direction, p.source, p.created_at, (p.raw->>'deviceStatus') AS device_status
+                        p.direction, p.source, p.created_at, (p.raw->>'deviceStatus') AS device_status,
+                        -- Badgeuse QR : photo de contrôle (« taken » / « missing »), scan
+                        -- rejoué après coupure réseau, validation par la borne.
+                        (p.raw->>'photo') AS photo_status, ((p.raw->>'offline') = 'true') AS offline,
+                        (p.raw->>'presence') AS presence
                    FROM "${schema}".attendance_punches p
                    LEFT JOIN "${schema}".employees e ON e.id = p.employee_id
                   WHERE ${await requestHrScope(request, 'e')}`

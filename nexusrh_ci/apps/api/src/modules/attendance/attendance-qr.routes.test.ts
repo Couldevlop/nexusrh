@@ -27,6 +27,7 @@ interface PresenceCode {
 }
 interface Badge { id: string; schema: string; employee_id: string; token_hash: string; revoked_at: string | null }
 interface Punch { id: string; schema: string; employee_id: string; punched_at: Date; direction: string; source: string; raw: string; device_id: string; dedup_key?: string }
+interface Photo { schema: string; punch_id: string; employee_id: string; kiosk_id: string; photo: Buffer; created_at: Date }
 interface Warning { schema: string; employee_id: string; tier: string; snapshot: string }
 interface Device { schema: string; employee_id: string; device_hash: string; is_reference: boolean }
 
@@ -39,6 +40,7 @@ const db = vi.hoisted(() => ({
   devices: [] as Device[],
   warnings: [] as Warning[],
   codes: [] as PresenceCode[],
+  photos: [] as Photo[],
   maxShiftHours: null as number | null,
   seq: 0,
 }))
@@ -133,6 +135,27 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
   }
   if (sql.includes('.legal_entities WHERE id')) {
     return { rows: [LE_ABJ_ID, LE_BKE_ID].includes(p[0] as string) ? [{ '?column?': 1 }] : [] }
+  }
+  // ── photos de contrôle
+  if (sql.includes('attendance_punch_photos')) {
+    if (sql.includes('INSERT INTO')) {
+      if (!db.photos.some((x) => x.schema === s && x.punch_id === p[0])) {
+        db.photos.push({ schema: s, punch_id: p[0] as string, employee_id: p[1] as string, kiosk_id: p[2] as string, photo: p[3] as Buffer, created_at: new Date() })
+      }
+      return { rows: [] }
+    }
+    if (sql.startsWith('DELETE')) {
+      const limit = Date.now() - (p[0] as number) * 86_400_000
+      db.photos = db.photos.filter((x) => !(x.schema === s && x.created_at.getTime() < limit))
+      return { rows: [] }
+    }
+    const limit = Date.now() - (p[1] as number) * 86_400_000
+    return {
+      rows: db.photos.filter((x) => {
+        const e = db.employees.find((y) => y.id === x.employee_id)
+        return x.schema === s && x.punch_id === p[0] && x.created_at.getTime() > limit && !!e && inScope(e.legal_entity_id, sql)
+      }).map((x) => ({ photo: x.photo, employee_id: x.employee_id })),
+    }
   }
   // ── codes de présence
   if (sql.includes('attendance_presence_codes')) {
@@ -360,6 +383,7 @@ function seed(): void {
   db.devices = []
   db.warnings = []
   db.codes = []
+  db.photos = []
   db.maxShiftHours = null
 }
 
@@ -1067,3 +1091,120 @@ describe('Mode A — preuve de présence validée PAR LA BORNE (défaut)', () =>
     expect(d.kiosk).toMatchObject({ presenceCheck: true, photoEnabled: false })
   })
 })
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Coupure réseau — scans rejoués (mode B)', () => {
+  const H = 3_600_000
+  async function badge(): Promise<string> {
+    const code = generateBadgeCode()
+    db.badges.push({ id: 'b-awa', schema: SOTRA, employee_id: EMP_AWA, token_hash: sha256Hex(code), revoked_at: null })
+    return code
+  }
+  const scanWith = (payload: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url: '/public/attendance-kiosk/scan', headers: { 'x-kiosk-token': kioskToken }, payload })
+
+  it('scan lu 3 h plus tôt : pointé À SON HEURE, marqué « hors ligne »', async () => {
+    const code = await badge()
+    const at = new Date(Date.now() - 3 * H)
+    const res = await scanWith({ code, scanId: '5c1f0000-0000-4000-8000-000000000001', scannedAt: at.toISOString() })
+    expect(res.statusCode).toBe(200)
+    expect(db.punches[0]!.punched_at.getTime()).toBe(at.getTime())
+    expect(JSON.parse(db.punches[0]!.raw)).toMatchObject({ offline: true })
+  })
+
+  it('plus de 24 h de retard : refusé (422), rien n’est écrit, refus audité', async () => {
+    const code = await badge()
+    const res = await scanWith({ code, scannedAt: new Date(Date.now() - 25 * H).toISOString() })
+    expect(res.statusCode).toBe(422)
+    expect(res.json().code).toBe('offline_too_old')
+    expect(db.punches).toHaveLength(0)
+    expect(JSON.stringify(auditMock.mock.calls)).toContain('offline_too_old')
+  })
+
+  it('heure de lecture dans le futur (horloge déréglée) : refusée', async () => {
+    const code = await badge()
+    expect((await scanWith({ code, scannedAt: new Date(Date.now() + 10 * 60_000).toISOString() })).statusCode).toBe(422)
+    expect(db.punches).toHaveLength(0)
+  })
+
+  it('file rejouée deux fois (même scanId) : un seul pointage', async () => {
+    const code = await badge()
+    const body = { code, scanId: '5c1f0000-0000-4000-8000-000000000002', scannedAt: new Date(Date.now() - H).toISOString() }
+    await scanWith(body)
+    const again = await scanWith(body)
+    expect(again.json().data.status).toBe('duplicate')
+    expect(db.punches).toHaveLength(1)
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Photo de contrôle (option de la borne, désactivée par défaut)', () => {
+  // JPEG minimal : signature SOI + marqueur, puis données.
+  const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 7)]).toString('base64')
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]).toString('base64')
+  async function badge(): Promise<string> {
+    const code = generateBadgeCode()
+    db.badges.push({ id: 'b-awa', schema: SOTRA, employee_id: EMP_AWA, token_hash: sha256Hex(code), revoked_at: null })
+    return code
+  }
+  const scanWith = (payload: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url: '/public/attendance-kiosk/scan', headers: { 'x-kiosk-token': kioskToken }, payload })
+  const viewPhoto = (punchId: string, token: string) =>
+    app.inject({ method: 'GET', url: `/attendance/punches/${punchId}/photo`, headers: bearer(token) })
+
+  it('option désactivée : aucune photo stockée, même si la borne en envoie une', async () => {
+    const code = await badge()
+    await scanWith({ code, photo: JPEG })
+    expect(db.photos).toHaveLength(0)
+    expect(JSON.parse(db.punches[0]!.raw).photo).toBeUndefined()
+  })
+
+  it('option active : photo stockée, visible par la RH (image/jpeg, nosniff, no-store), consultation auditée', async () => {
+    db.kiosks[0]!.photo_enabled = true
+    const code = await badge()
+    await scanWith({ code, photo: JPEG })
+    expect(JSON.parse(db.punches[0]!.raw).photo).toBe('taken')
+    expect(db.photos).toHaveLength(1)
+    const res = await viewPhoto(db.punches[0]!.id, tokenFor('hr_manager', 'rh@sotra.ci'))
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-type']).toBe('image/jpeg')
+    expect(res.headers['x-content-type-options']).toBe('nosniff')
+    expect(String(res.headers['cache-control'])).toContain('no-store')
+    expect(res.rawPayload.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]))
+    expect(JSON.stringify(auditMock.mock.calls)).toContain('attendance.punch.photo_viewed')
+  })
+
+  it('caméra indisponible ou fichier non JPEG : pointage accepté, marqué « sans photo »', async () => {
+    db.kiosks[0]!.photo_enabled = true
+    const code = await badge()
+    await scanWith({ code })
+    expect(JSON.parse(db.punches[0]!.raw).photo).toBe('missing')
+    db.punches = []
+    await scanWith({ code, photo: PNG, scanId: '5c1f0000-0000-4000-8000-0000000000aa' })
+    expect(db.photos).toHaveLength(0)
+  })
+
+  it('RH hors périmètre, salarié, ou photo de plus de 30 jours : 404', async () => {
+    db.kiosks[0]!.photo_enabled = true
+    const code = await badge()
+    await scanWith({ code, photo: JPEG })
+    const punchId = db.punches[0]!.id
+    scopeMock.mockImplementation(async (_r: unknown, alias: string) => `${alias}.legal_entity_id = '${LE_BKE}'`)
+    expect((await viewPhoto(punchId, tokenFor('hr_manager', 'raf.bouake@sotra.ci'))).statusCode).toBe(404)
+    scopeMock.mockImplementation(async () => 'TRUE')
+    expect((await viewPhoto(punchId, tokenFor('employee', 'awa@sotra.ci'))).statusCode).toBe(403)
+    db.photos[0]!.created_at = new Date(Date.now() - 31 * 86_400_000)
+    expect((await viewPhoto(punchId, tokenFor('hr_manager', 'rh@sotra.ci'))).statusCode).toBe(404)
+  })
+
+  it('mode A validé par la borne : la photo accompagne la validation', async () => {
+    Object.assign(db.kiosks[0]!, { presence_check: true, photo_enabled: true })
+    const issued = await phonePunch(tokenFor('employee', 'awa@sotra.ci'), { ...currentQr(), d: DEVICE_1 })
+    const { code } = issued.json().data as { code: string }
+    const res = await app.inject({ method: 'POST', url: '/public/attendance-kiosk/presence', headers: { 'x-kiosk-token': kioskToken }, payload: { code, photo: JPEG } })
+    expect(res.statusCode).toBe(200)
+    expect(db.photos).toHaveLength(1)
+    expect(JSON.parse(db.punches[0]!.raw).photo).toBe('taken')
+  })
+})
+
