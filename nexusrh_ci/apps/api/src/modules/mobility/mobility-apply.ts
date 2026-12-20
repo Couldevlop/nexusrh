@@ -59,7 +59,7 @@ export function planMobility(
 
 export type MobilityApplyResult =
   | { ok: true; plan: MobilityPlan; previous: MobilityCurrent }
-  | { ok: false; status: 400 | 404 | 409 | 422; code: string; error: string }
+  | { ok: false; status: 400 | 403 | 404 | 409 | 422; code: string; error: string }
 
 interface RequestRow {
   employee_id: string
@@ -71,6 +71,7 @@ interface RequestRow {
   job_title: string | null
   department_id: string | null
   manager_id: string | null
+  user_id: string | null
 }
 
 /**
@@ -84,12 +85,14 @@ export async function approveMobility(
   requestId: string,
   actorId: string,
   scopeSql: string,
+  /** Fiche salarié de l'approbateur (jeton), si elle est connue. */
+  actorEmployeeId: string | null = null,
 ): Promise<MobilityApplyResult> {
   const r = await pool.query<RequestRow>(
     `SELECT mobility_requests.employee_id, mobility_requests.status,
             mobility_requests.target_department_id, mobility_requests.target_manager_id,
             jp.title AS jp_title, jp.department_id AS jp_department_id,
-            e.job_title, e.department_id, e.manager_id
+            e.job_title, e.department_id, e.manager_id, e.user_id
        FROM "${schema}".mobility_requests
        JOIN "${schema}".employees e ON e.id = mobility_requests.employee_id
        LEFT JOIN "${schema}".job_profiles jp ON jp.id = mobility_requests.target_job_profile_id
@@ -98,6 +101,10 @@ export async function approveMobility(
   )
   const row = r.rows[0]
   if (!row) return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Passerelle introuvable' }
+  // Personne n'approuve sa propre mobilité (poste, service et responsable changeraient par soi-même).
+  if (row.user_id === actorId || (actorEmployeeId !== null && row.employee_id === actorEmployeeId)) {
+    return { ok: false, status: 403, code: 'SELF_APPROVAL', error: 'Vous ne pouvez pas approuver votre propre mobilité : une autre personne de la DRH doit décider.' }
+  }
   if (!row.jp_title) {
     return { ok: false, status: 409, code: 'JOB_PROFILE_MISSING', error: 'La fiche de poste visée n\'existe plus : impossible d\'appliquer la mobilité.' }
   }

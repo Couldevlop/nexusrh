@@ -68,7 +68,7 @@ function fakePool(opts: { row?: Record<string, unknown> | null; depts?: Array<{ 
 const baseRow = {
   employee_id: EMP, status: 'in_review', target_department_id: null, target_manager_id: null,
   jp_title: 'Mécanicien', jp_department_id: 'dMaint',
-  job_title: 'Agent de quai', department_id: 'dExploit', manager_id: 'mChefDepot',
+  job_title: 'Agent de quai', department_id: 'dExploit', manager_id: 'mChefDepot', user_id: null,
 }
 
 beforeEach(() => {
@@ -125,6 +125,17 @@ describe('approveMobility — transaction', () => {
     expect(await approveMobility(pool, 'tenant_sotra', 'm1', 'drh', 'true')).toMatchObject({ ok: false, status: 409, code: 'ALREADY_DECIDED' })
     expect(clientCalls).toContain('ROLLBACK')
     expect(clientCalls.some((s) => /UPDATE .*employees/.test(s))).toBe(false)
+  })
+
+  it('auto-approbation (compte rattaché à la fiche) : refus 403, rien n’est écrit', async () => {
+    const { pool, connect } = fakePool({ row: { ...baseRow, user_id: 'drh' }, depts: [{ id: 'dMaint', manager_id: 'mChefAtelier' }] })
+    expect(await approveMobility(pool, 'tenant_sotra', 'm1', 'drh', 'true')).toMatchObject({ ok: false, status: 403, code: 'SELF_APPROVAL' })
+    expect(connect).not.toHaveBeenCalled()
+  })
+
+  it('auto-approbation (fiche du jeton) : refus 403', async () => {
+    const { pool } = fakePool({ row: baseRow, depts: [{ id: 'dMaint', manager_id: 'mChefAtelier' }] })
+    expect(await approveMobility(pool, 'tenant_sotra', 'm1', 'drh', 'true', EMP)).toMatchObject({ ok: false, status: 403, code: 'SELF_APPROVAL' })
   })
 
   it('passerelle hors périmètre : 404', async () => {

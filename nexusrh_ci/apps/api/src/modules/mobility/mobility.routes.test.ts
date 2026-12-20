@@ -117,7 +117,7 @@ describe('passerelles + workflow (décision réservée DRH)', () => {
       payload: { status: 'approved' },
     })
     expect(res.statusCode).toBe(200)
-    expect(approveMock).toHaveBeenCalledWith(expect.anything(), expect.any(String), 'm1', expect.any(String), expect.any(String))
+    expect(approveMock).toHaveBeenCalledWith(expect.anything(), expect.any(String), 'm1', expect.any(String), expect.any(String), null)
     expect(res.json().applied).toEqual({ jobTitle: 'Chef de quai', departmentId: 'd2', managerId: 'mgr2' })
   })
   it('approbation refusée par la hiérarchie : le refus remonte, statut inchangé', async () => {

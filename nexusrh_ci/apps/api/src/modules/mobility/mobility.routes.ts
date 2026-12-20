@@ -257,7 +257,7 @@ const mobilityRoutes: FastifyPluginAsync = async (fastify) => {
             `UPDATE "${schema}".mobility_requests SET ${sets.join(', ')}, updated_at = now()
               WHERE id = $${i} AND status = 'in_review' AND ${scope}`, [...params, id])
         }
-        const applied = await approveMobility(rawPool, schema, id, request.user.sub, scope)
+        const applied = await approveMobility(rawPool, schema, id, request.user.sub, scope, request.user.employeeId ?? null)
         if (!applied.ok) return reply.status(applied.status).send({ error: applied.error, code: applied.code })
         audit(schema, request.user.sub, 'mobility.approved_applied', 'mobility_request', id,
           { previous: applied.previous, next: applied.plan }, request.ip ?? null)
