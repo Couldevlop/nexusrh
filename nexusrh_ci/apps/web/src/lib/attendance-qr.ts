@@ -66,22 +66,42 @@ export function deviceId(): string | null {
 }
 
 const POINTER_PATH_RE = /^\/pointer\?[A-Za-z0-9=&%._~-]{1,300}$/
+/** Au-delà, l'adresse mémorisée est oubliée : elle ne détourne pas une connexion ultérieure. */
+const POST_LOGIN_TTL_MS = 2 * 60_000
 
 /** Mémorise la page /pointer à rouvrir après la connexion. */
-export function rememberPostLogin(path: string): void {
+export function rememberPostLogin(path: string, nowMs: number = Date.now()): void {
   if (!POINTER_PATH_RE.test(path)) return
-  try { sessionStorage.setItem(POST_LOGIN_KEY, path) } catch { /* stockage indisponible */ }
+  try { sessionStorage.setItem(POST_LOGIN_KEY, JSON.stringify({ path, at: nowMs })) } catch { /* stockage indisponible */ }
 }
 
-/** Restitue (une fois) la page /pointer mémorisée, ou `null`. */
-export function consumePostLogin(): string | null {
+/** Restitue (une fois) la page /pointer mémorisée il y a moins de 2 minutes, ou `null`. */
+export function consumePostLogin(nowMs: number = Date.now()): string | null {
   try {
-    const v = sessionStorage.getItem(POST_LOGIN_KEY)
+    const raw = sessionStorage.getItem(POST_LOGIN_KEY)
     sessionStorage.removeItem(POST_LOGIN_KEY)
-    return v && POINTER_PATH_RE.test(v) ? v : null
+    if (!raw) return null
+    const v = JSON.parse(raw) as { path?: unknown; at?: unknown }
+    if (typeof v.path !== 'string' || typeof v.at !== 'number') return null
+    if (nowMs - v.at > POST_LOGIN_TTL_MS || nowMs < v.at) return null
+    return POINTER_PATH_RE.test(v.path) ? v.path : null
   } catch {
     return null
   }
+}
+
+/** Pages d'accueil ordinaires : seules celles-ci cèdent la place à /pointer. */
+const LANDING_PAGES = new Set(['/', '/dashboard', '/mon-espace'])
+
+/**
+ * Destination après connexion. Une page IMPOSÉE par le serveur (changement
+ * de mot de passe, enrôlement MFA, portail plateforme ou cabinet) l'emporte
+ * toujours et l'adresse /pointer mémorisée est oubliée.
+ */
+export function postLoginTarget(serverTarget: string | null | undefined): string {
+  const target = serverTarget ?? '/'
+  const pointer = consumePostLogin()
+  return pointer && LANDING_PAGES.has(target) ? pointer : target
 }
 
 /** 'HH:MM' en heure d'Abidjan (UTC, convention du module). */
