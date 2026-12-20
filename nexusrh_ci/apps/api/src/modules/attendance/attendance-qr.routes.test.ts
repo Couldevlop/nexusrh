@@ -42,6 +42,7 @@ const db = vi.hoisted(() => ({
   devices: [] as Device[],
   warnings: [] as Warning[],
   codes: [] as PresenceCode[],
+  configId: null as string | null,
   photos: [] as Photo[],
   outages: [] as Outage[],
   rejections: [] as Rejection[],
@@ -387,6 +388,9 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
       .sort((a, b) => b.punched_at.getTime() - a.punched_at.getTime())[0]
     return { rows: last ? [{ punched_at: last.punched_at, direction: last.direction }] : [] }
   }
+  if (sql.includes('attendance_config') && sql.includes('SELECT id')) return { rows: db.configId ? [{ id: db.configId }] : [] }
+  if (sql.includes('attendance_config') && sql.includes('SET qr_max_shift_hours')) { db.maxShiftHours = p[0] as number; return { rows: [] } }
+  if (sql.includes('INSERT INTO') && sql.includes('attendance_config')) { db.maxShiftHours = p[0] as number; db.configId = 'cfg-1'; return { rows: [] } }
   if (sql.includes('qr_max_shift_hours')) return { rows: [{ qr_max_shift_hours: db.maxShiftHours }] }
   if (sql.includes('INSERT INTO') && sql.includes('attendance_warnings')) {
     const [emp, tier, , , snapshot, entryAt] = p as [string, string, string, string, string, string]
@@ -462,6 +466,7 @@ function seed(): void {
   db.devices = []
   db.warnings = []
   db.codes = []
+  db.configId = null
   db.photos = []
   db.outages = []
   db.rejections = []
@@ -1546,6 +1551,26 @@ describe('Concurrence — verrou par salarié', () => {
     const statuses = [a.json().data.status, b.json().data.status].sort()
     expect(statuses).toEqual(['duplicate', 'punched'])
     expect(db.punches.filter((x) => x.direction === 'in')).toHaveLength(1)
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Réglage du seuil « sortie manquante »', () => {
+  const put = (role: string, maxShiftHours: unknown) => app.inject({
+    method: 'PUT', url: '/attendance/qr/settings', headers: bearer(tokenFor(role, `${role}@sotra.ci`)), payload: { maxShiftHours },
+  })
+  it('lecture : 16 h par défaut', async () => {
+    const res = await app.inject({ method: 'GET', url: '/attendance/qr/settings', headers: bearer(tokenFor('hr_officer', 'o@sotra.ci')) })
+    expect(res.json().data).toEqual({ maxShiftHours: 16 })
+  })
+  it('admin / hr_manager le règlent (4 à 24 h), audité ; hors bornes refusé ; hr_officer refusé', async () => {
+    expect((await put('hr_manager', 12)).statusCode).toBe(200)
+    expect(db.maxShiftHours).toBe(12)
+    expect(JSON.stringify(auditMock.mock.calls)).toContain('attendance.qr.settings_updated')
+    expect((await put('admin', 2)).statusCode).toBe(400)
+    expect((await put('admin', 30)).statusCode).toBe(400)
+    expect((await put('hr_officer', 10)).statusCode).toBe(403)
+    expect(db.maxShiftHours).toBe(12)
   })
 })
 

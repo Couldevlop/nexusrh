@@ -37,7 +37,7 @@ import { PHOTO_RETENTION_DAYS } from './attendance-photo.service.js'
 import { recomputeAttendanceDays } from './attendance.routes.js'
 import {
   generateBadgeCode, generateKioskToken, generateQrSecret, normalizeDeviceId, sha256Hex, verifyRotatingToken, waitForFloor,
-  checkGeofence, roundCoord, DEFAULT_GEOFENCE_RADIUS_M,
+  checkGeofence, roundCoord, DEFAULT_GEOFENCE_RADIUS_M, clampMaxShiftHours,
 } from './attendance-qr.tokens.js'
 
 const HR_ROLES = ['admin', 'hr_manager', 'hr_officer'] as const
@@ -710,6 +710,52 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
           .send(row.photo)
       } catch {
         return reply.status(500).send({ error: 'Échec de lecture de la photo' })
+      }
+    },
+  })
+
+  // ── Réglage du tenant : seuil « sortie manquante » (4 à 24 h, défaut 16) ──
+  fastify.get('/qr/settings', {
+    preHandler: [fastify.authorize(...HR_ROLES)],
+    schema: { tags: ['attendance'], summary: 'Réglages de la badgeuse QR du tenant' },
+    handler: async (request, reply) => {
+      try {
+        const r = await pool.query<{ qr_max_shift_hours: number | null }>(
+          `SELECT qr_max_shift_hours FROM "${request.user.schemaName}".attendance_config ORDER BY updated_at DESC LIMIT 1`,
+        )
+        return { data: { maxShiftHours: clampMaxShiftHours(r.rows[0]?.qr_max_shift_hours) } }
+      } catch {
+        return reply.status(500).send({ error: 'Échec de lecture des réglages' })
+      }
+    },
+  })
+
+  fastify.put('/qr/settings', {
+    preHandler: [fastify.authorize('admin', 'hr_manager')],
+    schema: { tags: ['attendance'], summary: 'Modifier le seuil « sortie manquante » de la badgeuse QR' },
+    handler: async (request, reply) => {
+      const schema = request.user.schemaName
+      const parsed = z.object({ maxShiftHours: z.number().int().min(4).max(24) }).strict().safeParse(request.body)
+      if (!parsed.success) return reply.status(400).send({ error: 'Seuil invalide (4 à 24 heures)' })
+      try {
+        const existing = await pool.query<{ id: string }>(
+          `SELECT id FROM "${schema}".attendance_config ORDER BY updated_at DESC LIMIT 1`,
+        )
+        const id = existing.rows[0]?.id
+        if (id) {
+          await pool.query(
+            `UPDATE "${schema}".attendance_config SET qr_max_shift_hours = $1, updated_at = now() WHERE id = $2`,
+            [parsed.data.maxShiftHours, id],
+          )
+        } else {
+          await pool.query(
+            `INSERT INTO "${schema}".attendance_config (qr_max_shift_hours) VALUES ($1)`, [parsed.data.maxShiftHours],
+          )
+        }
+        audit(request, 'attendance.qr.settings_updated', 'attendance_config', id ?? null, { maxShiftHours: parsed.data.maxShiftHours })
+        return { data: { maxShiftHours: parsed.data.maxShiftHours } }
+      } catch {
+        return reply.status(500).send({ error: 'Échec de mise à jour des réglages' })
       }
     },
   })

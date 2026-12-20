@@ -198,6 +198,21 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
     onError: (e) => onFlash(false, errorMessage(e, t('offlineReview.error'))),
   })
 
+  // ── Seuil « sortie manquante » du tenant ────────────────────────────────
+  const settingsQ = useQuery({
+    queryKey: ['attendance', 'qr-settings'],
+    queryFn: async () => (await api.get('/attendance/qr/settings')).data.data as { maxShiftHours: number },
+  })
+  const [shiftDraft, setShiftDraft] = useState<string | null>(null)
+  const shiftValue = shiftDraft ?? (settingsQ.data ? String(settingsQ.data.maxShiftHours) : '')
+  const shiftNum = Number(shiftValue)
+  const shiftValid = Number.isInteger(shiftNum) && shiftNum >= 4 && shiftNum <= 24
+  const settingsMut = useMutation({
+    mutationFn: async (maxShiftHours: number) => api.put('/attendance/qr/settings', { maxShiftHours }),
+    onSuccess: () => { setShiftDraft(null); onFlash(true, t('kiosks.shift.saved')); void qc.invalidateQueries({ queryKey: ['attendance', 'qr-settings'] }) },
+    onError: (e) => onFlash(false, errorMessage(e, t('kiosks.errors.update'))),
+  })
+
   const geoMut = useMutation({
     mutationFn: async (p: { id: string; geofence: { lat: number; lng: number; radiusM: number } | null }) =>
       api.patch(`/attendance/kiosks/${p.id}`, { geofence: p.geofence }),
@@ -460,6 +475,25 @@ export default function AttendanceKiosksTab({ onFlash }: { onFlash: (ok: boolean
           </div>
         )}
       </section>
+
+      {/* ── Seuil « sortie manquante » ── */}
+      {settingsQ.data && (
+        <section className="flex flex-wrap items-end gap-3 rounded-xl border border-border p-4" data-testid="shift-settings">
+          <label className="text-sm">
+            <span className="mb-1 block text-muted-foreground">{t('kiosks.shift.label')}</span>
+            <input type="number" min={4} max={24} value={shiftValue} disabled={!canReview}
+              onChange={(e) => setShiftDraft(e.target.value)} className={`${FIELD} w-24`} />
+          </label>
+          {canReview && (
+            <button type="button" disabled={!shiftValid || shiftDraft === null || settingsMut.isPending}
+              onClick={() => settingsMut.mutate(shiftNum)}
+              className="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50">
+              {t('kiosks.shift.save')}
+            </button>
+          )}
+          <p className="basis-full text-xs text-muted-foreground">{t('kiosks.shift.help')}</p>
+        </section>
+      )}
 
       {/* ── Pointages hors ligne à valider ── */}
       <section className="space-y-3" data-testid="offline-review">

@@ -226,3 +226,23 @@ describe('AttendanceKiosksTab — fiabilité', () => {
     expect(screen.queryByText('offlineReview.validate')).toBeNull()
   })
 })
+
+describe('AttendanceKiosksTab — seuil « sortie manquante »', () => {
+  it('lu puis modifié par un hr_manager (PUT 4 à 24 h)', async () => {
+    useAuthStore.setState({ user: { role: 'hr_manager' } as AuthUser })
+    getMock.mockImplementation((url: string) => url === '/attendance/qr/settings'
+      ? Promise.resolve({ data: { data: { maxShiftHours: 16 } } })
+      : Promise.resolve({ data: { data: [] } }))
+    patchMock.mockReset()
+    const putMock = vi.fn().mockResolvedValue({ data: { data: { maxShiftHours: 12 } } })
+    const { api } = await import('@/lib/api')
+    ;(api as unknown as { put: typeof putMock }).put = putMock
+    wrap(<AttendanceKiosksTab onFlash={vi.fn()} />)
+    const input = await screen.findByLabelText('kiosks.shift.label') as HTMLInputElement
+    expect(input.value).toBe('16')
+    fireEvent.change(input, { target: { value: '12' } })
+    fireEvent.click(screen.getByText('kiosks.shift.save'))
+    await waitFor(() => expect(putMock).toHaveBeenCalledWith('/attendance/qr/settings', { maxShiftHours: 12 }))
+  })
+})
+

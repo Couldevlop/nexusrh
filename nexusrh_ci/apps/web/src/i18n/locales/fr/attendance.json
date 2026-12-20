@@ -497,6 +497,12 @@
       "offlineSince": "Hors ligne depuis {{date}}",
       "lastPunch": "Dernier pointage : {{date}}",
       "none": "aucun"
+    },
+    "shift": {
+      "label": "Seuil « sortie manquante » (heures)",
+      "save": "Enregistrer",
+      "saved": "Seuil enregistré",
+      "help": "Une entrée suivie d’une nouvelle entrée plus de N heures après est signalée « sortie manquante » (4 à 24 h, 16 h par défaut)."
     }
   },
   "badges": {

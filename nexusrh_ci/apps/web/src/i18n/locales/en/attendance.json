@@ -497,6 +497,12 @@
       "offlineSince": "Offline since {{date}}",
       "lastPunch": "Last clock-in: {{date}}",
       "none": "none"
+    },
+    "shift": {
+      "label": "“Missing clock-out” threshold (hours)",
+      "save": "Save",
+      "saved": "Threshold saved",
+      "help": "An entry followed by another entry more than N hours later is flagged “missing clock-out” (4 to 24 h, default 16 h)."
     }
   },
   "badges": {
