@@ -14,8 +14,9 @@
  *
  * Fiabilité : signal de vie chaque minute (heure du serveur, réglages), file
  * des badges lus pendant une coupure, rejouée au retour ; reprise automatique
- * après une panne ; écran maintenu allumé ; jamais de plantage si la caméra
- * est refusée. Retour grand et lisible, puis retour à l'accueil.
+ * après une panne ; démarrage sans internet (service worker `/borne-sw.js` et
+ * dernière session connue) ; écran maintenu allumé ; jamais de plantage si la
+ * caméra est refusée. Retour grand et lisible, puis retour à l'accueil.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -25,8 +26,9 @@ import {
   readKioskToken, storeKioskToken, svgDataUrl,
 } from '@/lib/attendance-qr'
 import {
-  capturePhoto, classifyError, clockOffset, enqueueScan, keepScreenOn, newScanId, presenceCodeOf, readQueue,
-  recordRefused, refusedCount, removeQueued,
+  capturePhoto, classifyError, clearSnapshot, clockOffset, droppedCount, enqueueScan, keepScreenOn, newScanId,
+  presenceCodeOf, purgeExpired, readQueue, readSnapshot, recordRefused, refusedCount, registerKioskWorker,
+  removeQueued, saveSnapshot,
 } from '@/lib/kiosk-runtime'
 
 interface KioskSettings { id: string; name: string; modePhone: boolean; modeBadge: boolean; presenceCheck: boolean; photoEnabled: boolean }
@@ -42,7 +44,7 @@ type Feedback =
   | { kind: 'in' | 'out'; name: string; time: string }
   | { kind: 'duplicate'; name: string; time: string }
   | { kind: 'queued'; time: string }
-  | { kind: 'unknown' | 'wrongSite' | 'error' | 'locked' | 'codeInvalid' | 'codeStale' | 'tooManyAttempts' }
+  | { kind: 'unknown' | 'wrongSite' | 'error' | 'locked' | 'notSaved' | 'codeInvalid' | 'codeStale' | 'tooManyAttempts' }
 
 interface PunchData { status: 'punched' | 'duplicate'; direction: string; at: string; displayName: string }
 
@@ -71,6 +73,7 @@ export default function KioskPage() {
   const [online, setOnline] = useState(true)
   const [pending, setPending] = useState(() => readQueue().length)
   const [refused, setRefused] = useState(() => refusedCount())
+  const [dropped, setDropped] = useState(() => droppedCount())
   const [qr, setQr] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [code, setCode] = useState('')
@@ -84,6 +87,8 @@ export default function KioskPage() {
   const busyRef = useRef(false)
   const flushingRef = useRef(false)
   const offsetRef = useRef(0)
+  /** Vrai dès qu'une réponse du serveur a recalé l'horloge depuis l'ouverture de la page. */
+  const clockSyncedRef = useRef(false)
   const lastCodeRef = useRef<{ code: string; at: number } | null>(null)
 
   // ── Appairage : fragment → localStorage, puis on efface le fragment ──────
@@ -91,6 +96,7 @@ export default function KioskPage() {
     const fromHash = pairingTokenFromHash(window.location.hash)
     if (fromHash) {
       storeKioskToken(fromHash)
+      clearSnapshot()
       window.history.replaceState(null, '', window.location.pathname)
     }
     const stored = readKioskToken()
@@ -98,17 +104,24 @@ export default function KioskPage() {
     setToken(stored)
   }, [])
 
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 15_000)
-    return () => clearInterval(id)
+  // Scans de plus de 24 h : effacés, et signalés sur l'écran. Jamais avec une
+  // horloge non recalée (tablette redémarrée à une mauvaise date).
+  const purgeQueue = useCallback(() => {
+    if (clockSyncedRef.current) purgeExpired(Date.now() + offsetRef.current)
+    setPending(readQueue().length); setRefused(refusedCount()); setDropped(droppedCount())
   }, [])
+
+  useEffect(() => {
+    const id = setInterval(() => { setNow(new Date()); purgeQueue() }, 15_000)
+    return () => clearInterval(id)
+  }, [purgeQueue])
 
   // Écran toujours allumé (Wake Lock, redemandé au retour au premier plan).
   useEffect(() => keepScreenOn(), [])
 
   const handleAuthError = useCallback((err: unknown) => {
     const status = apiStatus(err)
-    if (status === 401) { clearKioskToken(); setToken(null); setSession(null); setScreenError('unpaired') }
+    if (status === 401) { clearKioskToken(); clearSnapshot(); setToken(null); setSession(null); setScreenError('unpaired') }
     else if (status === 403) setScreenError('moduleDisabled')
     else if (status === 503) setScreenError('offline')
     else setScreenError('network')
@@ -118,6 +131,7 @@ export default function KioskPage() {
   const flushQueue = useCallback(async () => {
     if (!token || flushingRef.current) return
     flushingRef.current = true
+    purgeQueue()
     try {
       for (const item of readQueue()) {
         try {
@@ -136,7 +150,7 @@ export default function KioskPage() {
       flushingRef.current = false
       setPending(readQueue().length)
     }
-  }, [token, handleAuthError])
+  }, [token, handleAuthError, purgeQueue])
 
   // ── Session de la borne, reprise automatique ────────────────────────────
   useEffect(() => {
@@ -148,12 +162,22 @@ export default function KioskPage() {
       try {
         const res = await kioskApi.get<{ data: KioskSession }>('/public/attendance-kiosk/session', { headers: kioskHeaders(token) })
         if (cancelled) return
-        if (res.data.data.serverTime) offsetRef.current = clockOffset(res.data.data.serverTime, sent, Date.now())
+        if (res.data.data.serverTime) {
+          offsetRef.current = clockOffset(res.data.data.serverTime, sent, Date.now())
+          clockSyncedRef.current = true
+        }
+        saveSnapshot(res.data.data, offsetRef.current)
         setSession(res.data.data); setScreenError(null); setOnline(true)
         void flushQueue()
       } catch (err) {
         if (cancelled) return
-        handleAuthError(err)
+        // Démarrage pendant une panne : derniers réglages connus, les badges lus
+        // vont en file. Jamais sur un refus du serveur (borne révoquée, module coupé).
+        const snapshot = classifyError(err) === 'network' ? readSnapshot<KioskSession>() : null
+        if (snapshot) {
+          if (!clockSyncedRef.current) offsetRef.current = snapshot.offsetMs
+          setSession((s) => s ?? snapshot.session); setScreenError(null); setOnline(false)
+        } else handleAuthError(err)
         // Panne réseau, tenant suspendu, module coupé : on réessaie tout seul.
         if (apiStatus(err) !== 401) retry = setTimeout(() => { void load() }, RETRY_MS)
       }
@@ -164,6 +188,8 @@ export default function KioskPage() {
 
   // ── Signal de vie : heure du serveur, réglages, rejeu de la file ────────
   const hasSession = session !== null
+  useEffect(() => { if (hasSession) void registerKioskWorker() }, [hasSession])
+  useEffect(() => { if (session && clockSyncedRef.current) saveSnapshot(session, offsetRef.current) }, [session])
   useEffect(() => {
     if (!token || !hasSession) return undefined
     let cancelled = false
@@ -175,7 +201,10 @@ export default function KioskPage() {
         )
         if (cancelled) return
         offsetRef.current = clockOffset(res.data.data.serverTime, sent, Date.now())
+        clockSyncedRef.current = true
         setSession((s) => (s ? { ...s, kiosk: res.data.data.kiosk } : s))
+        // Module réactivé ou entreprise rétablie : la borne repart sans rechargement.
+        setScreenError(null)
         setOnline(true)
         void flushQueue()
       } catch (err) {
@@ -308,9 +337,10 @@ export default function KioskPage() {
       const outcome = classifyError(err)
       if (outcome === 'network') {
         // Coupure : le scan est gardé (heure corrigée du décalage serveur) et rejoué au retour.
-        setPending(enqueueScan({ scanId, code: value, scannedAt }))
+        const waiting = enqueueScan({ scanId, code: value, scannedAt }, Date.now() + offsetRef.current)
         setOnline(false)
-        setFeedback({ kind: 'queued', time: abidjanTime(scannedAt) })
+        if (waiting === null) setFeedback({ kind: 'notSaved' })
+        else { setPending(waiting); setDropped(droppedCount()); setFeedback({ kind: 'queued', time: abidjanTime(scannedAt) }) }
       } else if (status === 404) setFeedback({ kind: 'unknown' })
       else if (apiErrorCode(err) === 'wrong_site') setFeedback({ kind: 'wrongSite' })
       else if (status === 402) setFeedback({ kind: 'locked' })
@@ -416,6 +446,13 @@ export default function KioskPage() {
         <div role="status" data-testid="kiosk-refused-banner"
           className="flex items-center justify-center gap-3 bg-rose-700 px-6 py-3 text-xl font-semibold text-white">
           <XCircle className="h-6 w-6" />{t('kiosk.offline.refused', { count: refused })}
+        </div>
+      )}
+
+      {dropped > 0 && (
+        <div role="status" data-testid="kiosk-dropped-banner"
+          className="flex items-center justify-center gap-3 bg-rose-700 px-6 py-3 text-xl font-semibold text-white">
+          <XCircle className="h-6 w-6" />{t('kiosk.offline.dropped', { count: dropped })}
         </div>
       )}
 

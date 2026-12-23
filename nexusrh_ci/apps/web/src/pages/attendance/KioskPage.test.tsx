@@ -253,4 +253,69 @@ describe('KioskPage — fiabilité', () => {
       expect(await screen.findByText('SOTRA')).toBeTruthy()
     } finally { vi.useRealTimers() }
   })
+
+  const queueKey = 'nexusrh:kiosk-offline-queue'
+  const snapshotKey = 'nexusrh:kiosk-snapshot'
+
+  it('rechargée SANS réseau : démarre sur les derniers réglages connus et met les badges en file', async () => {
+    const first = render(<KioskPage />)
+    expect(await screen.findByText('SOTRA')).toBeTruthy()
+    first.unmount()
+    getMock.mockImplementation(() => Promise.reject(networkError()))
+    postMock.mockRejectedValue(networkError())
+    render(<KioskPage />)
+    expect(await screen.findByText('Entrée principale')).toBeTruthy()
+    expect(screen.getByTestId('kiosk-offline-banner')).toBeTruthy()
+    await scan('NXBCDF')
+    expect((await screen.findByTestId('kiosk-feedback')).textContent).toContain('kiosk.feedback.queued')
+    expect(JSON.parse(localStorage.getItem(queueKey) ?? '[]')).toHaveLength(1)
+  })
+
+  it('refus du serveur (403) : jamais de démarrage sur la copie locale ; 401 : copie effacée', async () => {
+    localStorage.setItem(snapshotKey, JSON.stringify({ session: SESSION, offsetMs: 0 }))
+    getMock.mockImplementation(() => Promise.reject(httpError(403)))
+    const first = render(<KioskPage />)
+    expect(await screen.findByText('kiosk.screen.moduleDisabled.title')).toBeTruthy()
+    first.unmount()
+    getMock.mockImplementation(() => Promise.reject(httpError(401)))
+    render(<KioskPage />)
+    expect(await screen.findByText('kiosk.screen.unpaired.title')).toBeTruthy()
+    expect(localStorage.getItem(snapshotKey)).toBeNull()
+  })
+
+  it('scans de plus de 24 h : effacés sans être envoyés, alerte affichée', async () => {
+    getMock.mockImplementation(sessionGet({ ...SESSION, serverTime: new Date().toISOString() }))
+    localStorage.setItem(queueKey, JSON.stringify([
+      { scanId: '5c1f0000-0000-4000-8000-000000000009', code: 'NXBOLD', scannedAt: new Date(Date.now() - 25 * 3_600_000).toISOString() },
+    ]))
+    render(<KioskPage />)
+    expect((await screen.findByTestId('kiosk-dropped-banner')).textContent).toBe('kiosk.offline.dropped')
+    expect(localStorage.getItem(queueKey)).toBe('[]')
+    expect(postMock).not.toHaveBeenCalled()
+  })
+
+  it('stockage plein pendant une coupure : « NON enregistré », jamais « en file »', async () => {
+    postMock.mockRejectedValue(networkError())
+    render(<KioskPage />)
+    await screen.findByLabelText('kiosk.modeB.inputLabel')
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError') })
+    try {
+      await scan('NXBCDF')
+      expect((await screen.findByTestId('kiosk-feedback')).textContent).toBe('kiosk.feedback.notSaved')
+    } finally { spy.mockRestore() }
+  })
+
+  it('module coupé puis réactivé : la borne repart seule, sans rechargement', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      postMock.mockRejectedValueOnce(httpError(403))
+        .mockResolvedValue({ data: { data: { serverTime: new Date().toISOString(), kiosk: SESSION.kiosk } } })
+      render(<KioskPage />)
+      expect(await screen.findByText('SOTRA')).toBeTruthy()
+      await vi.advanceTimersByTimeAsync(61_000)
+      expect(await screen.findByText('kiosk.screen.moduleDisabled.title')).toBeTruthy()
+      await vi.advanceTimersByTimeAsync(61_000)
+      expect(await screen.findByText('SOTRA')).toBeTruthy()
+    } finally { vi.useRealTimers() }
+  })
 })

@@ -9,11 +9,14 @@ import { apiErrorCode, apiStatus } from '@/lib/attendance-qr'
 // ── File des scans hors ligne (mode B) ──────────────────────────────────────
 // localStorage plutôt qu'IndexedDB : quelques centaines d'entrées de 150 octets,
 // écriture synchrone (rien de perdu si l'onglet se ferme juste après le scan).
-// Limite assumée : les codes de badge y restent en clair jusqu'au rejeu.
+// Limite assumée : les codes de badge y restent en clair jusqu'au rejeu (24 h au
+// plus). Les chiffrer ne protégerait rien : la clé serait sur la même tablette.
 
 export const OFFLINE_QUEUE_KEY = 'nexusrh:kiosk-offline-queue'
-/** Au-delà, les scans les plus anciens sont abandonnés (le serveur les refuserait après 24 h). */
+/** Au-delà, les scans les plus anciens sont abandonnés et la borne l'affiche. */
 export const OFFLINE_QUEUE_MAX = 500
+/** Le serveur refuse tout rejeu plus ancien : inutile de garder le code de badge. */
+export const OFFLINE_MAX_AGE_MS = 24 * 3_600_000
 
 export interface QueuedScan { scanId: string; code: string; scannedAt: string }
 
@@ -32,50 +35,120 @@ export function readQueue(): QueuedScan[] {
   }
 }
 
-function writeQueue(items: QueuedScan[]): void {
-  try { localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(items.slice(-OFFLINE_QUEUE_MAX))) } catch { /* stockage plein : le scan est perdu, la RH le saisira */ }
+/** Faux si le stockage refuse l'écriture (plein ou bloqué). */
+function writeQueue(items: QueuedScan[]): boolean {
+  try { localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(items)); return true } catch { return false }
 }
 
-export function enqueueScan(item: QueuedScan): number {
+/**
+ * Garde un scan ; renvoie le nombre en attente, ou `null` s'il n'a PAS pu être
+ * gardé — l'écran ne doit alors jamais annoncer un pointage enregistré.
+ */
+export function enqueueScan(item: QueuedScan, nowMs: number = Date.now()): number | null {
   const q = readQueue()
   if (!q.some((x) => x.scanId === item.scanId)) q.push(item)
-  writeQueue(q)
-  return Math.min(q.length, OFFLINE_QUEUE_MAX)
+  const kept = q.slice(-OFFLINE_QUEUE_MAX)
+  if (!writeQueue(kept)) return null
+  recordDropped(q.length - kept.length, nowMs)
+  return kept.length
 }
 
 export function removeQueued(scanId: string): void {
   writeQueue(readQueue().filter((x) => x.scanId !== scanId))
 }
 
-// ── Rejeux refusés : affichés sur la borne (à saisir par la RH) ────────────
+/**
+ * Efface les scans de plus de 24 h (ou à l'heure illisible) ; renvoie leur
+ * nombre. `nowMs` doit être l'heure du SERVEUR : l'appelant ne purge qu'une
+ * fois l'horloge recalée, une tablette à la mauvaise date viderait la file.
+ */
+export function purgeExpired(nowMs: number): number {
+  const q = readQueue()
+  const kept = q.filter((x) => nowMs - Date.parse(x.scannedAt) <= OFFLINE_MAX_AGE_MS)
+  const dropped = q.length - kept.length
+  if (dropped > 0 && writeQueue(kept)) recordDropped(dropped, nowMs)
+  return dropped
+}
+
+// ── Démarrage hors ligne : dernière session connue de la borne ──────────────
+export const KIOSK_SNAPSHOT_KEY = 'nexusrh:kiosk-snapshot'
+
+/** Garde réglages et décalage d'horloge (aucun secret : le jeton a sa propre clé). */
+export function saveSnapshot(session: unknown, offsetMs: number): void {
+  try { localStorage.setItem(KIOSK_SNAPSHOT_KEY, JSON.stringify({ session, offsetMs })) } catch { /* démarrage hors ligne indisponible */ }
+}
+
+export function readSnapshot<S extends { kiosk: object; tenant: object }>(): { session: S; offsetMs: number } | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(KIOSK_SNAPSHOT_KEY) ?? 'null') as { session?: Partial<S>; offsetMs?: unknown } | null
+    if (!v?.session?.kiosk || !v.session.tenant) return null
+    return { session: v.session as S, offsetMs: typeof v.offsetMs === 'number' ? v.offsetMs : 0 }
+  } catch {
+    return null
+  }
+}
+
+export function clearSnapshot(): void {
+  try { localStorage.removeItem(KIOSK_SNAPSHOT_KEY) } catch { /* stockage indisponible */ }
+}
+
+/**
+ * Service worker de la borne (portée `/borne`, écrit au build) : la page se
+ * recharge sans internet. Absent en développement ; un échec n'empêche rien.
+ */
+export async function registerKioskWorker(enabled: boolean = import.meta.env.PROD): Promise<void> {
+  if (!enabled || !('serviceWorker' in navigator)) return
+  try {
+    await navigator.serviceWorker.register('/borne-sw.js', { scope: '/borne', updateViaCache: 'none' })
+    // Demande au navigateur de ne pas effacer la file ni la page sous pression disque.
+    await navigator.storage?.persist?.()
+  } catch { /* la borne fonctionne, sans démarrage hors ligne */ }
+}
+
+// ── Pointages perdus pour la borne : affichés (à saisir par la RH) ──────────
 export const OFFLINE_REFUSED_KEY = 'nexusrh:kiosk-offline-refused'
-/** Durée d'affichage d'un refus sur l'écran de la borne. */
+export const OFFLINE_DROPPED_KEY = 'nexusrh:kiosk-offline-dropped'
+/** Durée d'affichage d'un refus ou d'un abandon sur l'écran de la borne. */
 export const REFUSED_DISPLAY_MS = 12 * 3_600_000
 
-function readRefused(): number[] {
+function readStamps(key: string, nowMs: number): number[] {
   try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(OFFLINE_REFUSED_KEY) ?? '[]')
-    return Array.isArray(parsed) ? parsed.filter((x): x is number => typeof x === 'number') : []
+    const parsed: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
+    return Array.isArray(parsed) ? parsed.filter((x): x is number => typeof x === 'number' && nowMs - x < REFUSED_DISPLAY_MS) : []
   } catch {
     return []
   }
 }
 
-/** Mémorise un rejeu refusé ; renvoie le nombre de refus encore affichés. */
-export function recordRefused(nowMs: number = Date.now()): number {
-  const kept = [...readRefused().filter((t) => nowMs - t < REFUSED_DISPLAY_MS), nowMs].slice(-500)
-  try { localStorage.setItem(OFFLINE_REFUSED_KEY, JSON.stringify(kept)) } catch { /* affichage seulement */ }
+function addStamps(key: string, count: number, nowMs: number): number {
+  const kept = [...readStamps(key, nowMs), ...Array.from({ length: count }, () => nowMs)].slice(-500)
+  try { localStorage.setItem(key, JSON.stringify(kept)) } catch { /* affichage seulement */ }
   return kept.length
 }
 
+/** Mémorise un rejeu refusé ; renvoie le nombre de refus encore affichés. */
+export function recordRefused(nowMs: number = Date.now()): number {
+  return addStamps(OFFLINE_REFUSED_KEY, 1, nowMs)
+}
+
 export function refusedCount(nowMs: number = Date.now()): number {
-  return readRefused().filter((t) => nowMs - t < REFUSED_DISPLAY_MS).length
+  return readStamps(OFFLINE_REFUSED_KEY, nowMs).length
+}
+
+/** Mémorise des scans abandonnés (file pleine, plus de 24 h). */
+function recordDropped(count: number, nowMs: number): void {
+  if (count > 0) addStamps(OFFLINE_DROPPED_KEY, count, nowMs)
+}
+
+export function droppedCount(nowMs: number = Date.now()): number {
+  return readStamps(OFFLINE_DROPPED_KEY, nowMs).length
 }
 
 /**
  * Issue d'une requête de la borne :
  *  - `network` : panne (pas de réponse, délai, 5xx) → garder en file, réessayer ;
- *  - `throttled` : 429 → réessayer plus tard, sans rien retirer ;
+ *  - `throttled` : 429, ou 402 (abonnement en lecture seule) → réessayer plus tard,
+ *    sans rien retirer : les pointages partent dès le déblocage ;
  *  - `refused` : toute autre réponse 4xx → refus définitif, retirer de la file ;
  *  - `auth` : borne révoquée / module coupé / tenant hors service.
  */
@@ -86,7 +159,7 @@ export function classifyError(err: unknown): RequestOutcome {
   // 503 du tenant mis hors ligne (`offline: true`) ≠ 503 d'un proxy en panne.
   if (status === 503 && (err as { response?: { data?: { offline?: unknown } } }).response?.data?.offline === true) return 'auth'
   if (status === null || status >= 500) return 'network'
-  if (status === 429) return 'throttled'
+  if (status === 429 || status === 402) return 'throttled'
   if (status === 401) return 'auth'
   if (status === 403 && apiErrorCode(err) !== 'wrong_site') return 'auth'
   return 'refused'

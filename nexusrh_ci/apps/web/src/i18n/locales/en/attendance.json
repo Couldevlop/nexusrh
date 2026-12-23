@@ -375,6 +375,7 @@
       "locked": "Clocking temporarily unavailable",
       "error": "Error, please try again",
       "queued": "Clock-in saved offline at {{time}}, sent when the network is back",
+      "notSaved": "Clock-in NOT recorded: please tell HR",
       "codeInvalid": "Unknown or expired code",
       "codeStale": "Outdated code: scan the QR again",
       "tooManyAttempts": "Too many attempts: wait 30 seconds"
@@ -385,7 +386,8 @@
       "banner": "Offline — {{count}} clock-in(s) pending",
       "replaying": "Back online — sending {{count}} pending clock-in(s)",
       "modeA": "Phone clock-in is unavailable offline. Use your badge.",
-      "refused": "{{count}} offline clock-in(s) refused — to be entered by HR"
+      "refused": "{{count}} offline clock-in(s) refused — to be entered by HR",
+      "dropped": "{{count}} clock-in(s) dropped (over 24 h old or queue full) — to be entered by HR"
     },
     "keypad": {
       "label": "Presence code keypad",

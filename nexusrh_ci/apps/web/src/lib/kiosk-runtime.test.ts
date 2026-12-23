@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
-  classifyError, clockOffset, enqueueScan, keepScreenOn, newScanId, OFFLINE_QUEUE_KEY, OFFLINE_QUEUE_MAX,
-  presenceCodeOf, readQueue, recordRefused, refusedCount, REFUSED_DISPLAY_MS, removeQueued,
+  classifyError, clearSnapshot, clockOffset, droppedCount, enqueueScan, keepScreenOn, KIOSK_SNAPSHOT_KEY, newScanId,
+  OFFLINE_MAX_AGE_MS, OFFLINE_QUEUE_KEY, OFFLINE_QUEUE_MAX, presenceCodeOf, purgeExpired, readQueue, readSnapshot,
+  recordRefused, refusedCount, REFUSED_DISPLAY_MS, registerKioskWorker, removeQueued, saveSnapshot,
 } from './kiosk-runtime'
 
 const err = (status: number | null, data: Record<string, unknown> = {}) =>
@@ -25,6 +26,24 @@ describe('file hors ligne', () => {
     const q = readQueue()
     expect(q).toHaveLength(OFFLINE_QUEUE_MAX)
     expect(q[0]!.scanId).toBe('id-3')
+    expect(droppedCount()).toBe(3)
+  })
+
+  it('plus de 24 h, ou heure illisible : effacés et comptés ; les autres restent', () => {
+    const now = Date.parse('2026-12-20T08:00:00.000Z')
+    enqueueScan({ scanId: 'vieux', code: 'NXBA', scannedAt: new Date(now - OFFLINE_MAX_AGE_MS - 1).toISOString() }, now)
+    enqueueScan({ scanId: 'illisible', code: 'NXBB', scannedAt: 'x' }, now)
+    enqueueScan({ scanId: 'recent', code: 'NXBC', scannedAt: new Date(now - 3_600_000).toISOString() }, now)
+    expect(purgeExpired(now)).toBe(2)
+    expect(readQueue().map((x) => x.scanId)).toEqual(['recent'])
+    expect(localStorage.getItem(OFFLINE_QUEUE_KEY)).not.toContain('NXBA')
+    expect(droppedCount(now)).toBe(2)
+    expect(purgeExpired(now)).toBe(0)
+  })
+
+  it('stockage plein : null, jamais annoncé comme gardé', () => {
+    const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError') })
+    try { expect(enqueueScan({ scanId: 'a', code: 'NXBA', scannedAt: '2026-12-20T08:00:00.000Z' })).toBeNull() } finally { spy.mockRestore() }
   })
 
   it('contenu illisible ou falsifié : file vide, jamais d’exception', () => {
@@ -42,6 +61,8 @@ describe('tri des erreurs', () => {
     expect(classifyError(err(503))).toBe('network')
     expect(classifyError(err(503, { offline: true }))).toBe('auth')
     expect(classifyError(err(429))).toBe('throttled')
+    // Lecture seule (impayé) : la file est gardée, elle partira au déblocage.
+    expect(classifyError(err(402))).toBe('throttled')
     expect(classifyError(err(401))).toBe('auth')
     expect(classifyError(err(403, { moduleDisabled: true }))).toBe('auth')
     expect(classifyError(err(403, { code: 'wrong_site' }))).toBe('refused')
@@ -92,3 +113,29 @@ describe('rejeux refusés affichés', () => {
   })
 })
 
+describe('démarrage hors ligne', () => {
+  const session = { kiosk: { id: 'k1' }, tenant: { name: 'SOTRA' } }
+  it('dernière session relue avec son décalage d’horloge, puis oubliée', () => {
+    expect(readSnapshot()).toBeNull()
+    saveSnapshot(session, 9_000)
+    expect(readSnapshot()).toEqual({ session, offsetMs: 9_000 })
+    clearSnapshot()
+    expect(readSnapshot()).toBeNull()
+  })
+  it('contenu illisible ou incomplet : ignoré', () => {
+    for (const bad of ['{pas du json', '{}', '{"session":{"kiosk":{}}}']) {
+      localStorage.setItem(KIOSK_SNAPSHOT_KEY, bad)
+      expect(readSnapshot()).toBeNull()
+    }
+  })
+  it('service worker limité à /borne ; échec toléré ; rien en développement', async () => {
+    const register = vi.fn().mockRejectedValue(new Error('SecurityError'))
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { register } })
+    try {
+      await registerKioskWorker(false)
+      expect(register).not.toHaveBeenCalled()
+      await expect(registerKioskWorker(true)).resolves.toBeUndefined()
+      expect(register).toHaveBeenCalledWith('/borne-sw.js', { scope: '/borne', updateViaCache: 'none' })
+    } finally { Reflect.deleteProperty(navigator, 'serviceWorker') }
+  })
+})
