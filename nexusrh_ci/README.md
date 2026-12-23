@@ -31,16 +31,17 @@ Propulsé par **Claude AI** (Anthropic)
 
 ## Modules
 
-29 modules activables **par tenant** (`platform.tenants.enabled_modules`). Tous actifs par
-défaut sauf trois, opt-in par le super_admin : la **vue DG 360°** (`dg_view`), la **badgeuse**
-(`attendance`) et les **simulations d'entretien** (`interview_sim`). Un module désactivé renvoie
+30 modules activables **par tenant** (`platform.tenants.enabled_modules`). Tous actifs par
+défaut sauf quatre, opt-in par le super_admin : la **vue DG 360°** (`dg_view`), la **badgeuse**
+(`attendance`), les **simulations d'entretien** (`interview_sim`) et les **écritures comptables**
+(`accounting`). Un module désactivé renvoie
 `403 { moduleDisabled: true }` côté API et disparaît de la sidebar.
 Source de vérité : `apps/api/src/services/tenant-modules.service.ts`.
 
 | Domaine | Modules |
 | ------- | ------- |
 | **Administration du personnel** | `contracts` · `absences` · `attendance` (badgeuse) · `expenses` · `discipline` · `offboarding` · `signature` |
-| **Paie & conformité** | `payroll` · `cnps` (CNPS/DISA/e-CNPS) · `mobile_money` · `sage` (interface amont-paie) · `classification` (4 niveaux de données) · `security` (SSO/SIEM) |
+| **Paie & conformité** | `payroll` · `cnps` (CNPS/DISA/e-CNPS) · `mobile_money` · `sage` (interface amont-paie) · `accounting` (journal de paie SYSCOHADA) · `classification` (4 niveaux de données) · `security` (SSO/SIEM) |
 | **Recrutement & marque employeur** | `recruitment` · `onboarding` · `interview_sim` (simulations d'entretien) · `employer_brand` |
 | **Talents & carrières** | `careers` · `training` (FDFP) · `competencies` · `calibration` (9-box) · `succession` · `mobility` · `climate` (climat social) · `org_chart` |
 | **Pilotage & intégrations** | `reporting` · `dg_view` (opt-in) · `ai` (assistant) · `integrations` (webhooks, clés API) |
@@ -72,6 +73,19 @@ pnpm run dev
 | Frontend      | http://localhost:3001      |
 | API + Swagger | http://localhost:4001/docs |
 | Meilisearch   | http://localhost:7701      |
+| Finance       | http://localhost:4091 (optionnel, interne) |
+
+### Service finance (optionnel)
+
+`apps/finance` est un service **Java 21** (Spring Boot, architecture hexagonale) : certification des
+factures d'abonnement auprès de la DGI (FNE) et écritures comptables. Il n'est joint que par l'API et
+le worker, jamais par le navigateur. Sans `FINANCE_SERVICE_URL`, l'application fonctionne sans lui.
+
+```bash
+cd apps/finance && mvn verify        # compile, teste, démarre sur un PostgreSQL embarqué
+DATABASE_URL=... ENCRYPTION_KEY=... java -Dcom.sun.security.enableAIAcaIssuers=true -jar bootstrap/target/finance.jar
+# puis FINANCE_SERVICE_URL=http://localhost:4091 dans l'environnement de l'API et du worker
+```
 
 ---
 

@@ -12,6 +12,8 @@
  * Paiement par virement uniquement — aucun Mobile Money sur la facture.
  */
 import PDFDocument from 'pdfkit'
+import QRCode from 'qrcode'
+import type { FneCertificate } from '@nexusrhci/shared/finance-client'
 import type { InvoiceSnapshot } from '@nexusrhci/shared/billing-store'
 
 const NAVY = '#0F2A44'
@@ -60,6 +62,8 @@ export interface InvoicePdfOptions {
   creditOfNumber?: string | null
   /** Date d'émission `AAAA-MM-JJ` (immuable, `invoices.issued_at`). */
   issuedOn?: string | null
+  /** Certification DGI : numéro, QR code de vérification et mention FNE. */
+  fne?: FneCertificate | null
 }
 
 const PLAN_LABELS: Record<string, string> = {
@@ -76,12 +80,14 @@ function offerLabel(planType: string, tierIndex: number | null): string {
 }
 
 /** Rend le PDF d'une facture (`invoice`) ou d'un avoir (`credit_note`) depuis son instantané. */
-export function renderInvoicePdf(
+export async function renderInvoicePdf(
   snapshot: InvoiceSnapshot,
   number: string,
   kind: 'invoice' | 'credit_note',
   options: InvoicePdfOptions = {},
 ): Promise<Buffer> {
+  const fne = options.fne ?? null
+  const qr = fne ? await QRCode.toBuffer(fne.verificationUrl, { margin: 1, width: 360 }) : null
   return new Promise<Buffer>((resolve, reject) => {
     try {
       const doc = new PDFDocument({
@@ -124,6 +130,7 @@ export function renderInvoicePdf(
         .text(isCredit ? 'AVOIR' : 'FACTURE', left + half, top, { width: half, align: 'right' })
       doc.fillColor(NAVY).font('Helvetica').fontSize(10)
         .text(text(`N° ${number}`), left + half, doc.y + 2, { width: half, align: 'right' })
+      if (fne) doc.font('Helvetica-Bold').text(text(`FNE N° ${fne.reference}`), left + half, doc.y, { width: half, align: 'right' }).font('Helvetica')
       if (present(options.issuedOn)) {
         doc.text(text(`Date : ${frDate(options.issuedOn)}`), left + half, doc.y, { width: half, align: 'right' })
       }
@@ -193,6 +200,20 @@ export function renderInvoicePdf(
         for (const l of bankLines) doc.text(text(l), left, doc.y + 2, { width })
         doc.fillColor(NAVY).font('Helvetica-Bold')
           .text(text(`Indiquez la référence ${number} dans le libellé de votre virement.`), left, doc.y + 6, { width })
+      }
+
+      // ── Facture normalisée électronique : QR code de vérification DGI ────
+      if (fne && qr) {
+        const fy0 = doc.y + 18
+        const side = 86
+        doc.rect(left, fy0, width, side + 12).lineWidth(1).strokeColor(NAVY).stroke()
+        doc.image(qr, left + 6, fy0 + 6, { width: side, height: side })
+        const tx = left + side + 20
+        const tw = width - side - 30
+        doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(12).text('FNE - FACTURE NORMALISÉE ÉLECTRONIQUE', tx, fy0 + 14, { width: tw })
+        doc.font('Helvetica').fontSize(9).text(text(`Certifiée par la Direction Générale des Impôts sous le n° ${fne.reference}`), tx, doc.y + 4, { width: tw })
+        doc.fillColor(SLATE).fontSize(8).text('Scannez le QR code pour vérifier cette facture sur le site de la DGI.', tx, doc.y + 4, { width: tw })
+        doc.y = fy0 + side + 12
       }
 
       // ── Pied de page : ancré en bas, repoussé sous le contenu si besoin ──

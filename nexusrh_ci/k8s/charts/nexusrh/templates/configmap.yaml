@@ -26,6 +26,9 @@ data:
   SMTP_SECURE: "false"
   LOCALE: "fr-CI"
   CURRENCY: "XOF"
+  {{- if .Values.finance.enabled }}
+  FINANCE_SERVICE_URL: "http://nexusrh-finance.{{ $ns }}.svc.cluster.local:{{ .Values.finance.port }}"
+  {{- end }}
   TIMEZONE: "Africa/Abidjan"
   AI_SYSTEM_LOCALE: "ci"
   # OWASP A10 — hôtes INTERNES autorisés comme adresse de modèle IA.

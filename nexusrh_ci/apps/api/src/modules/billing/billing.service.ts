@@ -5,6 +5,7 @@
  * est le comptage des salariés actifs, après validation stricte du nom de schéma
  * (jamais d'interpolation d'une valeur non contrôlée — OWASP A03).
  */
+import { FinanceServiceError, financeClientFromEnv, type FneCertificate, type FneDocumentState } from '@nexusrhci/shared/finance-client'
 import type { Pool } from 'pg'
 import type { PriceGrid } from '@nexusrhci/shared/billing'
 import type { InvoiceSnapshot, Queryable } from '@nexusrhci/shared/billing-store'
@@ -115,6 +116,40 @@ function isSnapshot(v: unknown): v is InvoiceSnapshot {
     && typeof o.amountFcfa === 'number' && typeof o.label === 'string'
 }
 
+/** La facture attend sa certification FNE : aucun PDF définitif n'existe encore. */
+export class FneNotReadyError extends Error {
+  constructor(readonly status: 409 | 503) {
+    super('fne_not_ready')
+    this.name = 'FneNotReadyError'
+  }
+
+  get body(): { error: string; reason: string } {
+    return this.status === 409
+      ? { error: 'Facture en cours de certification à la DGI. Réessayez dans quelques minutes.', reason: 'fne_pending' }
+      : { error: 'Certification DGI momentanément invérifiable. Réessayez dans quelques minutes.', reason: 'fne_unavailable' }
+  }
+}
+
+/**
+ * Certificat FNE à imprimer ; `null` si la pièce n'est pas concernée. Un PDF sans
+ * numéro FNE ne doit jamais partir (ni être stocké) pour une pièce qui en exige un :
+ * dans le doute, on refuse.
+ */
+async function certificateOf(invoiceId: string): Promise<FneCertificate | null> {
+  let state: FneDocumentState
+  try {
+    const finance = financeClientFromEnv()
+    if (!finance) return null
+    state = await finance.documentState(invoiceId)
+  } catch (err) {
+    if (err instanceof FinanceServiceError) throw new FneNotReadyError(503)
+    throw err
+  }
+  if (state.reference && state.verificationUrl) return { reference: state.reference, verificationUrl: state.verificationUrl }
+  if (state.required) throw new FneNotReadyError(409)
+  return null
+}
+
 /**
  * PDF d'une facture ou d'un avoir : servi depuis `invoices.pdf` s'il a déjà été
  * rendu, sinon rendu depuis l'instantané figé puis stocké (premier rendu
@@ -139,7 +174,9 @@ export async function loadInvoicePdf(
   if (!row) return null
   if (row.pdf && row.pdf.length > 0) return { number: row.number, pdf: Buffer.from(row.pdf) }
   if (!isSnapshot(row.snapshot)) throw new Error('invalid_snapshot')
+  const fne = await certificateOf(invoiceId)
   const pdf = await renderInvoicePdf(row.snapshot, row.number, row.kind, {
+    fne,
     creditOfNumber: row.credit_of_number,
     issuedOn: row.issued_on,
   })

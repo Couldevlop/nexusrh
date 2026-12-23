@@ -31,6 +31,8 @@ const PREFIX: Record<string, string> = {
   'billing/billing-admin.routes.ts': '/platform/billing',
   'platform/leads.routes.ts': '/platform/leads',
   'billing/billing-tenant.routes.ts': '/billing',
+  'billing/finance-admin.routes.ts': '/platform/billing/finance',
+  'accounting/accounting.routes.ts': '/accounting',
   'platform/legal-watch.routes.ts': '/platform/legal-watch',
   'employees/employees.routes.ts': '/employees',
   'absences/absences.routes.ts': '/absences',

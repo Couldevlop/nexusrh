@@ -457,6 +457,10 @@
         "label": "SAGE interface",
         "desc": "Export upstream payroll data to SAGE (employees, variable elements, payroll results) in a configurable delimited format, in addition to the native payroll engine."
       },
+      "accounting": {
+        "label": "Accounting entries",
+        "desc": "Double-entry payroll journal under the revised SYSCOHADA chart of accounts, computed from closed payroll, editable accounts, CSV and Excel export. Requires the accounting service."
+      },
       "employer_brand": {
         "label": "Employer brand",
         "desc": "Aggregated attractiveness and retention dashboard: applications by source and by job, time to fill, pipeline, new-hire retention at 3 and 12 months, early departures. No personal data."
@@ -935,6 +939,8 @@
     "tabs": {
       "invoices": "Invoices",
       "subscriptions": "Subscriptions",
+      "fne": "FNE",
+      "sales": "Sales journal",
       "alerts": "Alerts",
       "settings": "Settings"
     },
@@ -967,7 +973,8 @@
       "creditConfirm": "Issue credit note",
       "creditSaved": "Credit note issued.",
       "creditFailed": "Unable to issue the credit note.",
-      "pdfFailed": "Unable to download the PDF."
+      "pdfFailed": "Unable to download the PDF.",
+      "pdfPending": "Invoice being certified by the DGI. Try again in a few minutes."
     },
     "subscriptions": {
       "tenant": "Client",
@@ -1003,7 +1010,18 @@
       "nothingToReissue": "No cancelled invoice to reissue.",
       "notActive": "Subscription not active: use activation.",
       "notReissuable": "A cancelled top-up cannot be reissued.",
-      "actionFailed": "Action failed."
+      "actionFailed": "Action failed.",
+      "fneLegend": "Standardised invoice (DGI)",
+      "template": "Customer type",
+      "templates": {
+        "B2B": "Business",
+        "B2G": "Public administration",
+        "B2C": "Individual"
+      },
+      "ncc": "Customer NCC (7 digits and 1 letter)",
+      "phone": "Phone (10 digits)",
+      "invalidNcc": "Invalid NCC: 7 digits and 1 letter.",
+      "invalidPhone": "Invalid Ivorian phone number: 10 digits."
     },
     "alerts": {
       "empty": "No open alerts.",
@@ -1013,7 +1031,13 @@
         "no_recipient": "No recipient",
         "public_sector_over_limit": "Public sector over its limit",
         "overpayment": "Overpayment",
-        "pending_activation": "Subscription to activate"
+        "pending_activation": "Subscription to activate",
+        "fne_blocked": "FNE: customer details incomplete",
+        "fne_rejected": "FNE: refused by the DGI",
+        "fne_unknown": "FNE: invoice to check",
+        "fne_unauthorized": "FNE: key refused",
+        "fne_amount": "FNE: different amount",
+        "fne_stickers": "FNE: stickers running low"
       },
       "platform": "Platform",
       "resolve": "Resolved"
@@ -1043,6 +1067,90 @@
         "reminderAfterDays": "Reminder after due date (days)",
         "lockGraceDays": "Delay before read-only (days)"
       }
+    },
+    "fne": {
+      "saved": "Saved.",
+      "verify": "Verify",
+      "keyKept": "Key saved. Leave empty to keep it.",
+      "stickers_one": "{{count}} sticker left",
+      "stickers_other": "{{count}} stickers left",
+      "fields": {
+        "url": "Platform address",
+        "apiKey": "API key received from the DGI",
+        "pointOfSale": "Point of sale",
+        "establishment": "Establishment",
+        "paymentMethod": "Declared payment method"
+      },
+      "payment": {
+        "TRANSFER": "Bank transfer",
+        "DEFERRED": "Deferred"
+      },
+      "TEST": {
+        "title": "1. DGI test server",
+        "note": "Only fictitious documents are sent to this server, never your customers. The point of sale and establishment must match the names in your FNE account.",
+        "enable": "Allow sending test documents"
+      },
+      "PRODUCTION": {
+        "title": "3. Production",
+        "note": "Fill in once the DGI has approved your test documents and given you the production address and key. From activation, every new invoice is certified before it is sent to the customer. Pausing does not exempt invoices issued in the meantime.",
+        "enable": "Certify my invoices"
+      },
+      "specimens": {
+        "title": "2. Test documents",
+        "note": "Sends fictitious invoices and a credit note to the test server, then gives you the PDFs to send to the DGI for approval.",
+        "run": "Send test documents",
+        "running": "Sending…",
+        "slow": "The DGI is slow to respond. The results will appear below in about a minute.",
+        "done": "All test documents are certified.",
+        "partial": "Some test documents were not certified. The reason is shown below."
+      },
+      "status": {
+        "NOT_REQUIRED": "Not applicable",
+        "PENDING": "To be sent",
+        "BLOCKED": "Customer details incomplete",
+        "SENDING": "Sending",
+        "CERTIFIED": "Certified",
+        "REJECTED": "Refused by the DGI",
+        "UNKNOWN": "Check on the FNE portal"
+      },
+      "defects": {
+        "NAME_MISSING": "name",
+        "NCC_INVALID": "NCC",
+        "PHONE_INVALID": "phone",
+        "EMAIL_INVALID": "billing e-mail"
+      },
+      "reasons": {
+        "default": "Certification failed.",
+        "CUSTOMER_INCOMPLETE": "To complete in the Subscriptions tab",
+        "UNREACHABLE": "DGI server unreachable. It will retry automatically.",
+        "TIMEOUT": "The DGI did not answer in time.",
+        "CONNECTION_LOST": "Connection lost while sending.",
+        "INTERRUPTED": "Sending was interrupted.",
+        "UNREADABLE_RESPONSE": "Unreadable response from the DGI.",
+        "UNAUTHORIZED": "API key refused by the DGI.",
+        "AMOUNT_MISMATCH": "The DGI certified a different amount.",
+        "REFUND_ON_PORTAL": "Enter this credit note on the FNE portal.",
+        "WAITING_ORIGINAL": "Waiting for the original invoice.",
+        "CANCELLED_BEFORE_CERTIFICATION": "Cancelled before sending.",
+        "ORIGINAL_NOT_CERTIFIED": "The original invoice is not certified."
+      },
+      "tracking": {
+        "title": "Invoice tracking",
+        "empty": "No invoices tracked yet.",
+        "decide": "Handle",
+        "unknownHelp": "The DGI's answer did not arrive. Look for this invoice on the FNE portal before sending it again, otherwise it may be certified twice.",
+        "rejectedHelp": "Fix the cause of the refusal, then send the invoice again.",
+        "absent": "I have checked: this invoice does not exist on the FNE portal.",
+        "retry": "Send again to the DGI",
+        "present": "If it exists on the portal, enter its number and link:",
+        "reference": "FNE number",
+        "url": "Verification link",
+        "resolve": "Attach this number"
+      }
+    },
+    "sales": {
+      "from": "From",
+      "to": "To"
     }
   },
   "leads": {

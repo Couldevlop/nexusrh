@@ -1,0 +1,37 @@
+server:
+  port: ${PORT:4091}
+  shutdown: graceful
+  error:
+    include-message: never
+    include-stacktrace: never
+spring:
+  application:
+    name: nexusrh-finance
+  flyway:
+    schemas: finance
+    default-schema: finance
+  datasource:
+    hikari:
+      maximum-pool-size: 5
+  lifecycle:
+    timeout-per-shutdown-phase: 40s
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+finance:
+  database-url: ${DATABASE_URL:}
+  encryption-key: ${ENCRYPTION_KEY:}
+  encryption-key-previous: ${ENCRYPTION_KEY_PREVIOUS:}
+  # Serveur de test publié par la DGI. Non chiffré : seules des pièces fictives y sont envoyées.
+  fne-test-url: ${FNE_TEST_URL:http://54.247.95.108/ws}
+  fne-allowed-hosts: ${FNE_ALLOWED_HOSTS:}
+  fne-connect-timeout: 10s
+  fne-timeout: 30s
+  fne-sweep-interval: ${FNE_SWEEP_INTERVAL:60s}

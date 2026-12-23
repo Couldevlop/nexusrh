@@ -41,6 +41,8 @@ Tenant = entreprise isolée (schéma PostgreSQL dédié). Un **super_admin** gè
 Monorepo pnpm 9 + Turborepo 2 · React 18 + TS 5 + Vite 6 · shadcn/ui + Radix + Tailwind 3
 Framer Motion 11 · Zustand 4 + TanStack Query 5 · React Hook Form + Zod 4 · React Router 7
 Backend Node 20 + Fastify 5 + TS · Drizzle ORM (PostgreSQL multi-schema) · PostgreSQL 16 + Redis 7
+EXCEPTION VOULUE (décision du 23/12/2026) : `apps/finance` est en Java 21 + Spring Boot, architecture
+   hexagonale (domain → application → infrastructure → bootstrap, vérifiée par ArchUnit). Hors pnpm : `mvn verify`.
 IA multi-fournisseurs : Mistral (`MISTRAL_API_KEY`), Claude (@anthropic-ai/sdk) et modèle LOCAL
    compatible OpenAI (`AI_LOCAL_API_URL`, p. ex. Lucie-7B) — clé et modèle configurables PAR TENANT
 Auth @fastify/jwt 10 + oauth2 + otplib (MFA TOTP) · PDF PDFKit + pdf-lib · Email Nodemailer 10
@@ -96,6 +98,15 @@ Abonnement facturable resté `pending` hors essai → alerte `pending_activation
 changement du nombre/des bornes des paliers Entreprise tant qu'un abonnement Entreprise facturé est `active|locked` (prix modifiables).
 Mode opératoire super_admin → `docs/GUIDE-FACTURATION.md`.
 
+**FNE (DGI) et écritures comptables** — service `apps/finance` (Java), schéma PostgreSQL `finance`, interne au cluster :
+- La FNE ne concerne QUE les factures d'abonnement d'OpenLab (régime TEE → code `TVAD`, aucune TVA), jamais celles des clients.
+- Java ne lit jamais un schéma `tenant_*` : l'API lui envoie la paie clôturée, agrégée et sans nom. Il lit les factures dans `platform`.
+- `FINANCE_SERVICE_URL` absente (chart : `finance.enabled: false`) = comportement d'avant, sans certification.
+- Une fois la production FNE activée : PDF en `409 fne_pending` et e-mail au client retenus jusqu'à la certification.
+- Réponse DGI perdue → statut `UNKNOWN` : JAMAIS renvoyée sans confirmation humaine (double certification, donc impôt en double).
+- Le serveur de test de la DGI n'est pas chiffré : seules des pièces fictives y partent. La clé API se saisit à l'écran (chiffrée), jamais dans le code.
+- Module client `accounting` (opt-in) : journal de paie SYSCOHADA, comptes modifiables, export CSV/XLSX.
+
 **Tables par tenant** : socle `users, employees, departments, legal_entities, contracts, payroll_rules, pay_periods, pay_slips, variable_elements, absence_types, absence_balances, absences, recruitment_jobs, applications, trainings, training_sessions, training_enrollments, expense_reports, expense_lines, career_skills, employee_skills, evaluations, hr_events, employee_documents, employee_photos, notifications, audit_log, refresh_tokens, workflow_configs, mobile_money_payments, cnps_declarations, disa_records` — plus les tables des modules du cycle de vie des talents et de la conformité (`disciplinary_actions`, `offboarding_*`, enquêtes de climat, `succession_plans/_candidates`, `job_profiles`, `competency_framework`, `employee_competencies`, `mobility_requests`, sessions de calibrage, classification, signature, habilitations, badgeuse, simulations d'entretien…).
 
 > **La liste des tables n'est PAS la source de vérité** : chaque module crée les siennes dans
@@ -104,10 +115,10 @@ Mode opératoire super_admin → `docs/GUIDE-FACTURATION.md`.
 > énumération.
 
 **Modules activables par tenant** — source de vérité : `MODULE_KEYS` dans
-`apps/api/src/services/tenant-modules.service.ts` (29 clés). `platform.tenants.enabled_modules`
-(jsonb) ne stocke que les **surcharges** ; un module absent prend son défaut. **Trois modules
-sont opt-in** (défaut `false`, activables par le super_admin) : `dg_view`, `attendance` et
-`interview_sim` ; tous les autres sont actifs par défaut (`MODULE_DEFAULTS`). L'application est faite par un hook `preHandler` global (`app.ts`)
+`apps/api/src/services/tenant-modules.service.ts` (30 clés). `platform.tenants.enabled_modules`
+(jsonb) ne stocke que les **surcharges** ; un module absent prend son défaut. **Quatre modules
+sont opt-in** (défaut `false`, activables par le super_admin) : `dg_view`, `attendance`,
+`interview_sim` et `accounting` ; tous les autres sont actifs par défaut (`MODULE_DEFAULTS`). L'application est faite par un hook `preHandler` global (`app.ts`)
 qui renvoie `403 { moduleDisabled: true }` ; le front masque en plus la sidebar (defense in depth,
 la vérité reste côté API — OWASP A01).
 
@@ -116,6 +127,7 @@ contracts · payroll · absences · expenses · recruitment · onboarding · tra
 mobile_money · reporting · integrations · ai · org_chart · discipline · offboarding · climate
 succession · competencies · calibration · mobility · classification · signature · security · sage
 dg_view (opt-in) · attendance (opt-in) · interview_sim (opt-in) · employer_brand
+accounting (opt-in)
 ```
 
 > `employee_photos` (PII, `UNIQUE(employee_id)`) est servie par `GET /employees/:id/photo` **authentifié** — **jamais** par `/public/brand/:id`, qui reste réservé aux **logos publics**. Les en-têtes de webhook sont chiffrés au repos (`integration_webhooks.headers_enc`).
@@ -318,6 +330,7 @@ pnpm run dev
 |---|---|
 | Frontend | http://localhost:3001 |
 | API | http://localhost:4001 |
+| Service finance (Java, optionnel, interne) | http://localhost:4091 |
 | Swagger | http://localhost:4001/docs (hors production ; `ENABLE_DOCS=true` pour forcer) |
 | Meilisearch | http://localhost:7701 |
 

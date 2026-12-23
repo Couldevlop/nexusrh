@@ -1403,6 +1403,10 @@ export async function ensurePlatformSchema(): Promise<void> {
       locked_at             timestamptz,
       updated_at            timestamptz NOT NULL DEFAULT now()
     )`,
+    // Facture normalisée (FNE) : identité fiscale du client, lue par le service « finance ».
+    `ALTER TABLE platform.subscriptions ADD COLUMN IF NOT EXISTS billing_ncc varchar(20)`,
+    `ALTER TABLE platform.subscriptions ADD COLUMN IF NOT EXISTS billing_phone varchar(30)`,
+    `ALTER TABLE platform.subscriptions ADD COLUMN IF NOT EXISTS billing_template varchar(3) DEFAULT 'B2B'`,
     // Tenants existants : facturation désactivée (rien n'est émis sans activation explicite).
     `INSERT INTO platform.subscriptions (tenant_id, billing_enabled)
        SELECT id, false FROM platform.tenants ON CONFLICT DO NOTHING`,

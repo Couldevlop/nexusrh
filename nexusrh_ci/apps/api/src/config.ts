@@ -22,6 +22,11 @@ const envSchema = z.object({
   // Clé PRÉCÉDENTE, le temps d'une rotation : déchiffre l'existant, ne chiffre
   // jamais (cf. packages/shared/src/crypto.ts).
   ENCRYPTION_KEY_PREVIOUS: z.string().length(64, 'ENCRYPTION_KEY_PREVIOUS doit être 64 caractères hex (32 bytes)').optional(),
+  /**
+   * Adresse interne du service Java « finance » (FNE et écritures comptables), p. ex.
+   * http://nexusrh-finance:4091. Vide = service absent. Lue par @nexusrhci/shared/finance-client.
+   */
+  FINANCE_SERVICE_URL:   z.union([z.literal(''), z.url({ protocol: /^https?$/ })]).default(''),
   JWT_SECRET:            z.string().min(32),
   // Swagger /docs : exposé uniquement hors production, sauf override explicite.
   ENABLE_DOCS:           z.string().transform(v => v === 'true').prefault('false'),

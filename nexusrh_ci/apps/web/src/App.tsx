@@ -141,6 +141,7 @@ const SecurityPage = lazy(() => import('@/pages/security/SecurityPage'))
 
 // ── Interface SAGE (export amont-paie) ────────────────────────────────────────
 const SagePage = lazy(() => import('@/pages/sage/SagePage'))
+const AccountingPage = lazy(() => import('@/pages/accounting/AccountingPage'))
 
 // ── Marque employeur (tableau de bord agrégé) ────────────────────────────────
 const EmployerBrandPage = lazy(() => import('@/pages/employer-brand/EmployerBrandPage'))
@@ -545,6 +546,14 @@ export default function App() {
               <RoleGuard allowedRoles={['admin','hr_manager']}>
                 <ModuleGuard moduleKey="sage">
                   <SagePage />
+                </ModuleGuard>
+              </RoleGuard>
+            } />
+
+            <Route path="accounting" element={
+              <RoleGuard allowedRoles={['admin','hr_manager']}>
+                <ModuleGuard moduleKey="accounting">
+                  <AccountingPage />
                 </ModuleGuard>
               </RoleGuard>
             } />
