@@ -303,6 +303,10 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
           auditKiosk(kiosk, request, 'attendance.kiosk.punched', 'attendance_punch', result.punchId, {
             employeeId: row.employee_id, direction: result.direction, source: 'qr_badge', offline,
           })
+          if (result.directionsFixed > 0) {
+            // Recalcul du sens des pointages QR postérieurs : un compte, aucune donnée personnelle.
+            auditKiosk(kiosk, request, 'attendance.qr.directions_fixed', 'attendance_punch', result.punchId, { count: result.directionsFixed })
+          }
         }
         return reply.send({
           data: {
@@ -420,6 +424,9 @@ export async function attendanceKioskRoutes(fastify: FastifyInstance) {
           auditKiosk(kiosk, request, 'attendance.kiosk.punched', 'attendance_punch', result.punchId, {
             employeeId: consumed.employeeId, direction: result.direction, source: 'qr_phone', presence: 'kiosk',
           })
+          if (result.directionsFixed > 0) {
+            auditKiosk(kiosk, request, 'attendance.qr.directions_fixed', 'attendance_punch', result.punchId, { count: result.directionsFixed })
+          }
         }
         return reply.send({
           data: {

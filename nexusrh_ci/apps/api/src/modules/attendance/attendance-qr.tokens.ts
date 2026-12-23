@@ -222,6 +222,61 @@ export function decideAutoDirection(
     : { kind: 'punch', direction: 'in' }
 }
 
+/**
+ * Sources dont le sens est décidé automatiquement (badge à la borne, téléphone
+ * — code de présence compris). Toute autre source (`manual` saisi par la RH,
+ * appareil physique) est un point d'ancrage : son sens n'est jamais réécrit.
+ */
+export const QR_AUTO_SOURCES: readonly string[] = ['qr_badge', 'qr_phone']
+
+export interface ChainPunch {
+  id: string
+  punchedAt: Date
+  direction: string
+  source: string
+}
+
+export interface DirectionFix {
+  id: string
+  punchedAt: Date
+  from: string
+  to: 'in' | 'out'
+}
+
+/**
+ * Horizon de correction après un pointage inséré ou retiré dans le passé :
+ * une journée de travail. Au-delà, on ne réécrit plus rien (un oubli de la
+ * veille ne doit jamais inverser les pointages du lendemain).
+ */
+export const RECHAIN_HORIZON_MS = 16 * 3_600_000
+
+/**
+ * Pointages QR à corriger quand la chaîne change DANS LE PASSÉ : rejeu hors
+ * ligne inséré, ou pointage hors ligne rejeté par la RH. `start` = pointage qui
+ * précède désormais `later` (`null` s'il n'y en a pas) ; `later` = pointages
+ * suivants, par heure croissante. Chacun prend le sens que
+ * `decideAutoDirection` lui aurait donné avec ce prédécesseur.
+ * Le parcours s'arrête au premier point d'ancrage (source non QR) ou au premier
+ * sens déjà juste : ce qui suit en découle et n'a donc pas changé.
+ */
+export function rechainDirections(
+  start: LastPunch | null,
+  later: readonly ChainPunch[],
+  maxShiftHours: number = DEFAULT_MAX_SHIFT_HOURS,
+): DirectionFix[] {
+  const fixes: DirectionFix[] = []
+  let prev = start
+  for (const p of later) {
+    if (!QR_AUTO_SOURCES.includes(p.source)) break
+    const near = prev !== null && p.punchedAt.getTime() - prev.punchedAt.getTime() < maxShiftHours * 3_600_000
+    const expected: 'in' | 'out' = near && prev?.direction === 'in' ? 'out' : 'in'
+    if (p.direction === expected) break
+    fixes.push({ id: p.id, punchedAt: p.punchedAt, from: p.direction, to: expected })
+    prev = { punchedAt: p.punchedAt, direction: expected }
+  }
+  return fixes
+}
+
 /** Bornes [début, fin[ du jour UTC (Abidjan = UTC+0, convention du module). */
 export function utcDayBounds(nowMs: number): { start: Date; end: Date; workDate: string } {
   const d = new Date(nowMs)

@@ -5,7 +5,7 @@
  * portent sur l'effet (pointage écrit ou non, pour qui, dans quel sens) et
  * non sur l'ordre des requêtes.
  */
-import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
 import Fastify, { type FastifyInstance } from 'fastify'
 
 interface Employee {
@@ -219,13 +219,14 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
     return { rows: rows.map((x) => ({ ...x, kiosk_id: x.device_id, outage_id: (JSON.parse(x.raw) as { outageId?: string }).outageId ?? null })) }
   }
   if (sql.includes('attendance_punches') && sql.includes('SET raw = raw ||')) {
-    const x = db.punches.find((y) => y.schema === s && y.id === p[0])
+    const x = db.punches.find((y) => y.schema === s && y.id === p[0] && JSON.parse(y.raw).review === 'pending')
     if (x) x.raw = JSON.stringify({ ...JSON.parse(x.raw), review: 'validated', reviewedBy: p[1] })
-    return { rows: [] }
+    return { rows: x ? [{ id: x.id }] : [] }
   }
   if (sql.startsWith('DELETE FROM') && sql.includes('attendance_punches')) {
-    db.punches = db.punches.filter((y) => !(y.schema === s && y.id === p[0]))
-    return { rows: [] }
+    const gone = db.punches.filter((y) => y.schema === s && y.id === p[0] && JSON.parse(y.raw).review === 'pending')
+    db.punches = db.punches.filter((y) => !gone.includes(y))
+    return { rows: gone.map((y) => ({ id: y.id })) }
   }
   // ── photos de contrôle
   if (sql.includes('attendance_punch_photos')) {
@@ -236,6 +237,7 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
       return { rows: [] }
     }
     if (sql.startsWith('DELETE')) {
+      if (sql.includes('punch_id = $1')) { db.photos = db.photos.filter((x) => !(x.schema === s && x.punch_id === p[0])); return { rows: [] } }
       const limit = Date.now() - (p[0] as number) * 86_400_000
       db.photos = db.photos.filter((x) => !(x.schema === s && x.created_at.getTime() < limit))
       return { rows: [] }
@@ -391,6 +393,22 @@ async function fakeQuery(sql: string, params: unknown[] = []): Promise<{ rows: u
   if (sql.includes('attendance_punches') && sql.includes('dedup_key = $2')) {
     const hit = db.punches.find((x) => x.schema === s && x.device_id === p[0] && x.dedup_key === p[1])
     return { rows: hit ? [{ punched_at: hit.punched_at, direction: hit.direction }] : [] }
+  }
+  // Correction du sens : mêmes gardes qu'en base (salarié, sources automatiques seulement).
+  if (sql.startsWith('UPDATE') && sql.includes('attendance_punches') && sql.includes('SET direction = $2')) {
+    const x = db.punches.find((y) => y.schema === s && y.id === p[0] && y.employee_id === p[4] && (p[5] as string[]).includes(y.source))
+    if (x) {
+      const raw = JSON.parse(x.raw) as { directionFixedBy?: string[] }
+      x.direction = p[1] as string
+      x.raw = JSON.stringify({ ...raw, directionFixedFrom: p[2], directionFixedBy: [...(raw.directionFixedBy ?? []), p[3]] })
+    }
+    return { rows: [] }
+  }
+  if (sql.includes('attendance_punches') && sql.includes('punched_at > $2 AND punched_at <= $3')) {
+    return {
+      rows: db.punches.filter((x) => x.schema === s && x.employee_id === p[0] && x.punched_at > (p[1] as Date) && x.punched_at <= (p[2] as Date))
+        .sort((a, b) => a.punched_at.getTime() - b.punched_at.getTime()),
+    }
   }
   if (sql.includes('FROM') && sql.includes('attendance_punches')) {
     const [emp, upTo] = p as [string, Date]
@@ -1665,3 +1683,105 @@ describe('Hors ligne — seule une panne constatée par le serveur permet l’he
   })
 })
 
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Hors ligne — sens des pointages rétabli après un rejeu dans le passé', () => {
+  const H = 3_600_000
+  const NOW = Date.UTC(2026, 11, 15, 18, 0, 0)
+  const at = (h: number, m = 0) => new Date(Date.UTC(2026, 11, 15, h, m, 0))
+  const sid = (n: number) => `5c1f0000-0000-4000-8000-${String(1000 + n).padStart(12, '0')}`
+  const scanWith = (payload: Record<string, unknown>) =>
+    app.inject({ method: 'POST', url: '/public/attendance-kiosk/scan', headers: { 'x-kiosk-token': kioskToken }, payload })
+  const reject = (id: string) =>
+    app.inject({ method: 'POST', url: `/attendance/qr/offline-punches/${id}/reject`, headers: bearer(tokenFor('hr_manager', 'rh@sotra.ci')) })
+  const put = (when: Date, direction: string, source = 'qr_badge') => {
+    db.punches.push({ id: nextId(), schema: SOTRA, employee_id: EMP_AWA, device_id: KIOSK_BKE, punched_at: when, direction, source, raw: '{}' })
+  }
+  const chain = () => [...db.punches].filter((x) => x.employee_id === EMP_AWA)
+    .sort((a, b) => a.punched_at.getTime() - b.punched_at.getTime()).map((x) => x.direction)
+  const pendingId = () => db.punches.find((x) => (JSON.parse(x.raw) as { review?: string }).review === 'pending')!.id
+  let code = ''
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(NOW)
+    code = generateBadgeCode()
+    db.badges.push({ id: 'b-awa', schema: SOTRA, employee_id: EMP_AWA, token_hash: sha256Hex(code), revoked_at: null })
+    db.kiosks[0]!.last_seen_at = new Date(NOW - 14 * H)
+    await app.inject({ method: 'POST', url: '/public/attendance-kiosk/heartbeat', headers: { 'x-kiosk-token': kioskToken } })
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('rejeu entre une entrée et une sortie : les suivants reprennent l’alternance, audité sans donnée personnelle', async () => {
+    put(at(8), 'in'); put(at(13), 'out'); put(at(17), 'in')
+    expect((await scanWith({ code, scanId: sid(1), scannedAt: at(12).toISOString() })).statusCode).toBe(200)
+    expect(chain()).toEqual(['in', 'out', 'in', 'out'])
+    const fixed = auditMock.mock.calls.filter((c) => JSON.stringify(c).includes('attendance.qr.directions_fixed'))
+    expect(fixed).toHaveLength(1)
+    expect(JSON.stringify(fixed)).toContain('"count":2')
+    expect(JSON.stringify(fixed)).not.toContain(EMP_AWA)
+  })
+
+  it('le téléphone (code de présence compris) est corrigé comme le badge', async () => {
+    put(at(8), 'in'); put(at(13), 'out', 'qr_phone')
+    await scanWith({ code, scanId: sid(2), scannedAt: at(12).toISOString() })
+    expect(chain()).toEqual(['in', 'out', 'in'])
+  })
+
+  it('rejeux concurrents dans le désordre : la séquence finale alterne toujours', async () => {
+    const res = await Promise.all([15, 9, 13, 11].map((h, i) =>
+      scanWith({ code, scanId: sid(10 + i), scannedAt: at(h).toISOString() })))
+    expect(res.map((r) => r.statusCode)).toEqual([200, 200, 200, 200])
+    expect(chain()).toEqual(['in', 'out', 'in', 'out'])
+  })
+
+  it.each(['manual', 'device'])('point d’ancrage « %s » : jamais modifié, ni ce qui le suit', async (source) => {
+    put(at(8), 'in'); put(at(13), 'out', source); put(at(14), 'in')
+    await scanWith({ code, scanId: sid(20), scannedAt: at(12).toISOString() })
+    expect(chain()).toEqual(['in', 'out', 'out', 'in'])
+    expect(JSON.stringify(auditMock.mock.calls)).not.toContain('directions_fixed')
+  })
+
+  it('rejet RH : les pointages réels inversés par le rejeu retrouvent leur sens', async () => {
+    put(at(8), 'in'); put(at(13), 'out'); put(at(17), 'in')
+    await scanWith({ code, scanId: sid(30), scannedAt: at(12).toISOString() })
+    expect(chain()).toEqual(['in', 'out', 'in', 'out'])
+    const id = pendingId()
+    expect((await reject(id)).statusCode).toBe(200)
+    expect(chain()).toEqual(['in', 'out', 'in'])
+    // Second clic, ou autre RH : plus rien à rejeter.
+    expect((await reject(id)).statusCode).toBe(404)
+  })
+
+  it('rejet du tout premier pointage : le suivant redevient une entrée', async () => {
+    put(at(8), 'in')
+    await scanWith({ code, scanId: sid(31), scannedAt: at(7).toISOString() })
+    expect(chain()).toEqual(['in', 'out'])
+    await reject(pendingId())
+    expect(chain()).toEqual(['in'])
+  })
+
+  it('poste de nuit : les DEUX journées touchées sont recalculées', async () => {
+    vi.setSystemTime(Date.UTC(2026, 11, 16, 7, 0, 0))
+    db.outages = [{ id: nextId(), schema: SOTRA, kiosk_id: KIOSK_SOTRA, started_at: at(20), ended_at: at(23, 59) }]
+    db.kiosks[0]!.last_seen_at = new Date()
+    put(at(20), 'in'); put(new Date(Date.UTC(2026, 11, 16, 6, 0, 0)), 'out')
+    recomputeMock.mockClear()
+    await scanWith({ code, scanId: sid(40), scannedAt: at(23).toISOString() })
+    expect(chain()).toEqual(['in', 'out', 'in'])
+    expect(recomputeMock).toHaveBeenCalledWith(SOTRA, [EMP_AWA], ['2026-12-15', '2026-12-16'])
+  })
+
+  it('seuil du tenant à 4 h : la chaîne est corrigée au-delà de 4 h après le rejeu', async () => {
+    db.maxShiftHours = 4
+    put(at(8), 'in'); put(at(11), 'out'); put(at(14), 'in'); put(at(17), 'out')
+    await scanWith({ code, scanId: sid(41), scannedAt: at(10).toISOString() })
+    expect(chain()).toEqual(['in', 'out', 'in', 'out', 'in'])
+  })
+
+  it('même passage déjà enregistré juste après (moins de 2 min) : doublon, rien n’est écrit', async () => {
+    put(at(12, 1), 'in')
+    const res = await scanWith({ code, scanId: sid(42), scannedAt: at(12).toISOString() })
+    expect(res.json().data.status).toBe('duplicate')
+    expect(chain()).toEqual(['in'])
+  })
+})

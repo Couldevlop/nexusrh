@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   BADGE_ALPHABET, QR_WINDOW_MS, decideAutoDirection, displayName, generateBadgeCode, generateKioskToken,
   normalizeBadgeCode, normalizeDeviceId, parseKioskToken, signRotatingToken, verifyRotatingToken,
-  checkGeofence, haversineMeters, roundCoord, clampMaxShiftHours,
+  checkGeofence, haversineMeters, roundCoord, clampMaxShiftHours, rechainDirections,
 } from './attendance-qr.tokens.js'
 
 const KIOSK_A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -124,6 +124,23 @@ describe('Code de badge (mode B)', () => {
     expect(normalizeBadgeCode(` ${code.toLowerCase()}\r\n`)).toBe(code)
     expect(normalizeBadgeCode('https://exemple.ci')).toBeNull()
     expect(normalizeBadgeCode('NXBAAAA')).toBeNull()
+  })
+})
+
+describe('Correction du sens après un changement dans le passé', () => {
+  const t = (h: number) => new Date(Date.UTC(2026, 11, 15, h))
+  const p = (h: number, direction: string, source = 'qr_badge') => ({ id: `p${h}`, punchedAt: t(h), direction, source })
+  it('inverse la suite, s’arrête au premier sens déjà juste', () => {
+    expect(rechainDirections({ punchedAt: t(9), direction: 'in' }, [p(10, 'in'), p(12, 'out'), p(13, 'out')]).map((f) => [f.id, f.to]))
+      .toEqual([['p10', 'out'], ['p12', 'in']])
+    expect(rechainDirections({ punchedAt: t(9), direction: 'in' }, [p(10, 'out'), p(12, 'out')])).toEqual([])
+  })
+  it('sans prédécesseur, ou prédécesseur trop ancien : entrée', () => {
+    expect(rechainDirections(null, [p(10, 'out')]).map((f) => f.to)).toEqual(['in'])
+    expect(rechainDirections({ punchedAt: t(1), direction: 'in' }, [p(10, 'out')], 4).map((f) => f.to)).toEqual(['in'])
+  })
+  it('jamais au-delà d’un pointage manuel', () => {
+    expect(rechainDirections({ punchedAt: t(9), direction: 'in' }, [p(10, 'in', 'manual'), p(12, 'in')])).toEqual([])
   })
 })
 

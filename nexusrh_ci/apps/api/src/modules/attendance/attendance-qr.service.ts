@@ -23,7 +23,9 @@ import { isValidSchemaName } from '../../utils/schema-name.js'
 import { getModulesForSchema } from '../../services/tenant-modules.service.js'
 import { recomputeAttendanceDays } from './attendance.routes.js'
 import {
-  clampMaxShiftHours, decideAutoDirection, hashesEqual, parseKioskToken, sha256Hex, utcDayBounds, waitForFloor,
+  clampMaxShiftHours, decideAutoDirection, DUPLICATE_SCAN_MS, hashesEqual, parseKioskToken, QR_AUTO_SOURCES,
+  RECHAIN_HORIZON_MS, rechainDirections, sha256Hex, utcDayBounds, waitForFloor,
+  type ChainPunch, type DirectionFix, type LastPunch,
 } from './attendance-qr.tokens.js'
 
 // ── QR en SVG ─────────────────────────────────────────────────────────────
@@ -217,7 +219,11 @@ export interface AutoPunchInput {
 }
 
 export type AutoPunchResult =
-  | { status: 'punched'; punchId: string; direction: 'in' | 'out'; at: Date; deviceStatus: DeviceStatus | null; missingOutSince: Date | null }
+  | {
+    status: 'punched'; punchId: string; direction: 'in' | 'out'; at: Date; deviceStatus: DeviceStatus | null; missingOutSince: Date | null
+    /** Pointages QR postérieurs dont le sens a été corrigé (rejeu placé dans le passé). */
+    directionsFixed: number
+  }
   | { status: 'duplicate'; direction: 'in' | 'out' | 'unknown'; at: Date; replay: boolean }
   | { status: 'stale'; direction: 'in' | 'out'; at: Date }
   | { status: 'offline_rejected' }
@@ -275,6 +281,112 @@ async function classifyDevice(db: Queryable, schema: string, employeeId: string,
   return match?.is_reference ? 'known' : 'unusual'
 }
 
+/** Clé du verrou consultatif propre à un salarié (tous les écrivains QR la partagent). */
+function employeeLockKey(schema: string, employeeId: string): string {
+  return `attendance-qr|${schema}|${employeeId}`
+}
+
+/** Dernier pointage du salarié (toutes sources) au plus tard à `upTo`. */
+async function loadLastPunch(db: Queryable, schema: string, employeeId: string, upTo: Date): Promise<LastPunch | null> {
+  const r = await db.query<LastPunchRow>(
+    `SELECT punched_at, direction FROM "${schema}".attendance_punches
+      WHERE employee_id = $1 AND punched_at <= $2
+      ORDER BY punched_at DESC
+      LIMIT 1`,
+    [employeeId, upTo],
+  )
+  const row = r.rows[0]
+  return row ? { punchedAt: asDate(row.punched_at), direction: row.direction } : null
+}
+
+/** Pointages du salarié postérieurs à `after`, par heure croissante, dans l'horizon de correction. */
+async function loadLaterPunches(db: Queryable, schema: string, employeeId: string, after: Date): Promise<ChainPunch[]> {
+  const r = await db.query<{ id: string; punched_at: Date | string; direction: string; source: string }>(
+    `SELECT id, punched_at, direction, source FROM "${schema}".attendance_punches
+      WHERE employee_id = $1 AND punched_at > $2 AND punched_at <= $3
+      ORDER BY punched_at ASC, id ASC`,
+    [employeeId, after, new Date(after.getTime() + RECHAIN_HORIZON_MS)],
+  )
+  return r.rows.map((x) => ({ id: x.id, punchedAt: asDate(x.punched_at), direction: x.direction, source: x.source }))
+}
+
+/**
+ * Écrit les corrections de sens. `causeId` = pointage inséré ou retiré qui les
+ * provoque, ajouté à `raw.directionFixedBy` : la paie suspend les retenues d'une
+ * journée corrigée par un pointage que la RH n'a pas encore validé.
+ */
+async function applyDirectionFixes(
+  db: Queryable, schema: string, employeeId: string, fixes: readonly DirectionFix[], causeId: string,
+): Promise<void> {
+  for (const f of fixes) {
+    await db.query(
+      `UPDATE "${schema}".attendance_punches
+          SET direction = $2,
+              raw = COALESCE(raw, '{}'::jsonb) || jsonb_build_object(
+                'directionFixedFrom', $3::text,
+                'directionFixedBy', COALESCE(raw->'directionFixedBy', '[]'::jsonb) || jsonb_build_array($4::text))
+        WHERE id = $1 AND employee_id = $5 AND source = ANY($6::text[])`,
+      [f.id, f.to, f.from, causeId, employeeId, [...QR_AUTO_SOURCES]],
+    )
+  }
+}
+
+function daysOf(fixes: readonly DirectionFix[]): string[] {
+  return fixes.map((f) => utcDayBounds(f.punchedAt.getTime()).workDate)
+}
+
+export interface OfflinePunchToReject {
+  id: string; employee_id: string; punched_at: Date | string; direction: string
+  device_id: string; dedup_key: string; outage_id: string | null
+}
+
+/**
+ * Rejet RH d'un pointage hors ligne : rejet mémorisé, photo et pointage retirés,
+ * sens des pointages QR suivants rétabli — le tout sous le verrou du salarié et
+ * dans une seule transaction. Sans le dernier point, un vrai pointage inversé
+ * par le rejeu resterait inversé après son rejet. `null` = plus en attente
+ * (validé ou rejeté entre-temps).
+ */
+export async function rejectOfflinePunch(
+  schema: string, punch: OfflinePunchToReject, rejectedBy: string,
+): Promise<{ directionsFixed: number } | null> {
+  if (!isValidSchemaName(schema)) throw new Error('Schéma tenant invalide')
+  const at = asDate(punch.punched_at)
+  const client = await pool.connect()
+  let fixes: DirectionFix[]
+  try {
+    await client.query('BEGIN')
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [employeeLockKey(schema, punch.employee_id)])
+    const removed = await client.query<{ id: string }>(
+      `DELETE FROM "${schema}".attendance_punches WHERE id = $1 AND (raw->>'review') = 'pending' RETURNING id`, [punch.id],
+    )
+    if (removed.rows.length === 0) {
+      await client.query('ROLLBACK')
+      return null
+    }
+    await client.query(
+      `INSERT INTO "${schema}".attendance_offline_rejections
+         (kiosk_id, dedup_key, employee_id, punched_at, direction, rejected_by, outage_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::uuid) ON CONFLICT (kiosk_id, dedup_key) DO NOTHING`,
+      [punch.device_id, punch.dedup_key, punch.employee_id, at, punch.direction, rejectedBy, punch.outage_id],
+    )
+    await client.query(`DELETE FROM "${schema}".attendance_punch_photos WHERE punch_id = $1`, [punch.id])
+    const maxShiftHours = await loadMaxShiftHours(client, schema)
+    const start = await loadLastPunch(client, schema, punch.employee_id, at)
+    fixes = rechainDirections(start, await loadLaterPunches(client, schema, punch.employee_id, at), maxShiftHours)
+    await applyDirectionFixes(client, schema, punch.employee_id, fixes, punch.id)
+    await client.query('COMMIT')
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined)
+    throw err
+  } finally {
+    client.release()
+  }
+  await recomputeAttendanceDays(schema, [punch.employee_id], [...new Set([utcDayBounds(at.getTime()).workDate, ...daysOf(fixes)])])
+    .catch(() => undefined)
+  return { directionsFixed: fixes.length }
+}
+
 /**
  * Enregistre un pointage QR pour `employeeId` (déjà vérifié par l'appelant :
  * salarié actif du tenant `schema`). `device_id` porte l'identifiant de la
@@ -288,11 +400,12 @@ export async function recordAutoPunch(schema: string, employeeId: string, input:
   const dedupKey = input.dedupKey ? `${input.source}|${input.dedupKey}` : `${input.source}|${employeeId}|${now.toISOString()}`
   const client = await pool.connect()
   let result: AutoPunchResult
+  const fixedDays: string[] = []
   try {
     await client.query('BEGIN')
     // Verrou consultatif de transaction, propre au salarié : sérialise
     // « lire le dernier pointage → décider → écrire ».
-    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`attendance-qr|${schema}|${employeeId}`])
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [employeeLockKey(schema, employeeId)])
 
     // Idempotence : un rejeu (file hors ligne, double soumission) renvoie le
     // pointage d'origine — ni un second pointage, ni un sens inversé.
@@ -324,18 +437,21 @@ export async function recordAutoPunch(schema: string, employeeId: string, input:
     const maxShiftHours = await loadMaxShiftHours(client, schema)
     // Dernier pointage AU PLUS TARD à l'heure de celui-ci (un scan hors ligne
     // rejoué se place à son heure de lecture), sans borne de jour calendaire.
-    const last = await client.query<LastPunchRow>(
-      `SELECT punched_at, direction FROM "${schema}".attendance_punches
-        WHERE employee_id = $1 AND punched_at <= $2
-        ORDER BY punched_at DESC
-        LIMIT 1`,
-      [employeeId, now],
-    )
-    const row = last.rows[0]
-    const lastPunch = row ? { punchedAt: asDate(row.punched_at), direction: row.direction } : null
+    const lastPunch = await loadLastPunch(client, schema, employeeId, now)
     const decision = decideAutoDirection(lastPunch, input.nowMs, maxShiftHours)
+    // Pointages déjà écrits APRÈS cette heure (rejeu hors ligne placé dans le
+    // passé) : relus sous le même verrou pour le doublon « vers l'avant » et la
+    // correction de leur sens.
+    const laterPunches = await loadLaterPunches(client, schema, employeeId, now)
+    const next = laterPunches[0]
 
-    if (decision.kind === 'duplicate') {
+    if (decision.kind === 'punch' && next && next.punchedAt.getTime() - input.nowMs < DUPLICATE_SCAN_MS) {
+      // Le même passage a déjà été enregistré juste après (scan en ligne puis
+      // rejeu de la file) : symétrique de la règle des 2 minutes.
+      await client.query('COMMIT')
+      const d = next.direction === 'in' || next.direction === 'out' ? next.direction : 'unknown'
+      result = { status: 'duplicate', direction: d, at: next.punchedAt, replay: false }
+    } else if (decision.kind === 'duplicate') {
       await client.query('COMMIT')
       result = { status: 'duplicate', direction: decision.previousDirection, at: decision.previousAt, replay: false }
     } else if (input.expectedDirection && decision.direction !== input.expectedDirection) {
@@ -379,14 +495,19 @@ export async function recordAutoPunch(schema: string, employeeId: string, input:
           ],
         )
       }
+      // Alternance rétablie : les pointages QR postérieurs prennent le sens
+      // qu'ils auraient eu avec celui-ci (jamais `manual` ni appareil physique).
+      const fixes = rechainDirections({ punchedAt: now, direction: decision.direction }, laterPunches, maxShiftHours)
+      await applyDirectionFixes(client, schema, employeeId, fixes, punchId)
       await client.query(
         `UPDATE "${schema}".attendance_kiosks SET last_punch_at = $2 WHERE id = $1 AND (last_punch_at IS NULL OR last_punch_at < $2)`,
         [input.kioskId, now],
       )
       await client.query('COMMIT')
+      fixedDays.push(...daysOf(fixes))
       result = {
         status: 'punched', punchId, direction: decision.direction, at: now, deviceStatus,
-        missingOutSince: decision.missingOutSince ?? null,
+        missingOutSince: decision.missingOutSince ?? null, directionsFixed: fixes.length,
       }
     }
   } catch (err) {
@@ -399,7 +520,7 @@ export async function recordAutoPunch(schema: string, employeeId: string, input:
   if (result.status === 'punched') {
     // Retard / présence du jour suivent immédiatement (le balayage quotidien ne
     // traite que la veille). Un échec de recalcul ne perd pas le pointage.
-    await recomputeAttendanceDays(schema, [employeeId], [workDate]).catch(() => undefined)
+    await recomputeAttendanceDays(schema, [employeeId], [...new Set([workDate, ...fixedDays])]).catch(() => undefined)
   }
   return result
 }
@@ -412,15 +533,7 @@ export async function recordAutoPunch(schema: string, employeeId: string, input:
 export async function previewAutoDirection(schema: string, employeeId: string, nowMs: number): Promise<ReturnType<typeof decideAutoDirection>> {
   if (!isValidSchemaName(schema)) throw new Error('Schéma tenant invalide')
   const maxShiftHours = await loadMaxShiftHours(pool, schema)
-  const last = await pool.query<LastPunchRow>(
-    `SELECT punched_at, direction FROM "${schema}".attendance_punches
-      WHERE employee_id = $1 AND punched_at <= $2
-      ORDER BY punched_at DESC
-      LIMIT 1`,
-    [employeeId, new Date(nowMs)],
-  )
-  const row = last.rows[0]
-  return decideAutoDirection(row ? { punchedAt: asDate(row.punched_at), direction: row.direction } : null, nowMs, maxShiftHours)
+  return decideAutoDirection(await loadLastPunch(pool, schema, employeeId, new Date(nowMs)), nowMs, maxShiftHours)
 }
 
 /** Marge de part et d'autre d'une panne (horloge de la tablette déjà corrigée). */

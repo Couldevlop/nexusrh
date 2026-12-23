@@ -31,7 +31,7 @@ import { auditTenant } from '../../utils/audit-log.js'
 import { actorEmployeeSql } from '../../utils/actor-employee.js'
 import { ensureTenantSchemaHook } from '../../utils/tenant-schema-hook.js'
 import { requestHrScope, legalEntityInHrScope, employeeInHrScope } from '../../utils/hr-scope.js'
-import { kioskAcceptsEmployee, previewAutoDirection, qrSvg, recordLivePunch } from './attendance-qr.service.js'
+import { kioskAcceptsEmployee, previewAutoDirection, qrSvg, recordLivePunch, rejectOfflinePunch } from './attendance-qr.service.js'
 import { createPresenceCode, PRESENCE_QR_PREFIX } from './attendance-presence.service.js'
 import { PHOTO_RETENTION_DAYS } from './attendance-photo.service.js'
 import { recomputeAttendanceDays } from './attendance.routes.js'
@@ -663,6 +663,9 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
             employeeId: employee.id, kioskId: kiosk.id, direction: result.direction, source: 'qr_phone',
             deviceStatus: result.deviceStatus,
           })
+          if (result.directionsFixed > 0) {
+            audit(request, 'attendance.qr.directions_fixed', 'attendance_punch', result.punchId, { count: result.directionsFixed })
+          }
         }
         return reply.send({
           data: {
@@ -815,12 +818,15 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
       try {
         const row = await pendingOfflinePunch(request, id)
         if (!row) return reply.status(404).send({ error: 'Pointage introuvable' })
-        await pool.query(
+        const done = await pool.query<{ id: string }>(
           `UPDATE "${schema}".attendance_punches
               SET raw = raw || jsonb_build_object('review', 'validated', 'reviewedBy', $2::text, 'reviewedAt', now())
-            WHERE id = $1`,
+            WHERE id = $1 AND (raw->>'review') = 'pending'
+          RETURNING id`,
           [id, request.user.sub],
         )
+        // Rejeté entre-temps par un autre RH : ne jamais annoncer une validation sans effet.
+        if (done.rows.length === 0) return reply.status(404).send({ error: 'Pointage introuvable' })
         audit(request, 'attendance.offline_punch.validated', 'attendance_punch', id, {
           employeeId: row.employee_id, punchedAt: new Date(row.punched_at).toISOString(), direction: row.direction,
         })
@@ -842,18 +848,14 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
       try {
         const row = await pendingOfflinePunch(request, id)
         if (!row) return reply.status(404).send({ error: 'Pointage introuvable' })
-        await pool.query(
-          `INSERT INTO "${schema}".attendance_offline_rejections
-             (kiosk_id, dedup_key, employee_id, punched_at, direction, rejected_by, outage_id)
-           VALUES ($1, $2, $3, $4, $5, $6, $7::uuid) ON CONFLICT (kiosk_id, dedup_key) DO NOTHING`,
-          [row.device_id, row.dedup_key, row.employee_id, row.punched_at, row.direction, request.user.sub, row.outage_id],
-        )
-        await pool.query(`DELETE FROM "${schema}".attendance_punch_photos WHERE punch_id = $1`, [id]).catch(() => undefined)
-        await pool.query(`DELETE FROM "${schema}".attendance_punches WHERE id = $1`, [id])
+        const rejected = await rejectOfflinePunch(schema, row, request.user.sub)
+        if (!rejected) return reply.status(404).send({ error: 'Pointage introuvable' })
         audit(request, 'attendance.offline_punch.rejected', 'attendance_punch', id, {
           employeeId: row.employee_id, punchedAt: new Date(row.punched_at).toISOString(), direction: row.direction,
         })
-        await recomputeAttendanceDays(schema, [row.employee_id], [workDateOf(row.punched_at)]).catch(() => undefined)
+        if (rejected.directionsFixed > 0) {
+          audit(request, 'attendance.qr.directions_fixed', 'attendance_punch', id, { count: rejected.directionsFixed })
+        }
         return { data: { id, review: 'rejected' } }
       } catch {
         return reply.status(500).send({ error: 'Échec du rejet' })
