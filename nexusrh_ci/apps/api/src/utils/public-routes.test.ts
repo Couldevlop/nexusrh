@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isAnonymousPublicUrl } from './public-routes.js'
+import { isAnonymousPublicUrl, isCsrfExemptUrl } from './public-routes.js'
 
 describe('isAnonymousPublicUrl — routes appelables sans session', () => {
   it('page carrières publique d\'un tenant (liste, détail, candidature)', () => {
@@ -29,5 +29,21 @@ describe('isAnonymousPublicUrl — routes appelables sans session', () => {
     expect(isAnonymousPublicUrl('/cnps/disa/2025/export')).toBe(false)
     expect(isAnonymousPublicUrl('/publicity')).toBe(false)
     expect(isAnonymousPublicUrl('')).toBe(false)
+  })
+})
+
+describe('isCsrfExemptUrl — routes POST hors contrôle CSRF', () => {
+  it('flux d\'authentification, webhooks signés et borne de pointage (jeton en en-tête)', () => {
+    expect(isCsrfExemptUrl('/auth/login')).toBe(true)
+    expect(isCsrfExemptUrl('/mobile-money/webhooks/wave')).toBe(true)
+    expect(isCsrfExemptUrl('/public/attendance-kiosk/scan')).toBe(true)
+    expect(isCsrfExemptUrl('/public/attendance-kiosk/scan?x=1')).toBe(true)
+  })
+
+  it('le pointage du salarié (cookie de session) et les autres routes publiques restent contrôlés', () => {
+    expect(isCsrfExemptUrl('/attendance/qr/punch')).toBe(false)
+    expect(isCsrfExemptUrl('/attendance/kiosks')).toBe(false)
+    expect(isCsrfExemptUrl('/public/demo/request')).toBe(false)
+    expect(isCsrfExemptUrl('/x/public/attendance-kiosk/scan')).toBe(false)
   })
 })

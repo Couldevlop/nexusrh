@@ -6,7 +6,8 @@
     "punches": "Punches",
     "days": "Lateness & absences",
     "warnings": "Warnings",
-    "config": "Configuration"
+    "config": "Configuration",
+    "kiosks": "QR kiosks"
   },
   "dashboard": {
     "loading": "Loading…",
@@ -45,6 +46,13 @@
       "submitting": "Saving…",
       "cancel": "Cancel",
       "error": "Failed to save the punch."
+    },
+    "photo": {
+      "view": "Photo",
+      "title": "Control photo",
+      "close": "Close",
+      "gone": "unavailable",
+      "retention": "Kept for 30 days. Each view is recorded in the audit log."
     }
   },
   "days": {
@@ -94,7 +102,8 @@
     },
     "tiers": {
       "avertissement": "Warning",
-      "demande_explication": "Explanation request"
+      "demande_explication": "Explanation request",
+      "sortie_manquante": "Missing clock-out"
     },
     "statuses": {
       "active": "Active",
@@ -306,5 +315,251 @@
     "maxPercentOfBase": "Deduction cap (% of base salary)",
     "saved": "Payroll link saved.",
     "saveError": "Failed to save the payroll link."
+  },
+  "sources": {
+    "device": "Time clock",
+    "manual": "HR correction",
+    "qr_phone": "Kiosk QR (phone)",
+    "qr_badge": "QR badge",
+    "unusualDevice": "Unusual device",
+    "offlinePending": "Offline, to review",
+    "offlineValidated": "Offline, validated",
+    "noPhoto": "No photo",
+    "timeUnverified": "Time not verifiable (server time)"
+  },
+  "kiosk": {
+    "screen": {
+      "loading": {
+        "title": "Starting the kiosk…",
+        "body": "Checking the pairing."
+      },
+      "unpaired": {
+        "title": "Kiosk not paired",
+        "body": "Open on this tablet the pairing link provided by your HR department (\"QR kiosks\" tab of the Time clock)."
+      },
+      "moduleDisabled": {
+        "title": "Clocking unavailable",
+        "body": "The Time clock module is not enabled for your organisation."
+      },
+      "offline": {
+        "title": "Service temporarily unavailable",
+        "body": "Please try again in a few minutes."
+      },
+      "network": {
+        "title": "Cannot connect",
+        "body": "Check the kiosk's internet connection. Retrying automatically."
+      }
+    },
+    "modeA": {
+      "title": "Scan with your phone",
+      "alt": "Clock-in QR code",
+      "loading": "Loading QR…",
+      "hint": "Open your phone camera, aim at the QR code and sign in if needed. The code changes every 30 seconds.",
+      "hintPresence": "Scan with your phone, then present the code it shows (camera, reader or keypad)."
+    },
+    "modeB": {
+      "title": "Show your badge",
+      "hint": "Hold your QR badge in front of the reader.",
+      "cameraOn": "Turn camera on",
+      "cameraOff": "Turn camera off",
+      "cameraError": "Camera unavailable: use the badge reader.",
+      "inputLabel": "Badge reading",
+      "inputPlaceholder": "Badge reader ready"
+    },
+    "feedback": {
+      "in": "In {{time}}",
+      "out": "Out {{time}}",
+      "duplicate": "Already clocked at {{time}}",
+      "unknown": "Unknown or revoked badge",
+      "wrongSite": "This kiosk is not the one for your site",
+      "locked": "Clocking temporarily unavailable",
+      "error": "Error, please try again",
+      "queued": "Clock-in saved offline at {{time}}, sent when the network is back",
+      "notSaved": "Clock-in NOT recorded: please tell HR",
+      "codeInvalid": "Unknown or expired code",
+      "codeStale": "Outdated code: scan the QR again",
+      "tooManyAttempts": "Too many attempts: wait 30 seconds"
+    },
+    "retrying": "Retrying automatically in a few seconds…",
+    "photoNotice": "A photo is taken at each clock-in, kept for 30 days, viewable by HR.",
+    "offline": {
+      "banner": "Offline — {{count}} clock-in(s) pending",
+      "replaying": "Back online — sending {{count}} pending clock-in(s)",
+      "modeA": "Phone clock-in is unavailable offline. Use your badge.",
+      "refused": "{{count}} offline clock-in(s) refused — to be entered by HR",
+      "dropped": "{{count}} clock-in(s) dropped (over 24 h old or queue full) — to be entered by HR"
+    },
+    "keypad": {
+      "label": "Presence code keypad",
+      "delete": "Delete"
+    }
+  },
+  "pointer": {
+    "loading": "Clocking in progress…",
+    "in": "Clock-in recorded at {{time}}",
+    "out": "Clock-out recorded at {{time}}",
+    "duplicate": "Already clocked at {{time}}",
+    "expired": "QR expired, scan the QR shown on the kiosk again.",
+    "invalid": "Invalid QR, scan the QR shown on the kiosk again.",
+    "notAllowed": "Sign in with your NexusRH account.",
+    "wrongSite": "This kiosk is not the one for your site.",
+    "locked": "Clocking temporarily unavailable.",
+    "error": "Error, please try again.",
+    "login": "Sign in",
+    "unusualDevice": "Clocked from an unusual device: your HR department has been notified.",
+    "confirmTitle": "Kiosk clocking",
+    "confirmHint": "Tap to record your clock-in or clock-out.",
+    "confirm": "Confirm my clock-in/out",
+    "sending": "Clocking in progress…",
+    "locating": "Checking your location…",
+    "notOnSite": "You must be on site to clock in.",
+    "notOnSiteHint": "Allow location access in your browser, move closer to the kiosk, then scan the QR code again.",
+    "ready": "Kiosk clocking",
+    "presenceIn": "Clock-in: present this code at the kiosk",
+    "presenceOut": "Clock-out: present this code at the kiosk",
+    "presenceHint": "Show the QR to the kiosk camera or type the code on its keypad.",
+    "presenceQrAlt": "Presence code QR",
+    "presenceCountdown": "Valid for {{seconds}} more s",
+    "presenceExpiring": "Code expired, scan the kiosk QR again"
+  },
+  "kiosks": {
+    "title": "Clocking kiosks",
+    "new": "New kiosk",
+    "help": "Install a tablet at the entrance and open the pairing link on it. Mode A: the kiosk shows a QR code that employees scan with their phone. Mode B: the kiosk reads the employee's personal QR badge.",
+    "form": {
+      "name": "Kiosk name",
+      "namePlaceholder": "e.g. Main entrance",
+      "entity": "Subsidiary / site",
+      "entityAll": "All subsidiaries",
+      "modePhone": "Mode A — QR shown, scanned by the employee's phone",
+      "modeBadge": "Mode B — personal badge read by the kiosk",
+      "cancel": "Cancel",
+      "submit": "Create kiosk"
+    },
+    "pairingTitle": "Pairing link for \"{{name}}\"",
+    "pairingWarning": "This link is shown only once. Open it on the kiosk tablet, then close this message. Do not share it.",
+    "pairingDone": "I opened the link on the kiosk",
+    "copy": "Copy",
+    "copied": "Link copied",
+    "cols": {
+      "name": "Kiosk",
+      "modes": "Modes",
+      "lastSeen": "Monitoring",
+      "status": "Status",
+      "options": "Controls"
+    },
+    "modeA": "QR shown",
+    "modeB": "Badges",
+    "never": "Never",
+    "statusActive": "Active",
+    "statusRevoked": "Revoked",
+    "rotate": "Renew link",
+    "confirmRotate": "The old link will stop working and the kiosk will have to be paired again. Continue?",
+    "revoke": "Revoke kiosk",
+    "confirmRevoke": "The kiosk will no longer record clock-ins. This cannot be undone.",
+    "revoked": "Kiosk revoked",
+    "empty": "No kiosk configured.",
+    "loadError": "Unable to load kiosks.",
+    "errors": {
+      "create": "Failed to create the kiosk",
+      "rotate": "Failed to renew the link",
+      "revoke": "Failed to revoke",
+      "update": "Failed to update"
+    },
+    "geo": {
+      "enable": "Require being on site (geofence)",
+      "help": "The employee's phone must be within the radius around the kiosk to clock in with mode A. A deterrent, not foolproof: a browser location can be spoofed.",
+      "lat": "Latitude",
+      "lng": "Longitude",
+      "radius": "Radius (m)",
+      "useHere": "Use this device's location",
+      "locating": "Locating…",
+      "unavailable": "Geolocation is not available on this device.",
+      "denied": "Location denied or unavailable.",
+      "edit": "Geofence",
+      "editTitle": "Geofence of \"{{name}}\"",
+      "save": "Save",
+      "saved": "Geofence saved"
+    },
+    "presence": {
+      "label": "Kiosk validation (recommended)",
+      "short": "Kiosk validation",
+      "help": "A phone clock-in is only recorded when the kiosk reads the code shown on the phone.",
+      "offTitle": "Disable kiosk validation",
+      "offWarning": "Without kiosk validation, a link forwarded by a colleague on site is enough to clock in remotely (geofencing alone can be bypassed).",
+      "offConfirm": "Disable",
+      "offShort": "Remote clock-in possible"
+    },
+    "photo": {
+      "label": "Control photo at each clock-in",
+      "short": "Photo",
+      "recommended": "(recommended)",
+      "help": "Low-resolution picture taken by the kiosk camera, kept for 30 days, visible to HR. No facial recognition."
+    },
+    "supervision": {
+      "online": "Online",
+      "offlineSince": "Offline since {{date}}",
+      "lastPunch": "Last clock-in: {{date}}",
+      "none": "none"
+    },
+    "shift": {
+      "label": "“Missing clock-out” threshold (hours)",
+      "save": "Save",
+      "saved": "Threshold saved",
+      "help": "An entry followed by another entry more than N hours later is flagged “missing clock-out” (4 to 24 h, default 16 h)."
+    }
+  },
+  "badges": {
+    "title": "Personal QR badges",
+    "help": "Select employees, then print their badges. A reissued badge replaces the old one, which stops working immediately.",
+    "search": "Search an employee",
+    "issueSelected": "Issue and print ({{count}})",
+    "issue": "Issue",
+    "confirmReissueTitle": "Reissue badges",
+    "confirmReissue": "{{count}} employee(s) already have a badge: the old badge will stop working.",
+    "selectAll": "Select all",
+    "cols": {
+      "employee": "Employee",
+      "badge": "Badge"
+    },
+    "issuedOn": "Issued on {{date}}",
+    "none": "No badge",
+    "revoke": "Revoke badge",
+    "confirmRevoke": "This employee's badge will stop working.",
+    "revoked": "Badge revoked",
+    "resetDevice": "Reset phone",
+    "confirmResetDevice": "The next phone this employee uses to clock in will become their reference device.",
+    "deviceReset": "Reference phone reset",
+    "print": "Print",
+    "closePrint": "Close",
+    "printHint": "{{count}} badge(s) ready. Print them now: they cannot be shown again (reprint = reissue).",
+    "qrAlt": "QR badge of {{name}}",
+    "number": "Employee no.",
+    "loadError": "Unable to load badges.",
+    "errors": {
+      "issue": "Failed to issue badges",
+      "revoke": "Failed to revoke the badge",
+      "reset": "Failed to reset"
+    }
+  },
+  "offlineReview": {
+    "title": "Offline clock-ins to review",
+    "help": "Clock-ins read during a kiosk network outage. They count in the day but produce no payroll deduction until validated.",
+    "empty": "No offline clock-in pending.",
+    "loadError": "Could not load offline clock-ins.",
+    "cols": {
+      "employee": "Employee",
+      "at": "Read at",
+      "direction": "Direction",
+      "kiosk": "Kiosk"
+    },
+    "in": "In",
+    "out": "Out",
+    "validate": "Validate",
+    "reject": "Reject",
+    "confirmReject": "The clock-in will be removed and the day recomputed. Continue?",
+    "validated": "Clock-in validated",
+    "rejected": "Clock-in rejected",
+    "error": "Operation failed"
   }
 }

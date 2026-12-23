@@ -388,6 +388,66 @@ const warningRespondBody = z.object({
     .max(2000, 'Réponse trop longue (2000 caractères maximum)'),
 }).strict()
 
+/**
+ * Recalcule les jours de présence (statut, retard) d'employés sur des dates :
+ * partagé par POST /recompute, la saisie manuelle d'un pointage et la badgeuse
+ * par QR code (attendance-qr.service.ts).
+ */
+export async function recomputeAttendanceDays(schema: string, employeeIds: string[], dates: string[]): Promise<number> {
+  const extras = await loadConfigExtras(schema)
+
+  // Repli tenant : si aucune ligne `attendance_schedules` de portée
+  // 'tenant' n'existe, on utilise les défauts de `attendance_config`
+  // (ou les défauts applicatifs si le tenant n'a pas encore de config).
+  const fallbackTenant: EffectiveSchedule = {
+    expectedStart: extras?.default_expected_start
+      ? extras.default_expected_start.slice(0, 5)
+      : DEFAULT_CONFIG.defaultExpectedStart,
+    toleranceMin: extras?.default_tolerance_min ?? DEFAULT_CONFIG.defaultToleranceMin,
+    expectedEnd: null,
+    workdays: extras?.default_workdays ?? DEFAULT_CONFIG.defaultWorkdays,
+  }
+
+  // Cache des jours fériés CI par année (évite de recalculer Pâques à
+  // chaque date de la plage — `joursFeriesCI` est pure et déterministe).
+  const holidaysByYear = new Map<number, Set<string>>()
+  const isHolidayOn = (workDate: string): boolean => {
+    const year = Number(workDate.slice(0, 4))
+    let set = holidaysByYear.get(year)
+    if (!set) { set = joursFeriesCI(year); holidaysByYear.set(year, set) }
+    return set.has(workDate)
+  }
+
+  let recomputed = 0
+  for (const employeeId of employeeIds) {
+    const departmentId = await loadEmployeeDepartmentId(schema, employeeId)
+    // Isolation tenant : employé introuvable dans CE schéma → ignoré (jamais d'erreur).
+    if (departmentId === undefined) continue
+
+    const rawScopes = await resolveEmployeeSchedule(pool, schema, employeeId, departmentId)
+    const schedule = resolveSchedule({
+      employee: rawScopes.employee,
+      department: rawScopes.department,
+      tenant: rawScopes.tenant ?? fallbackTenant,
+    })
+
+    for (const workDate of dates) {
+      const punches = await loadPunchesForDate(schema, employeeId, workDate)
+      const approvedLeaveId = await loadApprovedLeaveId(schema, employeeId, workDate)
+      const computed = computeDay({
+        workDate,
+        punches,
+        schedule,
+        isHoliday: isHolidayOn(workDate),
+        approvedLeaveId,
+      })
+      await upsertDay(pool, schema, { ...computed, employeeId, expectedStart: schedule.expectedStart })
+      recomputed += 1
+    }
+  }
+  return recomputed
+}
+
 export async function attendanceRoutes(fastify: FastifyInstance) {
   fastify.addHook('preHandler', ensureTenantSchemaHook)
 
@@ -1025,8 +1085,14 @@ export async function attendanceRoutes(fastify: FastifyInstance) {
       if (from && !DATE_RE.test(from)) return reply.status(400).send({ error: 'from invalide (YYYY-MM-DD attendu)' })
       if (to && !DATE_RE.test(to)) return reply.status(400).send({ error: 'to invalide (YYYY-MM-DD attendu)' })
 
+      // device_status : badgeuse QR (mode A) — « unusual » = pointage depuis un
+      // autre appareil que celui de référence du salarié (signalé, non bloquant).
       let sql = `SELECT p.id, p.employee_id, p.raw_employee_ref, p.device_id, p.punched_at,
-                        p.direction, p.source, p.created_at
+                        p.direction, p.source, p.created_at, (p.raw->>'deviceStatus') AS device_status,
+                        -- Badgeuse QR : photo de contrôle (« taken » / « missing »), scan
+                        -- rejoué après coupure réseau, validation par la borne.
+                        (p.raw->>'photo') AS photo_status, ((p.raw->>'offline') = 'true') AS offline,
+                        (p.raw->>'presence') AS presence, (p.raw->>'review') AS review, ((p.raw->>'timeUnverified') = 'true') AS time_unverified
                    FROM "${schema}".attendance_punches p
                    LEFT JOIN "${schema}".employees e ON e.id = p.employee_id
                   WHERE ${await requestHrScope(request, 'e')}`
@@ -1159,65 +1225,6 @@ export async function attendanceRoutes(fastify: FastifyInstance) {
   })
 
   // POST /attendance/recompute — RH. Idempotent (ON CONFLICT DO UPDATE via upsertDay).
-  /**
-   * Recalcule les jours de présence (statut, retard) d'employés sur des dates :
-   * partagé par POST /recompute et la saisie manuelle d'un pointage.
-   */
-  async function recomputeAttendanceDays(schema: string, employeeIds: string[], dates: string[]): Promise<number> {
-    const extras = await loadConfigExtras(schema)
-
-    // Repli tenant : si aucune ligne `attendance_schedules` de portée
-    // 'tenant' n'existe, on utilise les défauts de `attendance_config`
-    // (ou les défauts applicatifs si le tenant n'a pas encore de config).
-    const fallbackTenant: EffectiveSchedule = {
-      expectedStart: extras?.default_expected_start
-        ? extras.default_expected_start.slice(0, 5)
-        : DEFAULT_CONFIG.defaultExpectedStart,
-      toleranceMin: extras?.default_tolerance_min ?? DEFAULT_CONFIG.defaultToleranceMin,
-      expectedEnd: null,
-      workdays: extras?.default_workdays ?? DEFAULT_CONFIG.defaultWorkdays,
-    }
-
-    // Cache des jours fériés CI par année (évite de recalculer Pâques à
-    // chaque date de la plage — `joursFeriesCI` est pure et déterministe).
-    const holidaysByYear = new Map<number, Set<string>>()
-    const isHolidayOn = (workDate: string): boolean => {
-      const year = Number(workDate.slice(0, 4))
-      let set = holidaysByYear.get(year)
-      if (!set) { set = joursFeriesCI(year); holidaysByYear.set(year, set) }
-      return set.has(workDate)
-    }
-
-    let recomputed = 0
-    for (const employeeId of employeeIds) {
-      const departmentId = await loadEmployeeDepartmentId(schema, employeeId)
-      // Isolation tenant : employé introuvable dans CE schéma → ignoré (jamais d'erreur).
-      if (departmentId === undefined) continue
-
-      const rawScopes = await resolveEmployeeSchedule(pool, schema, employeeId, departmentId)
-      const schedule = resolveSchedule({
-        employee: rawScopes.employee,
-        department: rawScopes.department,
-        tenant: rawScopes.tenant ?? fallbackTenant,
-      })
-
-      for (const workDate of dates) {
-        const punches = await loadPunchesForDate(schema, employeeId, workDate)
-        const approvedLeaveId = await loadApprovedLeaveId(schema, employeeId, workDate)
-        const computed = computeDay({
-          workDate,
-          punches,
-          schedule,
-          isHoliday: isHolidayOn(workDate),
-          approvedLeaveId,
-        })
-        await upsertDay(pool, schema, { ...computed, employeeId, expectedStart: schedule.expectedStart })
-        recomputed += 1
-      }
-    }
-    return recomputed
-  }
-
   fastify.post('/recompute', {
     preHandler: [fastify.authorize('admin', 'hr_manager', 'hr_officer')],
     config: { rateLimit: { max: 20, timeWindow: '1 hour' } },

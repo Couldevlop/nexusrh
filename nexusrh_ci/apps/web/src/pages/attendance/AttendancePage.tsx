@@ -3,14 +3,20 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import {
   Clock, Plus, Trash2, Pencil, RefreshCw, Zap, CheckCircle2, XCircle,
-  LayoutDashboard, ListChecks, AlertTriangle, Settings as SettingsIcon, LogIn,
+  LayoutDashboard, ListChecks, AlertTriangle, Settings as SettingsIcon, LogIn, QrCode,
 } from 'lucide-react'
 import { api, formatDate } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import AttendancePayrollLinkCard from './AttendancePayrollLinkCard'
+import AttendanceKiosksTab from './AttendanceKiosksTab'
+import PunchPhotoButton from './PunchPhotoButton'
+import { useAuthStore } from '@/stores/authStore'
 import { confirmDialog } from '@/components/shared/ConfirmDialog'
 
-type Tab = 'dashboard' | 'punches' | 'days' | 'warnings' | 'config'
+type Tab = 'dashboard' | 'punches' | 'days' | 'warnings' | 'config' | 'kiosks'
+
+/** Rôles qui gèrent les bornes QR et les badges (l'API applique la même règle). */
+const KIOSK_ROLES: ReadonlyArray<string> = ['admin', 'hr_manager', 'hr_officer']
 
 /** Message d'erreur lisible depuis une réponse API — jamais un silence. */
 // Le moteur de présence raisonne en heure murale d'Abidjan (GMT, UTC+0) :
@@ -39,6 +45,15 @@ interface DashboardData {
 interface PunchRow {
   id: string; employee_id: string; raw_employee_ref: string | null; device_id: string | null
   punched_at: string; direction: string; source: string; created_at: string
+  /** Badgeuse QR (mode A) : « unusual » = autre appareil que celui de référence. */
+  device_status?: string | null
+  /** Photo de contrôle de la borne : « taken » / « missing » (sans photo). */
+  photo_status?: string | null
+  /** Rejoué après une coupure réseau ; `review` = pending | validated. */
+  offline?: boolean | null
+  review?: string | null
+  /** Rejeu hors panne constatée : pris à l'heure du serveur. */
+  time_unverified?: boolean | null
 }
 
 interface DayRow {
@@ -98,6 +113,8 @@ export default function AttendancePage() {
   const { t } = useTranslation('attendance')
   const qc = useQueryClient()
   const [tab, setTab] = useState<Tab>('dashboard')
+  const role = useAuthStore((s) => s.user?.role)
+  const canManageKiosks = !!role && KIOSK_ROLES.includes(role)
   const [flash, setFlash] = useState<{ ok: boolean; msg: string } | null>(null)
   useEffect(() => {
     if (!flash) return undefined
@@ -386,6 +403,7 @@ export default function AttendancePage() {
         <TabBtn value="days" label={t('tabs.days')} icon={ListChecks} />
         <TabBtn value="warnings" label={t('tabs.warnings')} icon={AlertTriangle} />
         <TabBtn value="config" label={t('tabs.config')} icon={SettingsIcon} />
+        {canManageKiosks && <TabBtn value="kiosks" label={t('tabs.kiosks')} icon={QrCode} />}
       </div>
 
       {/* ── Tableau de bord ── */}
@@ -480,7 +498,24 @@ export default function AttendancePage() {
                       <td className="px-3 py-2 font-medium">{employeeName(p.employee_id)}</td>
                       <td className="px-3 py-2">{t(`directions.${p.direction}`)}</td>
                       <td className="px-3 py-2 text-muted-foreground">{new Date(p.punched_at).toLocaleString(undefined, { timeZone: ATTENDANCE_TZ })}</td>
-                      <td className="px-3 py-2 text-xs text-muted-foreground">{p.source}</td>
+                      <td className="px-3 py-2 text-xs text-muted-foreground">
+                        {t(`sources.${p.source}`, { defaultValue: p.source })}
+                        {p.device_status === 'unusual' && (
+                          <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">{t('sources.unusualDevice')}</span>
+                        )}
+                        {p.offline && (
+                          <span className={`ml-2 rounded px-1.5 py-0.5 ${p.review === 'pending' ? 'bg-amber-100 text-amber-800' : 'bg-muted text-muted-foreground'}`}>
+                            {t(p.review === 'pending' ? 'sources.offlinePending' : 'sources.offlineValidated')}
+                          </span>
+                        )}
+                        {p.time_unverified && (
+                          <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-amber-800">{t('sources.timeUnverified')}</span>
+                        )}
+                        {p.photo_status === 'missing' && (
+                          <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-rose-800">{t('sources.noPhoto')}</span>
+                        )}
+                        {p.photo_status === 'taken' && canManageKiosks && <PunchPhotoButton punchId={p.id} />}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -488,6 +523,11 @@ export default function AttendancePage() {
             </div>
           )}
         </div>
+      )}
+
+      {/* ── Bornes QR & badges ── */}
+      {tab === 'kiosks' && canManageKiosks && (
+        <AttendanceKiosksTab onFlash={(ok, msg) => setFlash({ ok, msg })} />
       )}
 
       {/* ── Retards & absences ── */}

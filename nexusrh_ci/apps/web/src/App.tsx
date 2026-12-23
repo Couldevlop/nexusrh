@@ -26,6 +26,9 @@ const LegalPage          = lazy(() => import('@/pages/public/LegalPage'))
 const SeoContentPage     = lazy(() => import('@/pages/public/SeoContentPage'))
 const PublicCareersPage  = lazy(() => import('@/pages/public/PublicCareersPage'))
 const PublicInterviewSimPage = lazy(() => import('@/pages/public/PublicInterviewSimPage'))
+// Badgeuse QR : écran de la borne (sans session) et page ouverte par le scan du salarié.
+const KioskPage          = lazy(() => import('@/pages/attendance/KioskPage'))
+const PointerPage        = lazy(() => import('@/pages/attendance/PointerPage'))
 
 // ── Platform (super_admin) ────────────────────────────────────────────────────
 const PlatformDashboard   = lazy(() => import('@/pages/platform/PlatformDashboard'))
@@ -225,6 +228,10 @@ export default function App() {
           <Route path="/careers/:tenantSlug" element={<PublicCareersPage />} />
           {/* ── Entraînement d'entretien public (sans auth, éphémère) ── */}
           <Route path="/entrainement-entretien/:token" element={<PublicInterviewSimPage />} />
+          {/* Badgeuse QR — hors de tout garde : la borne n'a pas de session, et
+              /pointer gère elle-même la connexion puis le retour. */}
+          <Route path="/borne" element={<KioskPage />} />
+          <Route path="/pointer" element={<PointerPage />} />
 
           {/* ── Portail super_admin ─────────────────────────────── */}
           <Route path="/platform" element={

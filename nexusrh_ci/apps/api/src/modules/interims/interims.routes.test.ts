@@ -252,8 +252,11 @@ describe('Tenant provisionné avant ce module', () => {
  */
 describe('Adossement au congé saisi', () => {
   const ABSENCE = '55555555-5555-5555-5555-555555555555'
+  // Relatif à aujourd'hui : un congé daté en dur finit par être « terminé ».
+  const START = inDays(-5).slice(0, 10)
+  const END = inDays(14).slice(0, 10)
   const leave = (over: Record<string, unknown> = {}) => ({
-    id: ABSENCE, start_date: '2026-12-01', end_date: '2026-12-20', status: 'approved', ...over,
+    id: ABSENCE, start_date: START, end_date: END, status: 'approved', ...over,
   })
   function withLeave(rows: Array<Record<string, unknown>>) {
     queryMock.mockReset().mockImplementation(async (sql: string) => {
@@ -272,9 +275,9 @@ describe('Adossement au congé saisi', () => {
     expect(res.statusCode, res.body).toBe(201)
     const body = res.json().data
     expect(body.source).toBe('absence')
-    expect(body.startsAt).toBe('2026-12-01T00:00:00.000Z')
+    expect(body.startsAt).toBe(`${START}T00:00:00.000Z`)
     // Le dernier jour de congé est couvert en ENTIER.
-    expect(body.endsAt).toBe('2026-12-20T23:59:59.999Z')
+    expect(body.endsAt).toBe(`${END}T23:59:59.999Z`)
     const insert = queryMock.mock.calls.find(([sql]) => /INSERT INTO/.test(String(sql)))!
     expect(insert[1]).toEqual(expect.arrayContaining([ABSENCE]))
   })
@@ -287,7 +290,7 @@ describe('Adossement au congé saisi', () => {
     })
     expect(res.statusCode).toBe(201)
     // La suppléance ne déborde pas le congé qu'elle couvre.
-    expect(res.json().data.endsAt).toBe('2026-12-20T23:59:59.999Z')
+    expect(res.json().data.endsAt).toBe(`${END}T23:59:59.999Z`)
   })
 
   it('refuse le congé d’une autre personne', async () => {
