@@ -89,6 +89,9 @@ function kioskRateKey(request: FastifyRequest): string {
   return parsed ? `kiosk:${parsed.kioskId}|${request.ip}` : `kiosk-ip:${request.ip}`
 }
 
+/** Plafond par IP, toutes bornes confondues (plusieurs bornes partagent un NAT). */
+const KIOSK_IP_MAX_PER_MINUTE = 600
+
 /** Authentifie la borne ; répond lui-même au refus (renvoie `null`). */
 async function authenticateKiosk(request: FastifyRequest, reply: FastifyReply): Promise<ResolvedKiosk | null> {
   const res = await resolveKiosk(kioskToken(request))
@@ -130,6 +133,20 @@ interface BadgeRow {
 }
 
 export async function attendanceKioskRoutes(fastify: FastifyInstance) {
+  // `kioskRateKey` lit un identifiant de borne non encore vérifié : en changer à
+  // chaque appel ouvrirait un quota neuf. Ce plafond-ci ne dépend que de l'IP.
+  if (fastify.hasDecorator('createRateLimit')) {
+    const ipCeiling = fastify.createRateLimit({
+      max: KIOSK_IP_MAX_PER_MINUTE, timeWindow: '1 minute', keyGenerator: (req) => `kiosk-all:${req.ip}`,
+    })
+    fastify.addHook('onRequest', async (request, reply) => {
+      const limit = await ipCeiling(request)
+      if (!limit.isAllowed && limit.isExceeded) {
+        return reply.status(429).send({ error: 'Trop de requêtes. Veuillez patienter.' })
+      }
+    })
+  }
+
   fastify.get('/session', {
     config: { rateLimit: { max: 30, timeWindow: '1 minute', keyGenerator: kioskRateKey } },
     schema: { tags: ['attendance'], summary: 'Borne QR : vérifier l’appairage' },

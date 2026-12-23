@@ -118,6 +118,12 @@ vi.mock('@nexusrhci/shared/crypto', () => ({
   encrypt: (s: string) => `enc:${s}`,
   decrypt: (s: string) => s.slice(4),
 }))
+const { selfMock } = vi.hoisted(() => ({ selfMock: vi.fn((): string | null => null) }))
+vi.mock('../../services/habilitation.service.js', async (orig) => ({
+  ...(await orig<typeof import('../../services/habilitation.service.js')>()),
+  // Seul le chargement est simulé : la règle « pas sur soi-même » est la vraie.
+  loadHabContext: async () => selfMock() === null ? null : { selfEmployeeId: selfMock() },
+}))
 vi.mock('../../utils/hr-scope.js', () => ({
   requestHrScope: scopeMock,
   employeeInHrScope: async (schema: string, id: string, scope: string) =>
@@ -518,6 +524,7 @@ beforeEach(() => {
   billingMock.mockReset().mockResolvedValue({ locked: false, invoiceNumber: null, message: null })
   recomputeMock.mockReset().mockResolvedValue(1)
   scopeMock.mockReset().mockResolvedValue('TRUE')
+  selfMock.mockReset().mockReturnValue(null)
 })
 
 /** Contenu (URL) du QR que la borne affiche maintenant. */
@@ -1411,6 +1418,23 @@ describe('Hors ligne — antidatage impossible, contrôle RH, paie', () => {
     expect(db.punches).toHaveLength(0)
   })
 
+  it('nul ne valide ni ne rejette son PROPRE pointage hors ligne', async () => {
+    await replayed()
+    const id = db.punches[0]!.id
+    selfMock.mockReturnValue(EMP_AWA)
+    for (const action of ['validate', 'reject']) {
+      const res = await app.inject({ method: 'POST', url: `/attendance/qr/offline-punches/${id}/${action}`, headers: bearer(tokenFor('admin', 'admin@sotra.ci')) })
+      expect(res.statusCode).toBe(403)
+      // Compte RH sans affectation : l'identité vient du jeton.
+      selfMock.mockReturnValue(null)
+      const own = await app.inject({ method: 'POST', url: `/attendance/qr/offline-punches/${id}/${action}`, headers: bearer(tokenFor('hr_manager', 'rh@sotra.ci', SOTRA, { employeeId: EMP_AWA })) })
+      expect(own.statusCode).toBe(403)
+      selfMock.mockReturnValue(EMP_AWA)
+    }
+    expect(db.punches).toHaveLength(1)
+    expect(JSON.parse(db.punches[0]!.raw).review).toBe('pending')
+  })
+
   it('validation et rejet réservés à admin / hr_manager', async () => {
     await replayed()
     const id = db.punches[0]!.id
@@ -1783,5 +1807,46 @@ describe('Hors ligne — sens des pointages rétabli après un rejeu dans le pas
     const res = await scanWith({ code, scanId: sid(42), scannedAt: at(12).toISOString() })
     expect(res.json().data.status).toBe('duplicate')
     expect(chain()).toEqual(['in'])
+  })
+})
+
+// ═══════════════════════════════════════════════════════════════════════════
+describe('Limitation de débit — valeurs non vérifiées', () => {
+  let limited: ReturnType<typeof Fastify>
+  beforeAll(async () => {
+    limited = Fastify()
+    await limited.register(import('@fastify/rate-limit'), { global: true, max: 200, timeWindow: '1 minute', keyGenerator: (req: { ip: string }) => req.ip })
+    await limited.register(authPlugin)
+    await limited.register(attendanceQrRoutes, { prefix: '/attendance' })
+    await limited.register(attendanceKioskRoutes, { prefix: '/public/attendance-kiosk' })
+    await limited.ready()
+  })
+  afterAll(async () => { await limited.close() })
+
+  it('changer d’identifiant de borne à chaque appel ne contourne pas le plafond par IP', async () => {
+    const hit = (n: number, ip: string) => limited.inject({
+      method: 'GET', url: '/public/attendance-kiosk/session', remoteAddress: ip,
+      headers: { 'x-kiosk-token': generateKioskToken('sotra', `5c1f0000-0000-4000-8000-${String(n).padStart(12, '0')}`).token },
+    })
+    const codes: number[] = []
+    for (let lot = 0; lot < 6; lot++) {
+      const res = await Promise.all(Array.from({ length: 100 }, (_, n) => hit(lot * 100 + n, '10.9.9.1')))
+      codes.push(...res.map((r) => r.statusCode))
+    }
+    expect(codes).not.toContain(429)
+    expect((await hit(601, '10.9.9.1')).statusCode).toBe(429)
+    expect((await hit(1, '10.9.9.2')).statusCode).not.toBe(429)
+  })
+
+  it('un jeton forgé ne choisit ni n’épuise le quota d’un compte', async () => {
+    const forge = (sub: string) => ['{"alg":"HS256","typ":"JWT"}', JSON.stringify({ sub })]
+      .map((x) => Buffer.from(x).toString('base64url')).join('.') + '.c2lnbmF0dXJl'
+    const punch = (sub: string) => limited.inject({
+      method: 'POST', url: '/attendance/qr/punch', remoteAddress: '10.9.9.3', headers: bearer(forge(sub)), payload: {},
+    })
+    const codes: number[] = []
+    for (let n = 0; n < 21; n++) codes.push((await punch(`compte-${n}`)).statusCode)
+    expect(codes[0]).toBe(401)
+    expect(codes[20]).toBe(429)
   })
 })

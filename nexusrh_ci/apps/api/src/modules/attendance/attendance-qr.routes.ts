@@ -31,6 +31,8 @@ import { auditTenant } from '../../utils/audit-log.js'
 import { actorEmployeeSql } from '../../utils/actor-employee.js'
 import { ensureTenantSchemaHook } from '../../utils/tenant-schema-hook.js'
 import { requestHrScope, legalEntityInHrScope, employeeInHrScope } from '../../utils/hr-scope.js'
+import { AUTH_COOKIE_NAME, getRequestHab } from '../../plugins/auth.js'
+import { isSelfAction, SELF_ACTION_ERROR } from '../../services/habilitation.service.js'
 import { kioskAcceptsEmployee, previewAutoDirection, qrSvg, recordLivePunch, rejectOfflinePunch } from './attendance-qr.service.js'
 import { createPresenceCode, PRESENCE_QR_PREFIX } from './attendance-presence.service.js'
 import { PHOTO_RETENTION_DAYS } from './attendance-photo.service.js'
@@ -122,18 +124,19 @@ async function tenantSlug(tenantId: string | null | undefined): Promise<string |
 
 /**
  * Clé de limitation de débit par compte (et non par IP : tout le personnel
- * arrive derrière la même adresse NAT à 8 h). Le jeton n'est que DÉCODÉ ici,
- * pour la clé ; l'authentification reste faite par `authenticate`.
+ * arrive derrière la même adresse NAT à 8 h). La signature est VÉRIFIÉE : un
+ * jeton forgé retombe sur l'IP, sans quoi un `sub` inventé contournerait la
+ * limite ou épuiserait celle d'un collègue. `authenticate` reste seul juge.
  */
 function subjectKey(fastify: FastifyInstance) {
   return (req: FastifyRequest): string => {
     const header = String(req.headers.authorization ?? '')
-    const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7) : ''
+    const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7) : (req.cookies?.[AUTH_COOKIE_NAME] ?? '')
     if (token) {
       try {
-        const decoded = fastify.jwt.decode<{ sub?: string }>(token)
-        if (decoded?.sub) return `qr-sub:${decoded.sub}`
-      } catch { /* jeton illisible : repli sur l'IP */ }
+        const decoded = fastify.jwt.verify<{ sub?: string }>(token)
+        if (decoded.sub) return `qr-sub:${decoded.sub}`
+      } catch { /* jeton illisible, forgé ou expiré : repli sur l'IP */ }
     }
     return `qr-ip:${req.ip}`
   }
@@ -806,6 +809,16 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
     )
     return r.rows[0] ?? null
   }
+  /**
+   * Nul ne juge son propre pointage : il touche sa propre paie. Le jeton couvre
+   * les comptes sans affectation RH ; le contexte est chargé ici parce que le
+   * périmètre ne le charge pas pour un admin.
+   */
+  async function isOwnPunch(request: FastifyRequest, employeeId: string): Promise<boolean> {
+    if (request.user.employeeId === employeeId) return true
+    await getRequestHab(request)
+    return isSelfAction(request, employeeId)
+  }
   const workDateOf = (d: Date) => new Date(d).toISOString().slice(0, 10)
 
   fastify.post('/qr/offline-punches/:id/validate', {
@@ -818,6 +831,7 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
       try {
         const row = await pendingOfflinePunch(request, id)
         if (!row) return reply.status(404).send({ error: 'Pointage introuvable' })
+        if (await isOwnPunch(request, row.employee_id)) return reply.status(403).send({ error: SELF_ACTION_ERROR })
         const done = await pool.query<{ id: string }>(
           `UPDATE "${schema}".attendance_punches
               SET raw = raw || jsonb_build_object('review', 'validated', 'reviewedBy', $2::text, 'reviewedAt', now())
@@ -848,6 +862,7 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
       try {
         const row = await pendingOfflinePunch(request, id)
         if (!row) return reply.status(404).send({ error: 'Pointage introuvable' })
+        if (await isOwnPunch(request, row.employee_id)) return reply.status(403).send({ error: SELF_ACTION_ERROR })
         const rejected = await rejectOfflinePunch(schema, row, request.user.sub)
         if (!rejected) return reply.status(404).send({ error: 'Pointage introuvable' })
         audit(request, 'attendance.offline_punch.rejected', 'attendance_punch', id, {
