@@ -18,7 +18,11 @@ export const OFFLINE_QUEUE_MAX = 500
 /** Le serveur refuse tout rejeu plus ancien : inutile de garder le code de badge. */
 export const OFFLINE_MAX_AGE_MS = 24 * 3_600_000
 
-export interface QueuedScan { scanId: string; code: string; scannedAt: string }
+export interface QueuedScan {
+  scanId: string; code: string; scannedAt: string
+  /** Borne qui a lu le badge : une tablette réappairée ailleurs ne rejoue jamais ces scans. */
+  kioskId?: string
+}
 
 export function readQueue(): QueuedScan[] {
   try {
@@ -58,13 +62,14 @@ export function removeQueued(scanId: string): void {
 }
 
 /**
- * Efface les scans de plus de 24 h (ou à l'heure illisible) ; renvoie leur
- * nombre. `nowMs` doit être l'heure du SERVEUR : l'appelant ne purge qu'une
+ * Efface les scans de plus de 24 h (ou à l'heure illisible) et ceux lus par une
+ * AUTRE borne que `kioskId` ; renvoie leur nombre. `nowMs` doit être l'heure du SERVEUR : l'appelant ne purge qu'une
  * fois l'horloge recalée, une tablette à la mauvaise date viderait la file.
  */
-export function purgeExpired(nowMs: number): number {
+export function purgeExpired(nowMs: number, kioskId?: string): number {
   const q = readQueue()
-  const kept = q.filter((x) => nowMs - Date.parse(x.scannedAt) <= OFFLINE_MAX_AGE_MS)
+  const kept = q.filter((x) => nowMs - Date.parse(x.scannedAt) <= OFFLINE_MAX_AGE_MS
+    && (!kioskId || !x.kioskId || x.kioskId === kioskId))
   const dropped = q.length - kept.length
   if (dropped > 0 && writeQueue(kept)) recordDropped(dropped, nowMs)
   return dropped

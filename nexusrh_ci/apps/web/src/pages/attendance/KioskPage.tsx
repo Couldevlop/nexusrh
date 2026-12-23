@@ -89,6 +89,7 @@ export default function KioskPage() {
   const offsetRef = useRef(0)
   /** Vrai dès qu'une réponse du serveur a recalé l'horloge depuis l'ouverture de la page. */
   const clockSyncedRef = useRef(false)
+  const kioskIdRef = useRef<string | undefined>(undefined)
   const lastCodeRef = useRef<{ code: string; at: number } | null>(null)
 
   // ── Appairage : fragment → localStorage, puis on efface le fragment ──────
@@ -107,7 +108,7 @@ export default function KioskPage() {
   // Scans de plus de 24 h : effacés, et signalés sur l'écran. Jamais avec une
   // horloge non recalée (tablette redémarrée à une mauvaise date).
   const purgeQueue = useCallback(() => {
-    if (clockSyncedRef.current) purgeExpired(Date.now() + offsetRef.current)
+    if (clockSyncedRef.current) purgeExpired(Date.now() + offsetRef.current, kioskIdRef.current)
     setPending(readQueue().length); setRefused(refusedCount()); setDropped(droppedCount())
   }, [])
 
@@ -134,8 +135,9 @@ export default function KioskPage() {
     purgeQueue()
     try {
       for (const item of readQueue()) {
+        const { scanId, code: badgeCode, scannedAt } = item
         try {
-          await kioskApi.post('/public/attendance-kiosk/scan', item, { headers: kioskHeaders(token) })
+          await kioskApi.post('/public/attendance-kiosk/scan', { scanId, code: badgeCode, scannedAt }, { headers: kioskHeaders(token) })
           removeQueued(item.scanId)
         } catch (err) {
           const outcome = classifyError(err)
@@ -166,6 +168,7 @@ export default function KioskPage() {
           offsetRef.current = clockOffset(res.data.data.serverTime, sent, Date.now())
           clockSyncedRef.current = true
         }
+        kioskIdRef.current = res.data.data.kiosk.id
         saveSnapshot(res.data.data, offsetRef.current)
         setSession(res.data.data); setScreenError(null); setOnline(true)
         void flushQueue()
@@ -176,6 +179,7 @@ export default function KioskPage() {
         const snapshot = classifyError(err) === 'network' ? readSnapshot<KioskSession>() : null
         if (snapshot) {
           if (!clockSyncedRef.current) offsetRef.current = snapshot.offsetMs
+          kioskIdRef.current = snapshot.session.kiosk.id
           setSession((s) => s ?? snapshot.session); setScreenError(null); setOnline(false)
         } else handleAuthError(err)
         // Panne réseau, tenant suspendu, module coupé : on réessaie tout seul.
@@ -337,7 +341,7 @@ export default function KioskPage() {
       const outcome = classifyError(err)
       if (outcome === 'network') {
         // Coupure : le scan est gardé (heure corrigée du décalage serveur) et rejoué au retour.
-        const waiting = enqueueScan({ scanId, code: value, scannedAt }, Date.now() + offsetRef.current)
+        const waiting = enqueueScan({ scanId, code: value, scannedAt, kioskId: kioskIdRef.current }, Date.now() + offsetRef.current)
         setOnline(false)
         if (waiting === null) setFeedback({ kind: 'notSaved' })
         else { setPending(waiting); setDropped(droppedCount()); setFeedback({ kind: 'queued', time: abidjanTime(scannedAt) }) }

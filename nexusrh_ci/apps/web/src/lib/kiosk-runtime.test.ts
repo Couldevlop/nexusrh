@@ -41,6 +41,16 @@ describe('file hors ligne', () => {
     expect(purgeExpired(now)).toBe(0)
   })
 
+  it('tablette réappairée à une autre borne : les scans de l’ancienne sont effacés, jamais rejoués', () => {
+    const now = Date.parse('2026-12-20T08:00:00.000Z')
+    const scannedAt = new Date(now - 60_000).toISOString()
+    enqueueScan({ scanId: 'a', code: 'NXBA', scannedAt, kioskId: 'k1' }, now)
+    enqueueScan({ scanId: 'b', code: 'NXBB', scannedAt, kioskId: 'k2' }, now)
+    expect(purgeExpired(now, 'k2')).toBe(1)
+    expect(readQueue().map((x) => x.scanId)).toEqual(['b'])
+    expect(droppedCount(now)).toBe(1)
+  })
+
   it('stockage plein : null, jamais annoncé comme gardé', () => {
     const spy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError') })
     try { expect(enqueueScan({ scanId: 'a', code: 'NXBA', scannedAt: '2026-12-20T08:00:00.000Z' })).toBeNull() } finally { spy.mockRestore() }
