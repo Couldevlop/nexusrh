@@ -1100,6 +1100,7 @@
         "note": "Envoie des factures et un avoir fictifs au serveur de test, puis donne les PDF à transmettre à la DGI pour validation.",
         "run": "Envoyer les pièces de test",
         "running": "Envoi en cours…",
+        "slow": "La DGI est lente à répondre. Les résultats s'afficheront ci-dessous dans une minute environ.",
         "done": "Toutes les pièces de test sont certifiées.",
         "partial": "Certaines pièces de test n'ont pas été certifiées. La raison est indiquée ci-dessous."
       },

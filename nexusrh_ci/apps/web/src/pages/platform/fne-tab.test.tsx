@@ -48,6 +48,17 @@ describe('FneTab', () => {
     await waitFor(() => expect(postMock).toHaveBeenCalledWith(`${B}/certifications/d1/retry`, { confirmedAbsentFromPortal: true }))
   })
 
+  it('envoie les pièces de test, et attend le résultat si le proxy coupe avant la DGI', async () => {
+    show()
+    const run = await screen.findByTestId('fne-specimens-run')
+    postMock.mockResolvedValueOnce({ data: [{ reference: 'A1' }] })
+    fireEvent.click(run)
+    expect(await screen.findByText('billing.fne.specimens.done')).toBeTruthy()
+    postMock.mockRejectedValueOnce(Object.assign(new Error('504'), { response: { status: 504 } }))
+    fireEvent.click(run)
+    expect(await screen.findByText('billing.fne.specimens.slow')).toBeTruthy()
+  })
+
   it('n’affiche jamais un lien qui n’est pas une adresse web', async () => {
     show()
     await screen.findByTestId('fne-doc-d1')

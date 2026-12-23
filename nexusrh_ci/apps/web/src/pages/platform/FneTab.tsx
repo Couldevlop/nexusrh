@@ -111,14 +111,21 @@ function Specimens() {
   const { t: ta } = useTranslation('accounting')
   const qc = useQueryClient()
   const [message, setMessage] = useState<Msg | null>(null)
-  const { data } = useQuery<Specimen[]>({ queryKey: ['fne', 'specimens'], queryFn: async () => (await api.get(`${BASE}/specimens`)).data, retry: false })
+  const [slow, setSlow] = useState(false)
+  const { data } = useQuery<Specimen[]>({ queryKey: ['fne', 'specimens'], queryFn: async () => (await api.get(`${BASE}/specimens`)).data, retry: false, refetchInterval: slow ? 10_000 : false })
   const run = useMutation({
     mutationFn: async () => (await api.post(`${BASE}/specimens`, undefined, { timeout: 180_000 })).data as Specimen[],
     onSuccess: (out) => {
       const ok = out.every(s => s.reference)
       setMessage({ ok, text: t(ok ? 'billing.fne.specimens.done' : 'billing.fne.specimens.partial') })
     },
-    onError: err => setMessage({ ok: false, text: ta(financeErrorKey(err)) }),
+    onError: (err) => {
+      // Le proxy coupe à 60 s, l'envoi peut en prendre 80 : il se termine quand
+      // même côté serveur. On attend donc le résultat au lieu d'annoncer un échec.
+      const cut = (err as { response?: { status?: number } }).response?.status === 504
+      setSlow(cut)
+      setMessage(cut ? { ok: true, text: t('billing.fne.specimens.slow') } : { ok: false, text: ta(financeErrorKey(err)) })
+    },
     onSettled: () => { void qc.invalidateQueries({ queryKey: ['fne'] }) },
   })
   const pdf = (s: Specimen) => download(`${BASE}/specimens/${s.id}/pdf`, `specimen-${s.reference ?? s.id}.pdf`)
@@ -128,7 +135,7 @@ function Specimens() {
     <section className="space-y-3">
       <h2 className="font-semibold text-slate-800">{t('billing.fne.specimens.title')}</h2>
       <p className="max-w-2xl text-sm text-slate-600">{t('billing.fne.specimens.note')}</p>
-      <button data-testid="fne-specimens-run" className={BTN_PRIMARY} disabled={run.isPending} onClick={() => { setMessage(null); run.mutate() }}>
+      <button data-testid="fne-specimens-run" className={BTN_PRIMARY} disabled={run.isPending} onClick={() => { setMessage(null); setSlow(false); run.mutate() }}>
         {t(run.isPending ? 'billing.fne.specimens.running' : 'billing.fne.specimens.run')}
       </button>
       <Notice message={message} />

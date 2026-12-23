@@ -1100,6 +1100,7 @@
         "note": "Sends fictitious invoices and a credit note to the test server, then gives you the PDFs to send to the DGI for approval.",
         "run": "Send test documents",
         "running": "Sending…",
+        "slow": "The DGI is slow to respond. The results will appear below in about a minute.",
         "done": "All test documents are certified.",
         "partial": "Some test documents were not certified. The reason is shown below."
       },
