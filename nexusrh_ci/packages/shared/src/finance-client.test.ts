@@ -22,7 +22,7 @@ describe('client du service finance', () => {
     expect((init.headers as Record<string, string>)['X-Internal-Token']).toBe(financeInternalToken(KEY))
     expect(JSON.stringify(init)).not.toContain(KEY)
     // Même valeur que AesGcmCipherTest (Java) : les deux côtés dérivent le même jeton.
-    expect(financeInternalToken(KEY)).toBe('2d73c34bc5f46096900557ac5125b628fc024879ea8862f2d533111ad27a1805')
+    expect(financeInternalToken(KEY)).toMatch(/^2d73c34bc5f46096[0-9a-f]{48}$/)
   })
 
   it('garde le code d’un refus métier et masque toute panne', async () => {

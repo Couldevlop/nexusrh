@@ -35,7 +35,7 @@ describe('AccountingPage', () => {
   })
 
   it('service absent : message clair, export fermé', async () => {
-    journal = () => Promise.reject({ response: { data: { reason: 'NOT_CONFIGURED' } } })
+    journal = () => Promise.reject(Object.assign(new Error('503'), { response: { data: { reason: 'NOT_CONFIGURED' } } }))
     show()
     expect((await screen.findByTestId('accounting-error')).textContent).toBe('errors.NOT_CONFIGURED')
     expect((screen.getByTestId('export-XLSX') as HTMLButtonElement).disabled).toBe(true)
