@@ -28,6 +28,14 @@
   </properties>
   <dependencyManagement>
     <dependencies>
+            <!-- Même version majeure de PostgreSQL qu'en production. -->
+            <dependency>
+                <groupId>io.zonky.test.postgres</groupId>
+                <artifactId>embedded-postgres-binaries-bom</artifactId>
+                <version>16.16.0</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
       <dependency><groupId>ci.openlab.nexusrh</groupId><artifactId>finance-domain</artifactId><version>${project.version}</version></dependency>
       <dependency><groupId>ci.openlab.nexusrh</groupId><artifactId>finance-application</artifactId><version>${project.version}</version></dependency>
       <dependency><groupId>ci.openlab.nexusrh</groupId><artifactId>finance-infrastructure</artifactId><version>${project.version}</version></dependency>

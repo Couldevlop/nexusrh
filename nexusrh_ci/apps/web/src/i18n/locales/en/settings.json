@@ -992,6 +992,7 @@
     "invoicesTitle": "Invoices",
     "empty": "No invoices.",
     "pdf": "PDF",
+    "pdfPending": "Invoice being certified by the tax authority. Try again in a few minutes.",
     "pdfFailed": "Unable to download the PDF.",
     "col": {
       "number": "Number",

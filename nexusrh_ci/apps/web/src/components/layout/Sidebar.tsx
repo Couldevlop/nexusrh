@@ -7,7 +7,7 @@ import {
   Smartphone, LogOut, ChevronRight, ChevronDown, Briefcase, BookOpen,
   Receipt, BarChart3, Settings, Star, ShieldCheck, ScrollText,
   Calculator, ClipboardCheck, X, Scale, ClipboardList, Layers, Rocket,
-  Eye, Activity, Network, Gavel, DoorOpen, MessageSquare, GitBranch, GraduationCap, Grid3x3, Route, FileSignature, ShieldHalf, FileSpreadsheet, Clock,
+  Eye, Activity, Network, Gavel, DoorOpen, MessageSquare, GitBranch, GraduationCap, Grid3x3, Route, FileSignature, ShieldHalf, FileSpreadsheet, BookOpenCheck, Clock,
   ListChecks, UserCircle, FileText, Megaphone, KeyRound,
 } from 'lucide-react'
 import { useAuthStore } from '@/stores/authStore'
@@ -95,6 +95,7 @@ const NAV_GROUPS: NavGroup[] = [
     { to: '/cnps/audit',    labelKey: 'cnpsAudit',  icon: ClipboardCheck, end: true, roles: ['admin','hr_manager','hr_officer'], moduleKey: 'cnps' , habFn: 'declarations' },
     { to: '/mobile-money',  labelKey: 'mobileMoney', icon: Smartphone, end: true, roles: ['admin','hr_manager'], moduleKey: 'mobile_money' , habFn: 'payments' },
     { to: '/sage',          labelKey: 'sage',       icon: FileSpreadsheet, end: true, roles: ['admin','hr_manager'], moduleKey: 'sage' , habFn: 'payroll' },
+    { to: '/accounting',    labelKey: 'accounting', icon: BookOpenCheck, end: true, roles: ['admin','hr_manager'], moduleKey: 'accounting' , habFn: 'payroll' },
   ] },
   { key: 'timeExpenses', items: [
     { to: APPROVALS_ROUTE,  labelKey: 'approvals',  icon: ListChecks, end: true, roles: ['admin','hr_manager','hr_officer','manager','readonly'] },

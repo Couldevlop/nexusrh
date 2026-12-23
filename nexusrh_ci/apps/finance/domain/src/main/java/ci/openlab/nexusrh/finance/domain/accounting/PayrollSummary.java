@@ -12,7 +12,12 @@ public record PayrollSummary(String entity, YearMonth month, int payslips, long 
 
     public enum LineType { EARNING, EMPLOYEE_CONTRIBUTION, EMPLOYER_CONTRIBUTION, DEDUCTION, REIMBURSEMENT }
 
-    public record PayLine(String code, String label, LineType type, long amount) { }
+    public record PayLine(String code, String label, LineType type, long amount) {
+        public PayLine {
+            code = code == null ? "" : code;
+            label = label == null ? "" : label;
+        }
+    }
 
     public record ImportedTotals(int payslips, long gross, long employeePension, long wageTax,
                                  long employerPension, long employerAccident, long employerTotal) {

@@ -46,7 +46,7 @@ class FinanceApplicationTest {
 
     static {
         try {
-            DB = EmbeddedPostgres.start();
+            DB = EmbeddedPostgres.builder().setLocaleConfig("locale", "C").start();
             try (var c = DB.getPostgresDatabase().getConnection(); var s = c.createStatement()) {
                 s.execute("""
                         CREATE SCHEMA platform;

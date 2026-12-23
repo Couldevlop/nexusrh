@@ -1,0 +1,54 @@
+{
+  "title": "Écritures comptables",
+  "subtitle": "Journal de paie en partie double, calculé sur la paie clôturée du mois.",
+  "month": "Mois de paie",
+  "loading": "Calcul du journal…",
+  "empty": "Aucune écriture.",
+  "total": "Total",
+  "noClosedPayroll": "Aucune paie clôturée pour ce mois.",
+  "openPayslips_one": "{{count}} bulletin de ce mois n'est pas dans le journal : sa période n'est pas clôturée.",
+  "openPayslips_other": "{{count}} bulletins de ce mois ne sont pas dans le journal : leur période n'est pas clôturée.",
+  "otherCurrency_one": "{{count}} bulletin dans une autre devise que le FCFA n'est pas dans le journal.",
+  "otherCurrency_other": "{{count}} bulletins dans une autre devise que le FCFA ne sont pas dans le journal.",
+  "columns": {
+    "date": "Date",
+    "reference": "Pièce",
+    "account": "Compte",
+    "label": "Libellé",
+    "debit": "Débit",
+    "credit": "Crédit"
+  },
+  "export": {
+    "CSV": "Télécharger en CSV",
+    "XLSX": "Télécharger en Excel"
+  },
+  "warnings": {
+    "UNKNOWN_PAY_LINE": "Rubrique sans compte comptable : {{detail}}, {{amount}} portés au compte d'attente.",
+    "UNBALANCED_PAYSLIPS": "Les lignes des bulletins ne tombent pas sur le net à payer : écart de {{amount}} porté au compte d'attente.",
+    "PAYSLIPS_WITHOUT_DETAIL": "{{detail}} bulletin(s) importé(s) sans détail : seuls les totaux sont repris ({{amount}} de brut)."
+  },
+  "accounts": {
+    "title": "Comptes utilisés",
+    "note": "Numéros proposés selon le plan SYSCOHADA révisé. Faites-les valider par votre comptable avant d'importer le journal.",
+    "save": "Enregistrer les comptes",
+    "saved": "Comptes enregistrés."
+  },
+  "errors": {
+    "default": "Opération impossible. Réessayez.",
+    "export": "Le fichier n'a pas pu être créé. Réessayez.",
+    "NOT_CONFIGURED": "Le service comptable n'est pas encore activé sur ce serveur.",
+    "UNAVAILABLE": "Le service comptable ne répond pas. Réessayez dans quelques minutes.",
+    "URL_INVALID": "L'adresse de la plateforme FNE est invalide.",
+    "URL_NOT_ALLOWED": "Adresse refusée : la production exige une adresse https de la DGI.",
+    "KEY_REQUIRED_FOR_NEW_URL": "L'adresse a changé : ressaisissez la clé API.",
+    "KEY_INVALID": "La clé API contient des caractères non valides.",
+    "SETTINGS_INCOMPLETE": "Renseignez l'adresse, la clé API, le point de vente et l'établissement avant d'activer.",
+    "TRANSITION_REFUSED": "Action impossible dans l'état actuel de la facture.",
+    "CHANGED_MEANWHILE": "La facture vient de changer d'état. Actualisez la page.",
+    "RECEIPT_INVALID": "Le numéro FNE ou le lien de vérification est invalide.",
+    "ACCOUNT_INVALID": "Un numéro de compte est invalide.",
+    "PERIOD_INVALID": "Période invalide (un an au maximum).",
+    "INVALID_REQUEST": "Certaines données sont invalides.",
+    "NO_CLOSED_PAYROLL": "Aucune paie clôturée pour ce mois."
+  }
+}

@@ -992,6 +992,7 @@
     "invoicesTitle": "Factures",
     "empty": "Aucune facture.",
     "pdf": "PDF",
+    "pdfPending": "Facture en cours de certification à la DGI. Réessayez dans quelques minutes.",
     "pdfFailed": "Téléchargement du PDF impossible.",
     "col": {
       "number": "Numéro",

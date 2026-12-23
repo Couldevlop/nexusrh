@@ -65,7 +65,7 @@ export async function loadPayrollMonth(pool: Pick<Pool, 'query'>, schema: string
     [month, schema],
   )
   const detail = await pool.query<LineRow>(
-    `SELECT ${key} AS entity_key, l->>'code' AS code, MIN(l->>'label') AS label, l->>'type' AS type,
+    `SELECT ${key} AS entity_key, COALESCE(l->>'code', '') AS code, MIN(l->>'label') AS label, l->>'type' AS type,
             SUM(ROUND((l->>'amount')::numeric))::bigint AS amount
        FROM (SELECT ps.*, ${lines} AS parsed ${source} AND pp.status = 'closed' AND ${franc} AND ${detailed}) ps
        JOIN "${schema}".employees e ON e.id = ps.employee_id

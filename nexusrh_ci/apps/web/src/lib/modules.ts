@@ -36,6 +36,7 @@ export const MODULE_KEYS = [
   'attendance',
   'interview_sim',
   'employer_brand',
+  'accounting',
 ] as const
 
 export type ModuleKey = (typeof MODULE_KEYS)[number]
@@ -71,6 +72,7 @@ export const MODULE_DEFAULTS: Record<ModuleKey, boolean> = {
   attendance:   false,
   interview_sim: false,
   employer_brand: true,
+  accounting:   false,
 }
 
 /** Module activé pour le tenant courant ? (défauts si config absente) */
