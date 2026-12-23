@@ -41,10 +41,10 @@ web:
 worker:
   replicas: 1
 
-# Service finance (FNE + écritures comptables). Passer à true pour l'activer :
-# tant qu'il est coupé, l'application se comporte exactement comme avant.
+# Service finance (FNE + écritures comptables), actif depuis le 23/12/2026.
+# Retour arrière : false, l'application se comporte alors comme avant.
 finance:
-  enabled: false
+  enabled: true
 
 # Infra officielle activée (postgres, redis, minio, meilisearch via images officielles)
 infra:
