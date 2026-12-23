@@ -164,6 +164,16 @@ export const EXACT_ROUTES: Readonly<Record<string, RoutePermission>> = {
   // elle existe, sinon validate / export / delete). Le DRH possède toutes les
   // cases. Invariant : takeover-fidelity.test.ts.
   'GET /attendance/payroll-link': { fn: 'hr_settings', action: 'configure' },
+  // Badgeuse QR : révoquer / renouveler une borne ou un badge modifie un
+  // objet existant (case « modifier », ouverte au chargé RH).
+  'POST /attendance/kiosks/:id/rotate': { fn: 'attendance', action: 'update' },
+  'POST /attendance/kiosks/:id/revoke': { fn: 'attendance', action: 'update' },
+  'POST /attendance/badges/:employeeId/revoke': { fn: 'attendance', action: 'update' },
+  'POST /attendance/badges/:employeeId/reset-device': { fn: 'attendance', action: 'update' },
+  // Badgeuse QR : seuil « sortie manquante » = paramétrage RH, comme
+  // PUT /attendance/config. Validation / rejet des pointages hors ligne :
+  // repli par suffixe → attendance.validate.
+  'PUT /attendance/qr/settings': { fn: 'hr_settings', action: 'configure' },
   // Rapport d'impact paie CI 2023 : lecture seule, mais il chiffre un écart de
   // paramétrage — il reste dans la case « paramétrage de la paie » du DRH.
   'GET /payroll/ci-2023-impact': { fn: 'payroll', action: 'configure' },

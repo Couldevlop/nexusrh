@@ -71,6 +71,13 @@ describe('nginx.conf — en-têtes de sécurité et aperçu du bulletin', () => 
     expect(headerNames(assets!.body)).toEqual(expect.arrayContaining(SECURITY_HEADERS))
   })
 
+  it('service worker de la borne : jamais en cache long, en-têtes de sécurité présents', () => {
+    const sw = locations(conf).find(l => l.name === '= /borne-sw.js')
+    expect(sw, 'location = /borne-sw.js introuvable').toBeTruthy()
+    expect(sw!.body).toMatch(/Cache-Control\s+"no-cache/)
+    expect(headerNames(sw!.body)).toEqual(expect.arrayContaining(SECURITY_HEADERS))
+  })
+
   it('autorise blob: dans frame-src (aperçu PDF du constructeur de bulletin)', () => {
     const csp = conf.match(/add_header\s+Content-Security-Policy\s+"([^"]+)"/i)?.[1] ?? ''
     expect(csp).toMatch(/frame-src[^;]*blob:/)

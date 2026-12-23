@@ -6,7 +6,8 @@
     "punches": "Pointages",
     "days": "Retards & absences",
     "warnings": "Avertissements",
-    "config": "Configuration"
+    "config": "Configuration",
+    "kiosks": "Bornes QR"
   },
   "dashboard": {
     "loading": "Chargement…",
@@ -45,6 +46,13 @@
       "submitting": "Enregistrement…",
       "cancel": "Annuler",
       "error": "Échec de l'enregistrement du pointage."
+    },
+    "photo": {
+      "view": "Photo",
+      "title": "Photo de contrôle",
+      "close": "Fermer",
+      "gone": "indisponible",
+      "retention": "Conservée 30 jours. Consultation enregistrée dans le journal d’audit."
     }
   },
   "days": {
@@ -94,7 +102,8 @@
     },
     "tiers": {
       "avertissement": "Avertissement",
-      "demande_explication": "Demande d'explication"
+      "demande_explication": "Demande d'explication",
+      "sortie_manquante": "Sortie manquante"
     },
     "statuses": {
       "active": "Actif",
@@ -306,5 +315,251 @@
     "maxPercentOfBase": "Plafond des retenues (% du salaire de base)",
     "saved": "Lien avec la paie enregistré.",
     "saveError": "Échec de l'enregistrement du lien avec la paie."
+  },
+  "sources": {
+    "device": "Badgeuse",
+    "manual": "Correction RH",
+    "qr_phone": "QR borne (téléphone)",
+    "qr_badge": "Badge QR",
+    "unusualDevice": "Appareil inhabituel",
+    "offlinePending": "Hors ligne, à valider",
+    "offlineValidated": "Hors ligne, validé",
+    "noPhoto": "Sans photo",
+    "timeUnverified": "Heure non vérifiable (heure du serveur)"
+  },
+  "kiosk": {
+    "screen": {
+      "loading": {
+        "title": "Démarrage de la borne…",
+        "body": "Vérification de l’appairage en cours."
+      },
+      "unpaired": {
+        "title": "Borne non appairée",
+        "body": "Ouvrez sur cette tablette le lien d’appairage fourni par votre service RH (onglet « Bornes QR » de la Badgeuse)."
+      },
+      "moduleDisabled": {
+        "title": "Pointage indisponible",
+        "body": "Le module Badgeuse n’est pas activé pour votre organisation."
+      },
+      "offline": {
+        "title": "Service momentanément indisponible",
+        "body": "Réessayez dans quelques minutes."
+      },
+      "network": {
+        "title": "Connexion impossible",
+        "body": "Vérifiez la connexion internet de la borne. Nouvel essai automatique."
+      }
+    },
+    "modeA": {
+      "title": "Scannez avec votre téléphone",
+      "alt": "QR code de pointage",
+      "loading": "Chargement du QR…",
+      "hint": "Ouvrez l’appareil photo de votre téléphone, visez le QR et connectez-vous si besoin. Le code change toutes les 30 secondes.",
+      "hintPresence": "Scannez avec votre téléphone, puis présentez le code affiché (caméra, lecteur ou pavé)."
+    },
+    "modeB": {
+      "title": "Présentez votre badge",
+      "hint": "Passez votre badge QR devant le lecteur.",
+      "cameraOn": "Activer la caméra",
+      "cameraOff": "Couper la caméra",
+      "cameraError": "Caméra indisponible : utilisez le lecteur de badges.",
+      "inputLabel": "Lecture du badge",
+      "inputPlaceholder": "Lecteur de badges prêt"
+    },
+    "feedback": {
+      "in": "Entrée {{time}}",
+      "out": "Sortie {{time}}",
+      "duplicate": "Déjà pointé à {{time}}",
+      "unknown": "Badge inconnu ou révoqué",
+      "wrongSite": "Cette borne n’est pas celle de votre site",
+      "locked": "Pointage momentanément indisponible",
+      "error": "Erreur, réessayez",
+      "queued": "Pointage enregistré hors ligne à {{time}}, envoyé au retour du réseau",
+      "notSaved": "Pointage NON enregistré : prévenez la RH",
+      "codeInvalid": "Code inconnu ou expiré",
+      "codeStale": "Code périmé : rescannez le QR",
+      "tooManyAttempts": "Trop d’essais : patientez 30 secondes"
+    },
+    "retrying": "Nouvel essai automatique dans quelques secondes…",
+    "photoNotice": "Une photo est prise à chaque pointage, conservée 30 jours, consultable par la RH.",
+    "offline": {
+      "banner": "Hors ligne — {{count}} pointage(s) en attente",
+      "replaying": "Connexion rétablie — envoi de {{count}} pointage(s) en attente",
+      "modeA": "Pointage par téléphone indisponible hors ligne. Utilisez votre badge.",
+      "refused": "{{count}} pointage(s) hors ligne refusé(s) — à saisir par la RH",
+      "dropped": "{{count}} pointage(s) abandonné(s) (plus de 24 h ou file pleine) — à saisir par la RH"
+    },
+    "keypad": {
+      "label": "Pavé de saisie du code de présence",
+      "delete": "Effacer"
+    }
+  },
+  "pointer": {
+    "loading": "Pointage en cours…",
+    "in": "Entrée enregistrée à {{time}}",
+    "out": "Sortie enregistrée à {{time}}",
+    "duplicate": "Déjà pointé à {{time}}",
+    "expired": "QR expiré, rescannez le QR affiché sur la borne.",
+    "invalid": "QR invalide, rescannez le QR affiché sur la borne.",
+    "notAllowed": "Connectez-vous avec votre compte NexusRH.",
+    "wrongSite": "Cette borne n’est pas celle de votre site.",
+    "locked": "Pointage momentanément indisponible.",
+    "error": "Erreur, réessayez.",
+    "login": "Se connecter",
+    "unusualDevice": "Pointage depuis un appareil inhabituel : il a été signalé à votre service RH.",
+    "confirmTitle": "Pointage à la borne",
+    "confirmHint": "Appuyez pour enregistrer votre entrée ou votre sortie.",
+    "confirm": "Confirmer mon entrée/sortie",
+    "sending": "Pointage en cours…",
+    "locating": "Vérification de votre position…",
+    "notOnSite": "Vous devez être sur place pour pointer.",
+    "notOnSiteHint": "Autorisez la localisation dans votre navigateur, rapprochez-vous de la borne, puis rescannez le QR.",
+    "ready": "Pointage à la borne",
+    "presenceIn": "Entrée : présentez ce code à la borne",
+    "presenceOut": "Sortie : présentez ce code à la borne",
+    "presenceHint": "Montrez le QR à la caméra de la borne ou tapez le code sur son pavé.",
+    "presenceQrAlt": "QR du code de présence",
+    "presenceCountdown": "Valable encore {{seconds}} s",
+    "presenceExpiring": "Code expiré, rescannez le QR de la borne"
+  },
+  "kiosks": {
+    "title": "Bornes de pointage",
+    "new": "Nouvelle borne",
+    "help": "Installez une tablette à l’entrée et ouvrez-y le lien d’appairage. Mode A : la borne affiche un QR que le salarié scanne avec son téléphone. Mode B : la borne lit le badge QR personnel du salarié.",
+    "form": {
+      "name": "Nom de la borne",
+      "namePlaceholder": "Ex. Entrée principale",
+      "entity": "Filiale / site",
+      "entityAll": "Toutes les filiales",
+      "modePhone": "Mode A — QR affiché, scanné par le téléphone du salarié",
+      "modeBadge": "Mode B — badge personnel lu par la borne",
+      "cancel": "Annuler",
+      "submit": "Créer la borne"
+    },
+    "pairingTitle": "Lien d’appairage de « {{name}} »",
+    "pairingWarning": "Ce lien n’est affiché qu’une seule fois. Ouvrez-le sur la tablette de la borne, puis fermez ce message. Ne le partagez pas.",
+    "pairingDone": "J’ai ouvert le lien sur la borne",
+    "copy": "Copier",
+    "copied": "Lien copié",
+    "cols": {
+      "name": "Borne",
+      "modes": "Modes",
+      "lastSeen": "Supervision",
+      "status": "Statut",
+      "options": "Contrôles"
+    },
+    "modeA": "QR affiché",
+    "modeB": "Badges",
+    "never": "Jamais",
+    "statusActive": "Active",
+    "statusRevoked": "Révoquée",
+    "rotate": "Renouveler le lien",
+    "confirmRotate": "L’ancien lien cessera de fonctionner et la borne devra être réappairée. Continuer ?",
+    "revoke": "Révoquer la borne",
+    "confirmRevoke": "La borne ne pourra plus enregistrer de pointage. Cette action est définitive.",
+    "revoked": "Borne révoquée",
+    "empty": "Aucune borne configurée.",
+    "loadError": "Impossible de charger les bornes.",
+    "errors": {
+      "create": "Échec de création de la borne",
+      "rotate": "Échec du renouvellement",
+      "revoke": "Échec de la révocation",
+      "update": "Échec de la mise à jour"
+    },
+    "geo": {
+      "enable": "Exiger d’être sur place (géorepérage)",
+      "help": "Le téléphone du salarié doit se trouver dans le rayon autour de la borne pour pointer en mode A. Dissuasif, pas infaillible : une position de navigateur peut être falsifiée.",
+      "lat": "Latitude",
+      "lng": "Longitude",
+      "radius": "Rayon (m)",
+      "useHere": "Utiliser la position de cet appareil",
+      "locating": "Localisation…",
+      "unavailable": "Géolocalisation indisponible sur cet appareil.",
+      "denied": "Position refusée ou indisponible.",
+      "edit": "Géorepérage",
+      "editTitle": "Géorepérage de « {{name}} »",
+      "save": "Enregistrer",
+      "saved": "Géorepérage enregistré"
+    },
+    "presence": {
+      "label": "Validation sur la borne (recommandé)",
+      "short": "Validation borne",
+      "help": "Le pointage du mode A n’est créé que lorsque la borne lit le code du téléphone.",
+      "offTitle": "Désactiver la validation sur la borne",
+      "offWarning": "Sans validation sur la borne, un lien transféré par un collègue présent suffit à pointer à distance (le géorepérage seul se contourne).",
+      "offConfirm": "Désactiver",
+      "offShort": "Pointage à distance possible"
+    },
+    "photo": {
+      "label": "Photo de contrôle à chaque pointage",
+      "short": "Photo",
+      "recommended": "(recommandé)",
+      "help": "Image basse résolution prise par la caméra de la borne, conservée 30 jours, visible par la RH. Aucune reconnaissance faciale."
+    },
+    "supervision": {
+      "online": "En ligne",
+      "offlineSince": "Hors ligne depuis {{date}}",
+      "lastPunch": "Dernier pointage : {{date}}",
+      "none": "aucun"
+    },
+    "shift": {
+      "label": "Seuil « sortie manquante » (heures)",
+      "save": "Enregistrer",
+      "saved": "Seuil enregistré",
+      "help": "Une entrée suivie d’une nouvelle entrée plus de N heures après est signalée « sortie manquante » (4 à 24 h, 16 h par défaut)."
+    }
+  },
+  "badges": {
+    "title": "Badges QR personnels",
+    "help": "Sélectionnez des salariés puis imprimez leurs badges. Un badge réémis remplace l’ancien, qui cesse aussitôt de fonctionner.",
+    "search": "Rechercher un salarié",
+    "issueSelected": "Émettre et imprimer ({{count}})",
+    "issue": "Émettre",
+    "confirmReissueTitle": "Réémettre des badges",
+    "confirmReissue": "{{count}} salarié(s) ont déjà un badge : l’ancien badge cessera de fonctionner.",
+    "selectAll": "Tout sélectionner",
+    "cols": {
+      "employee": "Salarié",
+      "badge": "Badge"
+    },
+    "issuedOn": "Émis le {{date}}",
+    "none": "Aucun badge",
+    "revoke": "Révoquer le badge",
+    "confirmRevoke": "Le badge de ce salarié cessera de fonctionner.",
+    "revoked": "Badge révoqué",
+    "resetDevice": "Réinitialiser le téléphone",
+    "confirmResetDevice": "Le prochain téléphone utilisé par ce salarié pour pointer deviendra son appareil de référence.",
+    "deviceReset": "Téléphone de référence réinitialisé",
+    "print": "Imprimer",
+    "closePrint": "Fermer",
+    "printHint": "{{count}} badge(s) prêts. Imprimez-les maintenant : ils ne pourront pas être réaffichés (réimprimer = réémettre).",
+    "qrAlt": "Badge QR de {{name}}",
+    "number": "Matricule",
+    "loadError": "Impossible de charger les badges.",
+    "errors": {
+      "issue": "Échec de l’émission des badges",
+      "revoke": "Échec de la révocation du badge",
+      "reset": "Échec de la réinitialisation"
+    }
+  },
+  "offlineReview": {
+    "title": "Pointages hors ligne à valider",
+    "help": "Pointages lus pendant une coupure réseau d’une borne. Ils comptent dans la journée, mais ne produisent aucune retenue de paie avant validation.",
+    "empty": "Aucun pointage hors ligne en attente.",
+    "loadError": "Impossible de charger les pointages hors ligne.",
+    "cols": {
+      "employee": "Salarié",
+      "at": "Heure de lecture",
+      "direction": "Sens",
+      "kiosk": "Borne"
+    },
+    "in": "Entrée",
+    "out": "Sortie",
+    "validate": "Valider",
+    "reject": "Rejeter",
+    "confirmReject": "Le pointage sera retiré et la journée recalculée. Continuer ?",
+    "validated": "Pointage validé",
+    "rejected": "Pointage rejeté",
+    "error": "Échec de l’opération"
   }
 }

@@ -8,6 +8,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useTranslation, Trans } from "react-i18next";
 import { api } from "@/lib/api";
+import { postLoginTarget } from "@/lib/attendance-qr";
 import {
   useAuthStore,
   applyTenantTheme,
@@ -271,7 +272,7 @@ export default function LoginPage() {
       // Compte à rebours avant expiration : alimente le bandeau d'avertissement.
       // À poser APRÈS setAuth, qui remet le champ à null pour la session neuve.
       setPasswordExpiry(res.data.passwordExpiresInDays ?? null);
-      void navigate(res.data.redirectTo ?? "/", { replace: true });
+      void navigate(postLoginTarget(res.data.redirectTo), { replace: true });
     } catch (err: unknown) {
       // OWASP A07 — message d'erreur générique pour éviter l'énumération
       // d'emails ("user introuvable" vs "mot de passe incorrect" trahit
@@ -343,7 +344,7 @@ export default function LoginPage() {
 
       setAuth(res.data.user, res.data.token, "", res.data.tenantConfig, res.data.agencyConfig ?? null);
       setPasswordExpiry(res.data.passwordExpiresInDays ?? null);
-      void navigate(res.data.redirectTo ?? "/", { replace: true });
+      void navigate(postLoginTarget(res.data.redirectTo), { replace: true });
     } catch (err: unknown) {
       const e = err as { response?: { status?: number; data?: { error?: string } } };
       // OWASP A07 — le limiteur de /auth/mfa/login-verify (10 essais / 15 min)
@@ -405,7 +406,7 @@ export default function LoginPage() {
           pendingAuth.refreshToken,
           pendingAuth.tenantConfig,
         );
-        void navigate(pendingAuth.redirectTo ?? "/", { replace: true });
+        void navigate(postLoginTarget(pendingAuth.redirectTo), { replace: true });
       }
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };

@@ -273,6 +273,12 @@ describe('countActiveWarnings', () => {
     expect(params).toEqual(['emp-1'])
   })
 
+  it('une « sortie manquante » (badgeuse QR) ne compte jamais vers une sanction', async () => {
+    const query = vi.fn().mockResolvedValueOnce({ rows: [{ count: '0' }] })
+    await countActiveWarnings(mockPool(query), SCHEMA, 'emp-1')
+    expect(String(query.mock.calls[0]![0])).toMatch(/tier <> 'sortie_manquante'/)
+  })
+
   it('erreur DB → 0', async () => {
     const query = vi.fn().mockRejectedValueOnce(new Error('down'))
     expect(await countActiveWarnings(mockPool(query), SCHEMA, 'emp-1')).toBe(0)

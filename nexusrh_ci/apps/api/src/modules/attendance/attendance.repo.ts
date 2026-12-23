@@ -395,7 +395,10 @@ export async function countActiveWarnings(pool: Pool, schema: string, employeeId
     const res = await pool.query<{ count: string }>(
       `SELECT COUNT(*) AS count
          FROM "${schema}".attendance_warnings
-        WHERE employee_id = $1 AND status IN ('active', 'contested')`,
+        WHERE employee_id = $1 AND status IN ('active', 'contested')
+          -- « Sortie manquante » (badgeuse QR) : simple signalement, jamais
+          -- compté vers une sanction.
+          AND tier <> 'sortie_manquante'`,
       [employeeId],
     )
     return Number(res.rows[0]?.count ?? 0)

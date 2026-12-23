@@ -198,7 +198,21 @@ export async function loadAttendanceMonth(
          AND NOT EXISTS (
            SELECT 1 FROM "${schema}".absences a
            WHERE a.employee_id = d.employee_id AND a.status = 'approved'
-             AND d.work_date BETWEEN a.start_date AND a.end_date)`,
+             AND d.work_date BETWEEN a.start_date AND a.end_date)
+         -- Badgeuse QR : un pointage hors ligne pas encore validé par la RH
+         -- suspend toute retenue sur sa journée (jamais de retenue sur une heure
+         -- non vérifiée). Validé ou rejeté, la journée redevient retenue normalement.
+         AND NOT EXISTS (
+           SELECT 1 FROM "${schema}".attendance_punches p
+           WHERE p.employee_id = d.employee_id
+             -- … y compris quand ce pointage a inversé le sens d'un pointage du
+             -- lendemain (poste de nuit) : cette journée-là attend aussi la RH.
+             AND ((p.raw->>'review') = 'pending' OR EXISTS (
+               SELECT 1 FROM "${schema}".attendance_punches q
+               WHERE q.employee_id = p.employee_id AND (q.raw->>'review') = 'pending'
+                 AND (p.raw->'directionFixedBy') @> to_jsonb(q.id::text)))
+             AND p.punched_at >= d.work_date::timestamptz
+             AND p.punched_at < (d.work_date + 1)::timestamptz)`,
       [employeeId, monthStart, monthEnd],
     )
     let unjustifiedDays = 0

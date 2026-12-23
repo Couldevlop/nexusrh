@@ -35,6 +35,8 @@ const PREFIX: Record<string, string> = {
   'employees/employees.routes.ts': '/employees',
   'absences/absences.routes.ts': '/absences',
   'attendance/attendance.routes.ts': '/attendance',
+  'attendance/attendance-qr.routes.ts': '/attendance',
+  'attendance/attendance-kiosk.routes.ts': '/public/attendance-kiosk',
   'payroll/payroll.routes.ts': '/payroll',
   'payroll/payroll-workflow.routes.ts': '/payroll-workflow',
   'cnps/cnps.routes.ts': '/cnps',

@@ -149,6 +149,12 @@ export default tseslint.config(
     rules: { '@typescript-eslint/no-explicit-any': 'off' },
   },
 
+  // ── Service worker de la borne QR : gabarit rempli au build ───────────────
+  {
+    files: ['apps/web/scripts/borne-sw.template.js'],
+    languageOptions: { globals: { ...globals.serviceworker, __ASSETS__: 'readonly' } },
+  },
+
   // ── Front : les règles des hooks React, qu'aucun compilateur ne vérifie ───
   {
     files: ['apps/web/**/*.{ts,tsx}'],
