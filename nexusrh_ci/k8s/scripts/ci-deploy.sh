@@ -131,12 +131,12 @@ fi
 
 # -- Images actuellement en service, pour un retour arriere REEL --------------
 #
-# Les trois deploiements tournent en « :latest » avec imagePullPolicy: Always.
+# Les deploiements tournent en « :latest » avec imagePullPolicy: Always.
 # « kubectl rollout undo » restaure un ReplicaSet qui dit encore « :latest » :
 # il retire donc la meme image, et ne revient a rien. Seul le DIGEST du
 # conteneur en cours d'execution identifie la version precedente.
 IMAGES_AVANT=""
-for d in nexusrh-api nexusrh-web nexusrh-worker; do
+for d in nexusrh-api nexusrh-web nexusrh-worker nexusrh-finance; do
   kubectl get deployment "$d" -n "$NS" >/dev/null 2>&1 || continue
   conteneur=$(kubectl get deployment "$d" -n "$NS" -o jsonpath='{.spec.template.spec.containers[0].name}' 2>/dev/null)
   # Deux defauts reunis faisaient echouer TOUT le deploiement ici, en silence :
@@ -175,7 +175,7 @@ helm upgrade --install nexusrh-ci "$CHART" \
 # :latest tiree lors de sa creation, donc du code perime a chaque deploiement
 # suivant. La boucle ignore un deploiement absent, pour que le script continue
 # de fonctionner si worker.enabled repasse a false.
-for d in nexusrh-api nexusrh-web nexusrh-worker; do
+for d in nexusrh-api nexusrh-web nexusrh-worker nexusrh-finance; do
   if ! kubectl get deployment "$d" -n "$NS" >/dev/null 2>&1; then
     echo "OK $d absent du cluster (desactive dans le chart) — ignore"
     continue
@@ -231,7 +231,7 @@ annuler_deploiement() {
     echo "   $d <- $digest" >&2
     kubectl set image "deployment/$d" "$conteneur=$digest" -n "$NS" >&2 || true
   done
-  for d in nexusrh-api nexusrh-web nexusrh-worker; do
+  for d in nexusrh-api nexusrh-web nexusrh-worker nexusrh-finance; do
     kubectl get deployment "$d" -n "$NS" >/dev/null 2>&1 || continue
     kubectl rollout status "deployment/$d" -n "$NS" --timeout=180s >&2 || true
   done

@@ -59,6 +59,18 @@ jobs:
     - run: pnpm run lint
     - run: pnpm run test
 
+  finance:
+    name: Service finance (Java)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-java@v4
+      with: { distribution: temurin, java-version: '21', cache: maven, cache-dependency-path: nexusrh_ci/apps/finance/**/pom.xml }
+    # Compilation, tests, règles d'architecture, et démarrage réel sur un
+    # PostgreSQL 16 embarqué (même version majeure que la production).
+    - run: mvn -B -ntp verify
+      working-directory: nexusrh_ci/apps/finance
+
   security-scan:
     name: SAST & Secrets
     runs-on: ubuntu-latest

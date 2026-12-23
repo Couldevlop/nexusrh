@@ -1,0 +1,122 @@
+{{- if .Values.finance.enabled -}}
+{{- $ns := include "nexusrh.namespace" . -}}
+# Service INTERNE : joint par l'API et le worker seulement. Aucun Ingress ne
+# doit jamais le viser — il n'authentifie que ces deux appelants.
+apiVersion: v1
+kind: Service
+metadata:
+  name: nexusrh-finance
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/component: finance
+    {{- include "nexusrh.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/component: finance
+  ports:
+    - name: http
+      port: {{ .Values.finance.port }}
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nexusrh-finance
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/component: finance
+    {{- include "nexusrh.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: finance
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: finance
+    spec:
+      serviceAccountName: nexusrh-finance
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml .Values.global.imagePullSecrets | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      # Un envoi à la DGI déjà parti a 40 s pour finir avant l'arrêt : le couper
+      # laisserait la facture dans un état incertain, à vérifier à la main.
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: finance
+          image: "{{ .Values.images.finance.repository }}:{{ .Values.images.finance.tag }}"
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.finance.port }}
+          env:
+            - name: PORT
+              value: {{ .Values.finance.port | quote }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: nexusrh-postgres-secret
+                  key: postgres-password
+            - name: DATABASE_URL
+              value: "{{ include "nexusrh.postgresUrl" . }}"
+            # Même clé que l'API : elle chiffre la clé DGI au repos et sert à
+            # reconnaître les appels internes. Obligatoire ici.
+            - name: ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: nexusrh-app-secrets
+                  key: encryption-key
+            # Présente seulement pendant une rotation de clé.
+            - name: ENCRYPTION_KEY_PREVIOUS
+              valueFrom:
+                secretKeyRef:
+                  name: nexusrh-app-secrets
+                  key: encryption-key-previous
+                  optional: true
+            {{- with .Values.finance.fneAllowedHosts }}
+            - name: FNE_ALLOWED_HOSTS
+              value: {{ . | quote }}
+            {{- end }}
+          resources: {{ toYaml .Values.finance.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+      volumes:
+        - name: tmp
+          emptyDir: {}
+{{- end }}

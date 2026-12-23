@@ -91,7 +91,7 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/component
                 operator: In
-                values: [api, worker]
+                values: [api, worker, finance]
       ports:
         - port: 5432
 ---
@@ -204,6 +204,57 @@ spec:
           protocol: TCP
         - port: 443
           protocol: TCP
+---
+# API + Worker → Finance (et personne d'autre)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-app-to-finance
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: finance
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [api, worker]
+      ports:
+        - port: {{ .Values.finance.port }}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: postgresql
+    - ports:
+        - port: 443   # DGI, production
+          protocol: TCP
+        - port: 80    # DGI, serveur de test ; certificats intermédiaires
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-app-egress-to-finance
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/component
+        operator: In
+        values: [api, worker]
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: finance
+      ports:
+        - port: {{ .Values.finance.port }}
 ---
 # cert-manager ACME HTTP-01 solver — ingress-nginx doit atteindre les solver pods
 apiVersion: networking.k8s.io/v1
