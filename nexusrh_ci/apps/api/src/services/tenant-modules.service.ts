@@ -45,6 +45,7 @@ export const MODULE_KEYS = [
   'attendance',
   'interview_sim',
   'employer_brand',
+  'accounting',
 ] as const
 
 export type ModuleKey = (typeof MODULE_KEYS)[number]
@@ -81,6 +82,7 @@ export const MODULE_DEFAULTS: Record<ModuleKey, boolean> = {
   attendance:   false,
   interview_sim: false,
   employer_brand: true,
+  accounting:   false,
 }
 
 /**
@@ -127,6 +129,7 @@ const URL_PREFIX_TO_MODULE: Array<[string, ModuleKey]> = [
   ['/signature',        'signature'],
   ['/security',         'security'],
   ['/sage',             'sage'],
+  ['/accounting',       'accounting'],
   ['/dg',               'dg_view'],
   ['/attendance',       'attendance'],
   ['/interview-sim',    'interview_sim'],

@@ -17,7 +17,7 @@ import { z } from 'zod'
 import { daysBetween } from '@nexusrhci/shared/billing'
 import { pool } from '../../db/pool.js'
 import { ensurePlatformSchema } from '../../utils/schema-migrations.js'
-import { loadBillingSettings, loadInvoicePdf } from './billing.service.js'
+import { loadBillingSettings, loadInvoicePdf, FneNotReadyError } from './billing.service.js'
 
 /** Échéance proche : bandeau d'avertissement à J-7 (jour de l'échéance compris). */
 const DUE_SOON_DAYS = 7
@@ -204,6 +204,7 @@ export const billingTenantRoutes: FastifyPluginAsync = async (fastify) => {
           .header('Content-Disposition', `attachment; filename="${out.number}.pdf"`)
           .send(out.pdf)
       } catch (err) {
+        if (err instanceof FneNotReadyError) return reply.status(err.status).send(err.body)
         request.log.error({ err }, 'billing: PDF de facture impossible')
         return reply.status(500).send({ error: 'Génération du PDF de la facture impossible.' })
       }

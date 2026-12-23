@@ -17,7 +17,7 @@ import { pool } from '../../db/pool.js'
 import { auditPlatform } from '../../utils/audit-log.js'
 import { ensurePlatformSchema } from '../../utils/schema-migrations.js'
 import { invalidateBillingLockCache } from '../../services/billing-lock.service.js'
-import { countActiveEmployees, loadBillingSettings, loadInvoicePdf, loadPriceGrid } from './billing.service.js'
+import { countActiveEmployees, loadBillingSettings, loadInvoicePdf, FneNotReadyError, loadPriceGrid } from './billing.service.js'
 
 const INT4_MAX = 2_147_483_647
 
@@ -141,6 +141,11 @@ const subscriptionUpdateSchema = z.object({
   billingEmail: z.email().max(255).nullable(),
   negotiatedPriceFcfa: z.number().int().min(0).max(INT4_MAX).nullable(),
   publicSector: z.boolean(),
+  // Facture normalisée (FNE). Absents = valeurs conservées. Formats de la DGI
+  // (communiqué du 14/09/2026) : NCC de 8 caractères, téléphone de 10 chiffres sans indicatif.
+  billingTemplate: z.enum(['B2B', 'B2G', 'B2C']).optional(),
+  billingNcc: z.string().trim().toUpperCase().regex(/^\d{7}[A-Z]$/, 'NCC invalide : 7 chiffres et 1 lettre, sans espace.').nullable().optional(),
+  billingPhone: z.string().trim().regex(/^(01|05|07|21|25|27)\d{8}$/, 'Téléphone invalide : 10 chiffres, sans indicatif.').nullable().optional(),
 }).strict()
 
 const invoicesQuery = z.object({
@@ -169,6 +174,9 @@ interface SubscriptionListRow {
   state: string | null
   employees_counted: number | null
   billing_email: string | null
+  billing_ncc: string | null
+  billing_phone: string | null
+  billing_template: string | null
   balance_due_fcfa: string | number | null
   next_due_date: string | null
 }
@@ -258,6 +266,7 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
           `SELECT t.id AS tenant_id, t.name AS tenant_name, t.plan_type AS tenant_plan_type, s.billing_enabled, s.plan_type, s.tier_index,
                   s.negotiated_price_fcfa, s.cycle, s.period_start::text AS period_start,
                   s.period_end::text AS period_end, s.state, s.employees_counted, s.billing_email,
+                  s.billing_ncc, s.billing_phone, s.billing_template,
                   (SELECT COALESCE(SUM(GREATEST(0, i.amount_fcfa - COALESCE(
                             (SELECT SUM(p.amount_fcfa) FROM platform.invoice_payments p WHERE p.invoice_id = i.id), 0))), 0)
                      FROM platform.invoices i
@@ -282,6 +291,9 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
           state: r.state ?? 'pending',
           employeesCounted: r.employees_counted,
           billingEmail: r.billing_email,
+          billingNcc: r.billing_ncc ?? null,
+          billingPhone: r.billing_phone ?? null,
+          billingTemplate: r.billing_template ?? 'B2B',
           balanceDueFcfa: Number(r.balance_due_fcfa ?? 0),
           nextDueDate: r.next_due_date,
         })))
@@ -314,12 +326,16 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
         // `prev` (instantané d'avant l'UPSERT) dit si un verrou vient d'être levé.
         const upsert = await pool.query<{ prev_state: string | null }>(
           `WITH prev AS (SELECT state FROM platform.subscriptions WHERE tenant_id = $1)
-           INSERT INTO platform.subscriptions (tenant_id, billing_enabled, cycle, billing_email, negotiated_price_fcfa, plan_type)
-           VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::boolean THEN 'public_sector' ELSE NULL END)
+           INSERT INTO platform.subscriptions (tenant_id, billing_enabled, cycle, billing_email, negotiated_price_fcfa, plan_type,
+                                               billing_ncc, billing_phone, billing_template)
+           VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::boolean THEN 'public_sector' ELSE NULL END, $8, $10, COALESCE($11, 'B2B'))
            ON CONFLICT (tenant_id) DO UPDATE SET
              billing_enabled = EXCLUDED.billing_enabled,
              cycle = EXCLUDED.cycle,
              billing_email = EXCLUDED.billing_email,
+             billing_ncc = CASE WHEN $7::boolean THEN $8 ELSE platform.subscriptions.billing_ncc END,
+             billing_phone = CASE WHEN $9::boolean THEN $10 ELSE platform.subscriptions.billing_phone END,
+             billing_template = COALESCE($11, platform.subscriptions.billing_template),
              negotiated_price_fcfa = EXCLUDED.negotiated_price_fcfa,
              plan_type = CASE WHEN $6::boolean THEN 'public_sector'
                               WHEN platform.subscriptions.plan_type = 'public_sector' THEN NULL
@@ -330,7 +346,8 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
                               THEN NULL ELSE platform.subscriptions.locked_at END,
              updated_at = now()
            RETURNING (SELECT state FROM prev) AS prev_state`,
-          [tenantId, b.billingEnabled, b.cycle, b.billingEmail, b.negotiatedPriceFcfa, b.publicSector],
+          [tenantId, b.billingEnabled, b.cycle, b.billingEmail, b.negotiatedPriceFcfa, b.publicSector,
+            b.billingNcc !== undefined, b.billingNcc ?? null, b.billingPhone !== undefined, b.billingPhone ?? null, b.billingTemplate ?? null],
         )
         const unlocked = !b.billingEnabled && upsert.rows[0]?.prev_state === 'locked'
         // `billing_enabled` entre dans le calcul du verrou : le cache doit suivre.
@@ -794,6 +811,7 @@ export const billingAdminRoutes: FastifyPluginAsync = async (fastify) => {
           .header('Content-Disposition', `attachment; filename="${out.number}.pdf"`)
           .send(out.pdf)
       } catch (err) {
+        if (err instanceof FneNotReadyError) return reply.status(err.status).send(err.body)
         request.log.error({ err }, 'billing: PDF de facture impossible')
         return reply.status(500).send({ error: 'Génération du PDF de la facture impossible.' })
       }
