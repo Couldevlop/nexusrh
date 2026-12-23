@@ -59,6 +59,28 @@ jobs:
     - run: pnpm run lint
     - run: pnpm run test
 
+  finance:
+    name: Service finance (Java)
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-java@v4
+      with: { distribution: temurin, java-version: '21', cache: maven, cache-dependency-path: nexusrh_ci/apps/finance/**/pom.xml }
+    # Compilation, tests, règles d'architecture, et démarrage réel sur un
+    # PostgreSQL 16 embarqué (même version majeure que la production).
+    - run: mvn -B -ntp verify
+      working-directory: nexusrh_ci/apps/finance
+    # Construite ici aussi : un Dockerfile cassé bloquerait sinon le déploiement
+    # de TOUTE l'application, découvert seulement après la fusion.
+    - name: L'image se construit et démarre
+      run: |
+        docker build -q -t finance-ci -f apps/finance/Dockerfile .
+        docker run --rm --read-only --tmpfs /tmp --entrypoint java finance-ci -version
+        # Sans base, le service doit s'arrêter de lui-même : la JVM accepte ses options et le jar est lisible.
+        docker run --rm --read-only --tmpfs /tmp finance-ci > boot.log 2>&1 && exit 1
+        grep -q "Spring Boot" boot.log
+      working-directory: nexusrh_ci
+
   security-scan:
     name: SAST & Secrets
     runs-on: ubuntu-latest

@@ -1,5 +1,5 @@
 {{- $ns := include "nexusrh.namespace" . -}}
-{{- range list "api" "web" "worker" "infra" }}
+{{- range list "api" "web" "worker" "finance" "infra" }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:

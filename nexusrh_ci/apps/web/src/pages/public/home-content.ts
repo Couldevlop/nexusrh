@@ -26,7 +26,7 @@ export type CatalogModuleKey =
   | 'careers' | 'cnps' | 'mobile_money' | 'reporting' | 'integrations' | 'ai' | 'org_chart'
   | 'discipline' | 'offboarding' | 'climate' | 'succession' | 'competencies' | 'calibration'
   | 'mobility' | 'classification' | 'signature' | 'security' | 'sage' | 'dg_view' | 'attendance'
-  | 'interview_sim' | 'employer_brand'
+  | 'interview_sim' | 'employer_brand' | 'accounting'
 
 export interface HomeModule {
   /** Clé i18n : home.domains.<domaine>.modules.<key>.{title,text} */
@@ -160,7 +160,7 @@ export const PUBLISHER = {
 } as const
 
 /** Nombre de modules du catalogue activable (MODULE_KEYS.length côté API) — vérifié par test. */
-export const CATALOG_MODULE_COUNT = 29
+export const CATALOG_MODULE_COUNT = 30
 
 /**
  * Démonstration du double plafond CNPS (section « proof » de la vitrine) :

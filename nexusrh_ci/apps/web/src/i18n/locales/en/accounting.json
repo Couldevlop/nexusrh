@@ -1,0 +1,54 @@
+{
+  "title": "Accounting entries",
+  "subtitle": "Double-entry payroll journal, computed from the month's closed payroll.",
+  "month": "Payroll month",
+  "loading": "Computing the journal…",
+  "empty": "No entries.",
+  "total": "Total",
+  "noClosedPayroll": "No closed payroll for this month.",
+  "openPayslips_one": "{{count}} payslip for this month is not in the journal: its period is not closed.",
+  "openPayslips_other": "{{count}} payslips for this month are not in the journal: their period is not closed.",
+  "otherCurrency_one": "{{count}} payslip in a currency other than FCFA is not in the journal.",
+  "otherCurrency_other": "{{count}} payslips in a currency other than FCFA are not in the journal.",
+  "columns": {
+    "date": "Date",
+    "reference": "Voucher",
+    "account": "Account",
+    "label": "Label",
+    "debit": "Debit",
+    "credit": "Credit"
+  },
+  "export": {
+    "CSV": "Download as CSV",
+    "XLSX": "Download as Excel"
+  },
+  "warnings": {
+    "UNKNOWN_PAY_LINE": "Pay item with no account: {{detail}}, {{amount}} posted to the suspense account.",
+    "UNBALANCED_PAYSLIPS": "Payslip lines do not add up to net pay: a difference of {{amount}} was posted to the suspense account.",
+    "PAYSLIPS_WITHOUT_DETAIL": "{{detail}} payslip(s) imported without details: only totals are used ({{amount}} gross)."
+  },
+  "accounts": {
+    "title": "Accounts used",
+    "note": "Suggested numbers follow the revised SYSCOHADA chart of accounts. Have your accountant approve them before importing the journal.",
+    "save": "Save accounts",
+    "saved": "Accounts saved."
+  },
+  "errors": {
+    "default": "Unable to complete. Please try again.",
+    "export": "The file could not be created. Please try again.",
+    "NOT_CONFIGURED": "The accounting service is not enabled on this server yet.",
+    "UNAVAILABLE": "The accounting service is not responding. Try again in a few minutes.",
+    "URL_INVALID": "The FNE platform address is invalid.",
+    "URL_NOT_ALLOWED": "Address refused: production requires an https address of the tax authority.",
+    "KEY_REQUIRED_FOR_NEW_URL": "The address has changed: enter the API key again.",
+    "KEY_INVALID": "The API key contains invalid characters.",
+    "SETTINGS_INCOMPLETE": "Enter the address, API key, point of sale and establishment before enabling.",
+    "TRANSITION_REFUSED": "This action is not possible in the invoice's current state.",
+    "CHANGED_MEANWHILE": "The invoice has just changed state. Refresh the page.",
+    "RECEIPT_INVALID": "The FNE number or verification link is invalid.",
+    "ACCOUNT_INVALID": "An account number is invalid.",
+    "PERIOD_INVALID": "Invalid period (one year at most).",
+    "INVALID_REQUEST": "Some of the data is invalid.",
+    "NO_CLOSED_PAYROLL": "No closed payroll for this month."
+  }
+}

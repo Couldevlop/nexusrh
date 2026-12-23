@@ -82,6 +82,8 @@ import classificationRoutes from './modules/classification/classification.routes
 import signatureRoutes from './modules/signature/signature.routes.js'
 import securityRoutes from './modules/security/security.routes.js'
 import sageRoutes from './modules/sage/sage.routes.js'
+import accountingRoutes from './modules/accounting/accounting.routes.js'
+import { financeAdminRoutes } from './modules/billing/finance-admin.routes.js'
 import interviewSimRoutes, { interviewSimPublicRoutes } from './modules/interview-sim/interview-sim.routes.js'
 import dgRoutes from './modules/dg/dg.routes.js'
 import employerBrandRoutes from './modules/employer-brand/employer-brand.routes.js'
@@ -466,6 +468,7 @@ export async function buildApp() {
   await fastify.register(planOffersAdminRoutes, { prefix: '/platform/plan-offers' })
   // Facturation des abonnements — administration super_admin.
   await fastify.register(billingAdminRoutes, { prefix: '/platform/billing' })
+  await fastify.register(financeAdminRoutes, { prefix: '/platform/billing/finance' })
   await fastify.register(leadsRoutes,        { prefix: '/platform/leads' })
   await fastify.register(billingTenantRoutes, { prefix: '/billing' })
   await fastify.register(publicBrandRoutes,  { prefix: '/public/brand' })
@@ -497,6 +500,7 @@ export async function buildApp() {
   await fastify.register(securityRoutes, { prefix: '/security' })
   // Interface SAGE : export amont-paie (CSV paramétrable), complément du moteur natif.
   await fastify.register(sageRoutes, { prefix: '/sage' })
+  await fastify.register(accountingRoutes, { prefix: '/accounting' })
   // Marque employeur : tableau de bord agrégé (attractivité, recrutement, rétention).
   await fastify.register(employerBrandRoutes, { prefix: '/employer-brand' })
   // Vue DG 360° — module opt-in (dg_view), bloqué par le hook modules si le

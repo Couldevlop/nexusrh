@@ -8,6 +8,7 @@ import {
 } from '@nexusrhci/shared/billing'
 import { issueInvoice, type IssueInput, type IssueResult } from '@nexusrhci/shared/billing-store'
 import { PLAN_OFFER_LIMITS, PLAN_OFFER_TYPES, type PlanOfferType } from '@nexusrhci/shared/plan-offers'
+import { certificationGate } from './fne-gate.js'
 import { createClient } from '../redis.js'
 import { logger } from '../logger.js'
 
@@ -293,6 +294,7 @@ async function processTenant(
   today: string,
   grid: PriceGrid,
   st: Settings,
+  awaitsCertification: (invoiceId: string) => Promise<boolean>,
 ): Promise<TenantOutcome> {
   const o: TenantOutcome = { issued: 0, reminders: 0, locked: 0, alerts: 0, mails: [] }
 
@@ -575,13 +577,16 @@ async function processTenant(
   const recipient = (sub.billing_email ?? '').trim() || adminEmail
   let mustLock = false
   for (const inv of due) {
+    const sent = (await client.query<{ notice: string }>(
+      `SELECT notice FROM platform.billing_notices WHERE invoice_id = $1`, [inv.id],
+    )).rows.map(r => r.notice)
+    // Facture encore en certification FNE : ni annoncée, ni opposable. Elle le sera à la
+    // prochaine exécution ; le service « finance » alerte le super_admin si elle est bloquée.
+    if (!sent.includes('issued') && await awaitsCertification(inv.id)) continue
     const grace = lockGraceFor(inv.reason, inv.due_date, inv.period_start, st.lockGraceDays)
     const lockDate = lockOn(inv.due_date, grace)
     if (lockDate <= today) mustLock = true
 
-    const sent = (await client.query<{ notice: string }>(
-      `SELECT notice FROM platform.billing_notices WHERE invoice_id = $1`, [inv.id],
-    )).rows.map(r => r.notice)
     // Un seul e-mail par facture et par exécution : d'abord l'émission, ensuite le
     // rappel le plus avancé atteint (un palier sauté n'est jamais rejoué).
     const notice: 'issued' | NoticeKind | null = !sent.includes('issued') ? 'issued'
@@ -693,6 +698,7 @@ export async function runBillingDaily(db: Pool, today: string, send: Send): Prom
   const report: BillingDailyReport = { issued: 0, reminders: 0, locked: 0, alerts: 0, errors: 0 }
   const st = await loadSettings(db)
   const grid = await loadGrid(db)
+  const awaitsCertification = certificationGate()
 
   const subs = (await db.query<{ tenant_id: string; schema_name: string; billing_email: string | null }>(
     `SELECT s.tenant_id, t.schema_name, s.billing_email
@@ -722,7 +728,7 @@ export async function runBillingDaily(db: Pool, today: string, send: Send): Prom
       const client = await db.connect()
       try {
         await client.query('BEGIN')
-        outcome = await processTenant(client, row.tenant_id, employees, adminEmail, today, grid, st)
+        outcome = await processTenant(client, row.tenant_id, employees, adminEmail, today, grid, st, awaitsCertification)
         await client.query('COMMIT')
       } catch (err) {
         await client.query('ROLLBACK').catch(() => undefined)

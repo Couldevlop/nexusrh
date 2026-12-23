@@ -49,14 +49,14 @@ interface BillingMe {
 
 export default function BillingTab() {
   const { t } = useTranslation('settings')
-  const [pdfError, setPdfError] = useState(false)
+  const [pdfError, setPdfError] = useState<'pdfFailed' | 'pdfPending' | null>(null)
   const { data, isLoading, isError } = useQuery<BillingMe>({
     queryKey: ['billing-me'],
     queryFn: () => api.get<BillingMe>('/billing/me').then(r => r.data),
   })
 
   async function openPdf(inv: BillingInvoice) {
-    setPdfError(false)
+    setPdfError(null)
     try {
       const res = await api.get(`/billing/invoices/${inv.id}/pdf`, { responseType: 'blob' })
       const url = URL.createObjectURL(new Blob([res.data as BlobPart], { type: 'application/pdf' }))
@@ -67,8 +67,9 @@ export default function BillingTab() {
       a.click()
       a.remove()
       setTimeout(() => URL.revokeObjectURL(url), 10_000)
-    } catch {
-      setPdfError(true)
+    } catch (err) {
+      // 409 : facture encore en certification à la DGI.
+      setPdfError((err as { response?: { status?: number } }).response?.status === 409 ? 'pdfPending' : 'pdfFailed')
     }
   }
 
@@ -115,7 +116,7 @@ export default function BillingTab() {
 
       <section className="space-y-2">
         <h3 className="font-semibold">{t('billing.invoicesTitle')}</h3>
-        {pdfError && <p className="text-sm text-red-600">{t('billing.pdfFailed')}</p>}
+        {pdfError && <p className="text-sm text-red-600">{t(`billing.${pdfError}`)}</p>}
         <div className="overflow-x-auto rounded-lg border">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">

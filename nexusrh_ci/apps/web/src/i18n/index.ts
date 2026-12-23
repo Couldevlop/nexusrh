@@ -48,6 +48,7 @@ import frClassification from './locales/fr/classification.json'
 import frSignature from './locales/fr/signature.json'
 import frSecurity from './locales/fr/security.json'
 import frSage from './locales/fr/sage.json'
+import frAccounting from './locales/fr/accounting.json'
 import frHabilitations from './locales/fr/habilitations.json'
 import frAttendance from './locales/fr/attendance.json'
 import frInterviewSim from './locales/fr/interviewSim.json'
@@ -94,6 +95,7 @@ import enClassification from './locales/en/classification.json'
 import enSignature from './locales/en/signature.json'
 import enSecurity from './locales/en/security.json'
 import enSage from './locales/en/sage.json'
+import enAccounting from './locales/en/accounting.json'
 import enHabilitations from './locales/en/habilitations.json'
 import enAttendance from './locales/en/attendance.json'
 import enInterviewSim from './locales/en/interviewSim.json'
@@ -109,7 +111,7 @@ const NAMESPACES = [
   'home', 'legal', 'common', 'nav', 'auth', 'dashboard', 'employees', 'contracts', 'careers',
   'payroll', 'cnps', 'mobileMoney', 'absences', 'expenses', 'training',
   'recruitment', 'onboarding', 'reporting', 'settings', 'platform', 'agency',
-  'monEspace', 'referentiels', 'raf', 'publicPages', 'dg', 'orgChart', 'discipline', 'offboarding', 'climate', 'succession', 'competencies', 'calibration', 'mobility', 'classification', 'signature', 'security', 'sage', 'attendance', 'interviewSim', 'interviewFocus', 'approvals', 'employerBrand',
+  'monEspace', 'referentiels', 'raf', 'publicPages', 'dg', 'orgChart', 'discipline', 'offboarding', 'climate', 'succession', 'competencies', 'calibration', 'mobility', 'classification', 'signature', 'security', 'sage', 'accounting', 'attendance', 'interviewSim', 'interviewFocus', 'approvals', 'employerBrand',
 ] as const
 
 const resources = {
@@ -124,7 +126,7 @@ const resources = {
     publicPages: frPublicPages, dg: frDg, orgChart: frOrgChart, discipline: frDiscipline,
     offboarding: frOffboarding, climate: frClimate, succession: frSuccession,
     competencies: frCompetencies, calibration: frCalibration, mobility: frMobility,
-    classification: frClassification, signature: frSignature, security: frSecurity, sage: frSage,
+    classification: frClassification, signature: frSignature, security: frSecurity, sage: frSage, accounting: frAccounting,
     habilitations: frHabilitations,
     attendance: frAttendance, interviewSim: frInterviewSim, interviewFocus: frInterviewFocus,
     approvals: frApprovals, employerBrand: frEmployerBrand,
@@ -140,7 +142,7 @@ const resources = {
     publicPages: enPublicPages, dg: enDg, orgChart: enOrgChart, discipline: enDiscipline,
     offboarding: enOffboarding, climate: enClimate, succession: enSuccession,
     competencies: enCompetencies, calibration: enCalibration, mobility: enMobility,
-    classification: enClassification, signature: enSignature, security: enSecurity, sage: enSage,
+    classification: enClassification, signature: enSignature, security: enSecurity, sage: enSage, accounting: enAccounting,
     habilitations: enHabilitations,
     attendance: enAttendance, interviewSim: enInterviewSim, interviewFocus: enInterviewFocus,
     approvals: enApprovals, employerBrand: enEmployerBrand,

@@ -457,6 +457,10 @@
         "label": "Interface SAGE",
         "desc": "Export des données amont-paie vers SAGE (employés, éléments variables, résultats de paie) au format délimité paramétrable, en complément du moteur de paie natif."
       },
+      "accounting": {
+        "label": "Écritures comptables",
+        "desc": "Journal de paie en partie double au plan SYSCOHADA révisé, calculé sur la paie clôturée, comptes modifiables, export CSV et Excel. Nécessite le service comptable."
+      },
       "employer_brand": {
         "label": "Marque employeur",
         "desc": "Tableau de bord agrégé de l'attractivité et de la fidélisation : candidatures par source et par offre, délai de pourvoi, pipeline, rétention des recrues à 3 et 12 mois, départs précoces. Aucune donnée nominative."
@@ -935,6 +939,8 @@
     "tabs": {
       "invoices": "Factures",
       "subscriptions": "Abonnements",
+      "fne": "FNE",
+      "sales": "Journal des ventes",
       "alerts": "Alertes",
       "settings": "Paramètres"
     },
@@ -967,7 +973,8 @@
       "creditConfirm": "Émettre l'avoir",
       "creditSaved": "Avoir émis.",
       "creditFailed": "Émission de l'avoir impossible.",
-      "pdfFailed": "Téléchargement du PDF impossible."
+      "pdfFailed": "Téléchargement du PDF impossible.",
+      "pdfPending": "Facture en cours de certification à la DGI. Réessayez dans quelques minutes."
     },
     "subscriptions": {
       "tenant": "Client",
@@ -1003,7 +1010,18 @@
       "nothingToReissue": "Aucune facture annulée à réémettre.",
       "notActive": "Abonnement non actif : utilisez l'activation.",
       "notReissuable": "Un complément annulé ne se réémet pas.",
-      "actionFailed": "Action impossible."
+      "actionFailed": "Action impossible.",
+      "fneLegend": "Facture normalisée (DGI)",
+      "template": "Type de client",
+      "templates": {
+        "B2B": "Entreprise",
+        "B2G": "Administration publique",
+        "B2C": "Particulier"
+      },
+      "ncc": "NCC du client (7 chiffres et 1 lettre)",
+      "phone": "Téléphone (10 chiffres)",
+      "invalidNcc": "NCC invalide : 7 chiffres et 1 lettre.",
+      "invalidPhone": "Téléphone ivoirien invalide : 10 chiffres."
     },
     "alerts": {
       "empty": "Aucune alerte en cours.",
@@ -1013,7 +1031,13 @@
         "no_recipient": "Aucun destinataire",
         "public_sector_over_limit": "Secteur public au-delà du plafond",
         "overpayment": "Trop-perçu",
-        "pending_activation": "Abonnement à activer"
+        "pending_activation": "Abonnement à activer",
+        "fne_blocked": "FNE : fiche client incomplète",
+        "fne_rejected": "FNE : refus de la DGI",
+        "fne_unknown": "FNE : facture à vérifier",
+        "fne_unauthorized": "FNE : clé refusée",
+        "fne_amount": "FNE : montant différent",
+        "fne_stickers": "FNE : stickers bientôt épuisés"
       },
       "platform": "Plateforme",
       "resolve": "Résolu"
@@ -1043,6 +1067,90 @@
         "reminderAfterDays": "Rappel après l'échéance (jours)",
         "lockGraceDays": "Délai avant lecture seule (jours)"
       }
+    },
+    "fne": {
+      "saved": "Enregistré.",
+      "verify": "Vérifier",
+      "keyKept": "Clé enregistrée. Laissez vide pour la garder.",
+      "stickers_one": "{{count}} sticker restant",
+      "stickers_other": "{{count}} stickers restants",
+      "fields": {
+        "url": "Adresse de la plateforme",
+        "apiKey": "Clé API reçue de la DGI",
+        "pointOfSale": "Point de vente",
+        "establishment": "Établissement",
+        "paymentMethod": "Mode de paiement déclaré"
+      },
+      "payment": {
+        "TRANSFER": "Virement",
+        "DEFERRED": "À terme"
+      },
+      "TEST": {
+        "title": "1. Serveur de test de la DGI",
+        "note": "Seules des pièces fictives partent vers ce serveur, jamais vos clients. Le point de vente et l'établissement doivent porter les mêmes noms que dans votre espace FNE.",
+        "enable": "Autoriser l'envoi des pièces de test"
+      },
+      "PRODUCTION": {
+        "title": "3. Production",
+        "note": "À remplir quand la DGI a validé vos pièces de test et vous a donné l'adresse et la clé de production. Dès l'activation, chaque nouvelle facture est certifiée avant d'être envoyée au client. Mettre en pause ne dispense pas les factures émises entre-temps.",
+        "enable": "Certifier mes factures"
+      },
+      "specimens": {
+        "title": "2. Pièces de test",
+        "note": "Envoie des factures et un avoir fictifs au serveur de test, puis donne les PDF à transmettre à la DGI pour validation.",
+        "run": "Envoyer les pièces de test",
+        "running": "Envoi en cours…",
+        "slow": "La DGI est lente à répondre. Les résultats s'afficheront ci-dessous dans une minute environ.",
+        "done": "Toutes les pièces de test sont certifiées.",
+        "partial": "Certaines pièces de test n'ont pas été certifiées. La raison est indiquée ci-dessous."
+      },
+      "status": {
+        "NOT_REQUIRED": "Non concernée",
+        "PENDING": "À envoyer",
+        "BLOCKED": "Fiche client à compléter",
+        "SENDING": "Envoi en cours",
+        "CERTIFIED": "Certifiée",
+        "REJECTED": "Refusée par la DGI",
+        "UNKNOWN": "À vérifier sur le portail FNE"
+      },
+      "defects": {
+        "NAME_MISSING": "nom",
+        "NCC_INVALID": "NCC",
+        "PHONE_INVALID": "téléphone",
+        "EMAIL_INVALID": "e-mail de facturation"
+      },
+      "reasons": {
+        "default": "La certification a échoué.",
+        "CUSTOMER_INCOMPLETE": "À compléter dans l'onglet Abonnements",
+        "UNREACHABLE": "Serveur de la DGI injoignable. Nouvel essai automatique.",
+        "TIMEOUT": "La DGI n'a pas répondu à temps.",
+        "CONNECTION_LOST": "Connexion coupée pendant l'envoi.",
+        "INTERRUPTED": "Envoi interrompu.",
+        "UNREADABLE_RESPONSE": "Réponse de la DGI illisible.",
+        "UNAUTHORIZED": "Clé API refusée par la DGI.",
+        "AMOUNT_MISMATCH": "La DGI a certifié un autre montant.",
+        "REFUND_ON_PORTAL": "Avoir à saisir sur le portail FNE.",
+        "WAITING_ORIGINAL": "En attente de la facture d'origine.",
+        "CANCELLED_BEFORE_CERTIFICATION": "Annulée avant l'envoi.",
+        "ORIGINAL_NOT_CERTIFIED": "La facture d'origine n'est pas certifiée."
+      },
+      "tracking": {
+        "title": "Suivi des factures",
+        "empty": "Aucune facture suivie pour l'instant.",
+        "decide": "Traiter",
+        "unknownHelp": "La réponse de la DGI n'est pas arrivée. Cherchez cette facture sur le portail FNE avant de la renvoyer, sinon elle risque d'être certifiée deux fois.",
+        "rejectedHelp": "Corrigez la cause du refus, puis renvoyez la facture.",
+        "absent": "J'ai vérifié : cette facture n'existe pas sur le portail FNE.",
+        "retry": "Renvoyer à la DGI",
+        "present": "Si elle existe sur le portail, reportez son numéro et son lien :",
+        "reference": "Numéro FNE",
+        "url": "Lien de vérification",
+        "resolve": "Rattacher ce numéro"
+      }
+    },
+    "sales": {
+      "from": "Du",
+      "to": "Au"
     }
   },
   "leads": {

@@ -190,6 +190,18 @@ jobs:
       run: pnpm --filter @nexusrhci/worker run build
       working-directory: nexusrh_ci
 
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+        cache: maven
+        cache-dependency-path: nexusrh_ci/apps/finance/**/pom.xml
+
+    # Tests déjà passés sur ce commit : le job quality-gate les attend.
+    - name: Build Finance (Java → jar)
+      run: mvn -B -ntp -DskipTests package
+      working-directory: nexusrh_ci/apps/finance
+
     - uses: docker/setup-buildx-action@v3
 
     - uses: docker/login-action@v3
@@ -263,6 +275,35 @@ jobs:
         format: sarif
         output: sarif-results/trivy-worker.sarif
         severity: CRITICAL,HIGH
+
+    # --- Build & Scan Finance ---
+    - name: Build & Push Finance
+      uses: docker/build-push-action@v6
+      with:
+        context: ./nexusrh_ci
+        file: ./nexusrh_ci/apps/finance/Dockerfile
+        push: true
+        no-cache: true
+        tags: |
+          ${{ env.REGISTRY }}/${{ steps.owner.outputs.name }}/nexusrh-ci-finance:sha-${{ steps.sha.outputs.short }}
+          ${{ env.REGISTRY }}/${{ steps.owner.outputs.name }}/nexusrh-ci-finance:latest
+
+    - name: Trivy scan Finance
+      id: trivy-finance
+      uses: aquasecurity/trivy-action@master
+      continue-on-error: true
+      with:
+        image-ref: ${{ env.REGISTRY }}/${{ steps.owner.outputs.name }}/nexusrh-ci-finance:sha-${{ steps.sha.outputs.short }}
+        format: sarif
+        output: sarif-results/trivy-finance.sarif
+        severity: CRITICAL,HIGH
+
+    - name: Upload SARIF — Finance
+      uses: github/codeql-action/upload-sarif@v4
+      if: always() && steps.trivy-finance.outcome == 'success'
+      with:
+        sarif_file: sarif-results/trivy-finance.sarif
+        category: trivy-finance
 
     - name: Upload SARIF — Worker
       uses: github/codeql-action/upload-sarif@v4

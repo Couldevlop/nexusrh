@@ -24,6 +24,10 @@
       "types": "./dist/crypto.d.ts",
       "default": "./dist/crypto.js"
     },
+    "./finance-client": {
+      "types": "./dist/finance-client.d.ts",
+      "default": "./dist/finance-client.js"
+    },
     "./http-body-limit": {
       "types": "./dist/http-body-limit.d.ts",
       "default": "./dist/http-body-limit.js"

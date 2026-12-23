@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { Loader2, FileText, CheckCircle, AlertCircle, X } from 'lucide-react'
+import { Loader2, FileText } from 'lucide-react'
 import { api, formatFCFA } from '@/lib/api'
+import { Modal, Notice, type Msg } from './billing-ui'
+import { BTN, BTN_PRIMARY, INPUT } from './billing-styles'
+import FneTab from './FneTab'
+import SalesJournalTab from './SalesJournalTab'
 
-type Tab = 'invoices' | 'subscriptions' | 'alerts' | 'settings'
+type Tab = 'invoices' | 'subscriptions' | 'fne' | 'sales' | 'alerts' | 'settings'
 type InvoiceFilter = 'due' | 'paid' | 'cancelled' | 'all'
 
 interface Invoice {
@@ -29,6 +33,9 @@ interface Subscription {
   cycle: 'annual' | 'quarterly'
   state: string
   billingEmail: string | null
+  billingNcc: string | null
+  billingPhone: string | null
+  billingTemplate: string
   balanceDueFcfa: number
 }
 
@@ -58,8 +65,6 @@ interface BillingSettings {
   lockGraceDays: number
 }
 
-interface Msg { ok: boolean; text: string }
-
 const todayIso = (): string => new Date().toISOString().slice(0, 10)
 
 function errorReason(err: unknown): string | undefined {
@@ -72,14 +77,10 @@ function parseInteger(raw: string): number | null {
   return /^\d{1,10}$/.test(cleaned) ? Number(cleaned) : null
 }
 
-const INPUT = 'w-full rounded-md border border-slate-300 px-3 py-1.5 text-sm'
-const BTN = 'rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium hover:bg-slate-50 disabled:opacity-50'
-const BTN_PRIMARY = 'rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50'
-
 export default function PlatformBilling() {
   const { t } = useTranslation('platform')
   const [tab, setTab] = useState<Tab>('invoices')
-  const tabs: Tab[] = ['invoices', 'subscriptions', 'alerts', 'settings']
+  const tabs: Tab[] = ['invoices', 'subscriptions', 'fne', 'sales', 'alerts', 'settings']
   return (
     <div className="p-6 space-y-5">
       <h1 className="text-2xl font-bold text-slate-900">{t('billing.title')}</h1>
@@ -97,6 +98,8 @@ export default function PlatformBilling() {
       </div>
       {tab === 'invoices' && <InvoicesTab />}
       {tab === 'subscriptions' && <SubscriptionsTab />}
+      {tab === 'fne' && <FneTab />}
+      {tab === 'sales' && <SalesJournalTab />}
       {tab === 'alerts' && <AlertsTab />}
       {tab === 'settings' && <SettingsTab />}
     </div>
@@ -164,8 +167,9 @@ function InvoicesTab() {
       a.click()
       a.remove()
       setTimeout(() => URL.revokeObjectURL(url), 10_000)
-    } catch {
-      setMessage({ ok: false, text: t('billing.invoices.pdfFailed') })
+    } catch (err) {
+      const pending = (err as { response?: { status?: number } }).response?.status === 409
+      setMessage({ ok: false, text: t(pending ? 'billing.invoices.pdfPending' : 'billing.invoices.pdfFailed') })
     }
   }
 
@@ -272,6 +276,9 @@ interface SubDraft {
   billingEmail: string
   negotiatedPrice: string
   publicSector: boolean
+  ncc: string
+  phone: string
+  template: string
 }
 
 const REASON_KEYS: Record<string, string> = {
@@ -332,6 +339,9 @@ function SubscriptionsTab() {
       billingEmail: s.billingEmail ?? '',
       negotiatedPrice: s.negotiatedPriceFcfa === null ? '' : String(s.negotiatedPriceFcfa),
       publicSector: s.planType === 'public_sector' || s.tenantPlanType === 'public_sector',
+      ncc: s.billingNcc ?? '',
+      phone: s.billingPhone ?? '',
+      template: s.billingTemplate ?? 'B2B',
     })
   }
 
@@ -341,11 +351,17 @@ function SubscriptionsTab() {
     const price = priceRaw === '' ? null : parseInteger(priceRaw)
     if (priceRaw !== '' && price === null) { setFormError(t('billing.subscriptions.invalidPrice')); return }
     const email = draft.billingEmail.trim()
+    // Mêmes règles que l'API (saisie imposée par la DGI) ; les espaces sont tolérés.
+    const ncc = draft.ncc.replace(/\s/g, '').toUpperCase()
+    const phone = draft.phone.replace(/[\s.-]/g, '').replace(/^(\+|00)225/, '')
+    if (ncc !== '' && !/^\d{7}[A-Z]$/.test(ncc)) { setFormError(t('billing.subscriptions.invalidNcc')); return }
+    if (phone !== '' && !/^(01|05|07|21|25|27)\d{8}$/.test(phone)) { setFormError(t('billing.subscriptions.invalidPhone')); return }
     save.mutate({
       tenantId,
       body: {
         billingEnabled: draft.billingEnabled, cycle: draft.cycle, billingEmail: email === '' ? null : email,
         negotiatedPriceFcfa: price, publicSector: draft.publicSector,
+        billingTemplate: draft.template, billingNcc: ncc === '' ? null : ncc, billingPhone: phone === '' ? null : phone,
       },
     })
   }
@@ -412,6 +428,20 @@ function SubscriptionsTab() {
             <input data-testid="sub-public" type="checkbox" checked={draft.publicSector} onChange={e => setDraft({ ...draft, publicSector: e.target.checked })} />
             {t('billing.subscriptions.publicSector')}
           </label>
+          <fieldset className="space-y-3 rounded-md border border-slate-200 p-3">
+            <legend className="px-1 text-xs font-medium text-slate-500">{t('billing.subscriptions.fneLegend')}</legend>
+            <label className="block text-sm">{t('billing.subscriptions.template')}
+              <select data-testid="sub-template" className={INPUT} value={draft.template} onChange={e => setDraft({ ...draft, template: e.target.value })}>
+                {(['B2B', 'B2G', 'B2C'] as const).map(k => <option key={k} value={k}>{t(`billing.subscriptions.templates.${k}`)}</option>)}
+              </select>
+            </label>
+            <label className="block text-sm">{t('billing.subscriptions.ncc')}
+              <input data-testid="sub-ncc" className={INPUT} placeholder="1234567A" value={draft.ncc} onChange={e => setDraft({ ...draft, ncc: e.target.value })} />
+            </label>
+            <label className="block text-sm">{t('billing.subscriptions.phone')}
+              <input data-testid="sub-phone" className={INPUT} inputMode="tel" placeholder="0700000000" value={draft.phone} onChange={e => setDraft({ ...draft, phone: e.target.value })} />
+            </label>
+          </fieldset>
           {formError && <p className="text-sm text-red-600">{formError}</p>}
           <div className="flex justify-end gap-2">
             <button className={BTN} onClick={close}>{t('billing.cancel')}</button>
@@ -527,31 +557,6 @@ function SettingsTab() {
       </section>
       <Notice message={message} />
       <button data-testid="settings-save" className={BTN_PRIMARY} disabled={save.isPending} onClick={submit}>{t('billing.save')}</button>
-    </div>
-  )
-}
-
-// ── Utilitaires d'affichage ─────────────────────────────────────────────────
-function Notice({ message }: { message: Msg | null }) {
-  if (!message) return null
-  const Icon = message.ok ? CheckCircle : AlertCircle
-  return (
-    <p data-testid="billing-notice" className={`flex items-center gap-2 text-sm ${message.ok ? 'text-green-700' : 'text-red-600'}`}>
-      <Icon className="h-4 w-4" />{message.text}
-    </p>
-  )
-}
-
-function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
-      <div className="w-full max-w-md space-y-3 rounded-xl bg-white p-5 shadow-xl">
-        <div className="flex items-center justify-between">
-          <h3 className="font-semibold text-slate-900">{title}</h3>
-          <button onClick={onClose} aria-label="close"><X className="h-4 w-4" /></button>
-        </div>
-        {children}
-      </div>
     </div>
   )
 }

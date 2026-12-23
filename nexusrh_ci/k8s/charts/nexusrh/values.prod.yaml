@@ -17,6 +17,9 @@ images:
   worker:
     repository: ghcr.io/couldevlop/nexusrh-ci-worker
     tag: latest
+  finance:
+    repository: ghcr.io/couldevlop/nexusrh-ci-finance
+    tag: latest
 
 ingress:
   certIssuer: letsencrypt-prod
@@ -37,6 +40,11 @@ web:
 
 worker:
   replicas: 1
+
+# Service finance (FNE + écritures comptables). Passer à true pour l'activer :
+# tant qu'il est coupé, l'application se comporte exactement comme avant.
+finance:
+  enabled: false
 
 # Infra officielle activée (postgres, redis, minio, meilisearch via images officielles)
 infra:
