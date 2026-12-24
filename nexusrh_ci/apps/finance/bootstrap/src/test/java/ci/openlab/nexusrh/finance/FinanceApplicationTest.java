@@ -67,7 +67,7 @@ class FinanceApplicationTest {
                 boolean refund = ex.getRequestURI().getPath().endsWith("/refund");
                 int n = RECEIVED.size();
                 String answer = switch (mode) {
-                    case "bad" -> "{\"message\":\"Point of sale is not valid\",\"error\":\"bad_request\"}";
+                    case "bad" -> "{\"message\":\"Bad Request Exception\",\"error\":\"bad_request\",\"errors\":{\"pointOfSale\":\"is not valid\"}}";
                     case "crash" -> "<html>oups</html>";
                     default -> refund ? "{\"ncc\":\"1\",\"reference\":\"A1234567A27%03d\",\"token\":\"https://dgi.test/v/a\",\"warning\":false,\"balance_sticker\":8}".formatted(n)
                             : ("{\"ncc\":\"1\",\"reference\":\"1234567A27%03d\",\"token\":\"https://dgi.test/v/f\",\"warning\":true,\"balance_sticker\":9,"
@@ -178,7 +178,8 @@ class FinanceApplicationTest {
         assertThat(specimens.size()).isEqualTo(2);
         assertThat(RECEIVED).hasSize(2);
         assertThat(RECEIVED.get(0)).startsWith("POST /ws/external/invoices/sign Bearer cle-secrete ")
-                .contains("\"taxes\":[\"TVAD\"]", "\"clientCompanyName\":\"CLIENT FICTIF SPECIMEN\"", "\"clientNcc\":\"7654321B\"", "\"invoiceType\":\"sale\"");
+                .contains("\"taxes\":[\"TVAD\"]", "\"clientCompanyName\":\"CLIENT FICTIF SPECIMEN\"", "\"clientNcc\":\"7654321B\"", "\"isRne\":false", "\"invoiceType\":\"sale\"");
+        assertThat(RECEIVED.get(0)).doesNotContain("\"rne\"", "clientSellerName", "footer", "customTaxes", "discount");
         assertThat(RECEIVED.get(1)).startsWith("POST /ws/external/invoices/e2b2-1/refund Bearer cle-secrete {\"items\":[{");
         assertThat(ok("GET", "/internal/v1/fne/specimens", null).size()).isEqualTo(2);
     }
@@ -239,7 +240,7 @@ class FinanceApplicationTest {
         certify.sweep();
         JsonNode c = ok("GET", "/internal/v1/fne/certifications", null).path(0);
         assertThat(c.path("status").asString()).isEqualTo("REJECTED");
-        assertThat(c.path("errorDetail").asString()).isEqualTo("Point of sale is not valid");
+        assertThat(c.path("errorDetail").asString()).isEqualTo("Bad Request Exception : {\"pointOfSale\":\"is not valid\"}");
         assertThat(jdbc.sql("SELECT kind FROM platform.billing_alerts").query(String.class).list()).containsExactly("fne_rejected");
     }
 
