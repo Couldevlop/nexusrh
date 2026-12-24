@@ -231,6 +231,8 @@ const configSchema = z.object({
   consentRetentionMonths: z.number().int().min(1).max(120),
 }).strict()
 
+const NO_QUESTION_ERROR = 'L\'entraînement n\'est pas disponible pour le moment. Réessayez plus tard ou contactez l\'entreprise.'
+
 const publicSubmitSchema = z.object({
   consentAccepted: z.literal(true),
   consentAt: z.iso.datetime().optional(),
@@ -290,6 +292,8 @@ const interviewSimRoutes: FastifyPluginAsync = async (fastify) => {
       if (!gen.fromBank && gen.questions.length > 0) {
         await feedBank(roleKey, secteur, langue, gen.questions, gen.sourceModel)
       }
+      // Ni IA disponible ni question en réserve : le dire, plutôt qu'ouvrir un entretien vide.
+      if (gen.questions.length === 0) return reply.status(503).send({ error: NO_QUESTION_ERROR })
       return reply.send({
         data: {
           jobId, jobTitle: job.title, langue, roleKey, nbQuestions: cfg.questions_count,
@@ -488,6 +492,7 @@ export const interviewSimPublicRoutes: FastifyPluginAsync = async (fastify) => {
         if (!gen.fromBank && gen.questions.length > 0) {
           await feedBank(roleKey, claims.secteur, langue, gen.questions, gen.sourceModel)
         }
+        if (gen.questions.length === 0) return reply.status(503).send({ error: NO_QUESTION_ERROR })
         questions = gen.questions
         categories = gen.categories
         // Mémorise la seule sortie IA, plafonné à 1 h. Fail-open.

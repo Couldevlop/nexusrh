@@ -1002,7 +1002,7 @@ describe('POST /settings/email/test — email de test de la config SMTP', () => 
 describe('POST /settings/variable-elements — RBAC admin/hr_manager + Zod bornée (OWASP A04)', () => {
   const validPayload = {
     employee_id: UUID_A,
-    rule_code:   'PRIME01',
+    rule_code:   'PRIME_RENDEMENT',
     month:       '2026-01',
     amount:      50000,
   }

@@ -933,6 +933,9 @@ export async function attendanceQrRoutes(fastify: FastifyInstance) {
         if (!(await employeeInHrScope(schema, employeeId, scope))) {
           return reply.status(404).send({ error: 'Salarié introuvable' })
         }
+        // Périmètre complet : le contrôle ci-dessus ne vérifie pas que la fiche existe.
+        const known = await pool.query(`SELECT 1 FROM "${schema}".employees WHERE id = $1`, [employeeId])
+        if (known.rowCount === 0) return reply.status(404).send({ error: 'Salarié introuvable' })
         const res = await pool.query(`DELETE FROM "${schema}".attendance_qr_devices WHERE employee_id = $1`, [employeeId])
         audit(request, 'attendance.qr.devices_reset', 'attendance_qr_device', null, { employeeId, removed: res.rowCount ?? 0 })
         return reply.send({ data: { employeeId, reset: true } })

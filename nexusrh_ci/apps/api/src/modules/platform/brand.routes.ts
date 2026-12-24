@@ -27,6 +27,7 @@ export const brandRoutes: FastifyPluginAsync = async (fastify) => {
     schema: { tags: ['platform'], summary: 'Uploader un logo (tenant/cabinet)' },
     handler: async (request, reply) => {
       try {
+        if (!request.isMultipart()) return reply.status(400).send({ error: 'Aucun fichier reçu' })
         const file = await request.file()
         if (!file) return reply.status(400).send({ error: 'Aucun fichier reçu' })
         const mimetype = (file.mimetype || '').toLowerCase()

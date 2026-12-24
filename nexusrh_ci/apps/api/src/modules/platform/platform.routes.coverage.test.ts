@@ -449,6 +449,11 @@ describe('POST /platform/tenants/:id/reactivate', () => {
     const res = await app.inject({ method: 'POST', url: `/platform/tenants/${TID}/reactivate`, headers: hSuper(), payload: {} })
     expect(res.statusCode).toBe(200)
   })
+  it('client inexistant → 404', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [], rowCount: 0 })
+    const res = await app.inject({ method: 'POST', url: `/platform/tenants/${TID}/reactivate`, headers: hSuper(), payload: {} })
+    expect(res.statusCode).toBe(404)
+  })
   it('UPDATE principal échoue → repli pré-migration, 200', async () => {
     queryMock
       .mockRejectedValueOnce(new Error('column offline_message'))
