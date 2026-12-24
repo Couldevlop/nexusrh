@@ -70,7 +70,7 @@ const EMPLOYER_BRAND_ITEM: NavItem = { to: '/employer-brand', labelKey: 'employe
 
 const NAV_GROUPS: NavGroup[] = [
   { key: 'collaborators', items: [
-    { to: '/employees',     labelKey: 'employees',  icon: Users,      end: true , habFn: 'employees' },
+    { to: '/employees',     labelKey: 'employees',  icon: Users,      end: true, roles: ['admin','hr_manager','hr_officer','manager','readonly'], habFn: 'employees' },
     { to: '/contracts',     labelKey: 'contracts',  icon: ScrollText, end: true, roles: ['admin','hr_manager','hr_officer','readonly'], moduleKey: 'contracts' , habFn: 'contracts' },
     { to: '/org-chart',     labelKey: 'orgChart',   icon: Network,    end: true, roles: ['admin','hr_manager','hr_officer','manager','readonly'], moduleKey: 'org_chart' , habFn: 'reporting' },
     { to: '/signature',     labelKey: 'signature',  icon: FileSignature, end: true, roles: ['admin','hr_manager','hr_officer','manager','readonly'], moduleKey: 'signature' , habFn: 'signature' },
@@ -99,7 +99,7 @@ const NAV_GROUPS: NavGroup[] = [
   ] },
   { key: 'timeExpenses', items: [
     { to: APPROVALS_ROUTE,  labelKey: 'approvals',  icon: ListChecks, end: true, roles: ['admin','hr_manager','hr_officer','manager','readonly'] },
-    { to: '/absences',      labelKey: 'absences',   icon: Calendar,   end: true, moduleKey: 'absences' , habFn: 'absences' },
+    { to: '/absences',      labelKey: 'absences',   icon: Calendar,   end: true, roles: ['admin','hr_manager','hr_officer','manager','readonly'], moduleKey: 'absences' , habFn: 'absences' },
     { to: '/attendance',    labelKey: 'attendance', icon: Clock,      end: true, roles: ['admin','hr_manager','hr_officer','manager'], moduleKey: 'attendance' , habFn: 'attendance' },
     { to: '/expenses-rh',   labelKey: 'expenses',   icon: Receipt,    end: true, roles: ['admin','hr_manager','hr_officer','manager'], moduleKey: 'expenses' , habFn: 'expenses' },
   ] },
@@ -185,6 +185,8 @@ export function Sidebar({ open, onClose }: SidebarProps) {
   }
 
   const isDg = user?.role === 'dg'
+  // RAF de site : /dashboard le renvoie sur « Paie de ma filiale », déjà au menu.
+  const isSiteRaf = user?.role === 'raf_site' && hasSubsidiaries
   // Pastille « Mes validations » : même requête (cache partagé) que la bannière d'échéances.
   const { data: pending } = usePendingApprovals(!isDg && !!user)
   const actionableCount = pending?.summary?.actionable ?? 0
@@ -276,7 +278,7 @@ export function Sidebar({ open, onClose }: SidebarProps) {
           ) : (
             <>
               {/* Tableau de bord — épinglé en haut, hors groupe */}
-              {renderLink(PINNED)}
+              {!isSiteRaf && renderLink(PINNED)}
               {/* Mon espace n'a de sens qu'avec une fiche employé : jamais pour un cabinet
                   qui agit pour le tenant, ni pour un compte RH sans fiche. */}
               {isVisible(PINNED_SELF) && Boolean(user?.employeeId) && user?.actorType !== 'agency' && renderLink(PINNED_SELF)}
@@ -324,7 +326,7 @@ export function Sidebar({ open, onClose }: SidebarProps) {
             </div>
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">{user?.firstName} {user?.lastName}</p>
-              <p className="truncate text-xs text-muted-foreground capitalize">{user?.role?.replace('_', ' ')}</p>
+              <p className="truncate text-xs text-muted-foreground">{user ? t(`roles.${user.role}`) : ''}</p>
             </div>
             <button onClick={logout} className="rounded-md p-1 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors" title={tc('actions.logout')}>
               <LogOut className="h-4 w-4" />

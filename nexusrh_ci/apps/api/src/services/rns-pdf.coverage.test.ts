@@ -35,6 +35,7 @@ function makeFakePage() {
     drawLine: vi.fn(),
     drawCircle: vi.fn(),
     drawRectangle: vi.fn(),
+    drawPage: vi.fn(),
   }
 }
 
@@ -52,7 +53,8 @@ function makeFakeDoc() {
   return {
     getForm: () => { if (state.formThrows) throw new Error('PDF non-remplissable'); return makeFakeForm() },
     copyPages: async () => [makeFakePage()],
-    addPage: vi.fn(),
+    addPage: () => makeFakePage(),
+    embedPdf: async () => [{ width: 595, height: 842 }],
     embedFont: async () => ({ widthOfTextAtSize: () => 10 }),
     save: async () => new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]), // "%PDF-"
   }

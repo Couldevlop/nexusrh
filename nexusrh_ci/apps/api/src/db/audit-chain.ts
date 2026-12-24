@@ -78,6 +78,11 @@ export function auditChainStatements(schemaName: string): string[] {
        -- Sérialise les écritures concurrentes de CE schéma : sans ce verrou,
        -- deux insertions simultanées liraient la même entrée précédente.
        PERFORM pg_advisory_xact_lock(hashtext('${schemaName}.audit_log'));
+       -- Le rang est attribué ICI, sous le verrou : la valeur par défaut de la
+       -- colonne est tirée AVANT le trigger, donc deux écritures simultanées
+       -- pouvaient se chaîner dans l'ordre inverse de leurs rangs — et le
+       -- contrôle annonçait une falsification sur une piste jamais retouchée.
+       NEW.seq := nextval(pg_get_serial_sequence('${s}.audit_log', 'seq'));
        SELECT entry_hash INTO v_prev
          FROM ${s}.audit_log
         WHERE entry_hash IS NOT NULL

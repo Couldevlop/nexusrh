@@ -94,6 +94,7 @@
       "broken_link": "An entry is missing: the next link points to an absent entry."
     },
     "purgeMarkers": "{{count}} retention purge(s) recorded: erased periods are documented in the trail.",
+    "concurrent": "{{count}} simultaneous write(s): recorded at the same instant as another entry, content verified.",
     "lastHash": "Last digest:",
     "lastHashHint": "Keep this digest outside the application (minutes, safe): it will later prove the trail was not rebuilt.",
     "notChained": "This tenant was created before chaining: existing entries are not chained, new ones are. No alteration is reported.",

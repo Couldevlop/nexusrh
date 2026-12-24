@@ -384,7 +384,7 @@ const authMfaRoutes: FastifyPluginAsync = async (fastify) => {
       // Vérifier le challenge JWT
       let payload: {
         sub: string; schemaName: string; aud?: string; userId: string; tenantId: string | null
-        pwdResetRequired?: boolean; pwdBreached?: boolean
+        pwdResetRequired?: boolean; pwdBreached?: boolean; pwdFirst?: boolean
         pwdDaysLeft?: number | null
       }
       try {
@@ -468,8 +468,11 @@ const authMfaRoutes: FastifyPluginAsync = async (fastify) => {
       // Le login n'est finalisé qu'ici pour un compte MFA (/auth/login s'arrête
       // au 202) : sans cette mise à jour, la dernière connexion affichée reste
       // figée à l'activation du MFA. Non bloquant : la connexion est acquise.
+      // Mot de passe provisoire : c'est son changement qui posera la date.
       try {
-        await pool.query(`UPDATE ${scope.table} SET last_login_at = now() WHERE id = $1`, [payload.sub])
+        if (payload.pwdFirst !== true) {
+          await pool.query(`UPDATE ${scope.table} SET last_login_at = now() WHERE id = $1`, [payload.sub])
+        }
       } catch {
         // colonne absente (base pré-migration) : sans incidence sur la connexion
       }
@@ -492,7 +495,7 @@ const authMfaRoutes: FastifyPluginAsync = async (fastify) => {
         // changement de mot de passe au lieu d'entrer dans l'application.
         must_change_password: pwdResetRequired,
         passwordBreached: pwdResetRequired && payload.pwdBreached === true,
-        passwordExpired:  pwdResetRequired && payload.pwdBreached !== true,
+        passwordExpired:  pwdResetRequired && payload.pwdBreached !== true && payload.pwdFirst !== true,
         // Compte à rebours pour le bandeau d'avertissement (J-7 / J-2 / J-1).
         // null = pas d'expiration configurée, donc rien à annoncer.
         passwordExpiresInDays: payload.pwdDaysLeft ?? null,
@@ -646,7 +649,9 @@ const authMfaRoutes: FastifyPluginAsync = async (fastify) => {
       // Mise à jour + invalidation atomique du token. password_changed_at est
       // réinitialisé (OWASP A07 — repart pour une durée de vie complète après
       // réinitialisation par email).
-      await pool.query(`UPDATE ${match.userTable} SET password_hash = $1, password_changed_at = now(), updated_at = now() WHERE id = $2`,
+      // Un mot de passe choisi par email est personnel : il remplace le provisoire.
+      const personalized = match.schemaName === 'platform' ? '' : ', last_login_at = COALESCE(last_login_at, now())'
+      await pool.query(`UPDATE ${match.userTable} SET password_hash = $1, password_changed_at = now()${personalized}, updated_at = now() WHERE id = $2`,
         [newHash, match.userId])
       await pool.query(`UPDATE ${match.table} SET used_at = now() WHERE id = $1`, [match.tokenId])
 
@@ -795,6 +800,8 @@ export function buildMfaChallenge(
     pwdResetRequired?: boolean
     /** Motif : mot de passe présent dans une fuite (sinon = expiration). */
     pwdBreached?: boolean
+    /** Motif : mot de passe provisoire jamais remplacé (première connexion). */
+    pwdFirst?: boolean
     /**
      * Jours restants avant expiration, évalués à l'étape 1 comme le reste.
      * Transporté ici pour la même raison : à l'étape 2, le parcours MFA ne
@@ -812,7 +819,9 @@ export function buildMfaChallenge(
     withJti({ sub: payload.sub, schemaName: payload.schemaName, tenantId: payload.tenantId,
       aud: 'mfa-challenge', userId: payload.sub,
       ...(payload.pwdResetRequired ? { pwdResetRequired: true } : {}),
-      ...(payload.pwdBreached ? { pwdBreached: true } : {}) }),
+      ...(payload.pwdBreached ? { pwdBreached: true } : {}),
+      ...(payload.pwdFirst ? { pwdFirst: true } : {}),
+      ...(payload.pwdDaysLeft != null ? { pwdDaysLeft: payload.pwdDaysLeft } : {}) }),
     { expiresIn: '3m' },
   )
 }

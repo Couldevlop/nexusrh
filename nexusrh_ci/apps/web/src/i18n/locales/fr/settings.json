@@ -625,7 +625,7 @@
     "unlinkedManagers": {
       "title_one": "{{count}} responsable hiérarchique sans compte utilisateur",
       "title_other": "{{count}} responsables hiérarchiques sans compte utilisateur",
-      "description": "Leurs collaborateurs les ont pour N+1 : sans compte lié à leur fiche, les validations de niveau N+1 resteront bloquées. Donnez-leur un accès depuis leur fiche employé ou liez leur compte dans Paramètres → Utilisateurs.",
+      "description": "Leurs collaborateurs les ont pour N+1 : sans compte lié à leur fiche, leurs validations sont reprises par le niveau supérieur ou l’équipe RH. Donnez-leur un accès depuis leur fiche employé ou liez leur compte dans Paramètres → Utilisateurs.",
       "reports_one": "{{count}} collaborateur",
       "reports_other": "{{count}} collaborateurs",
       "more_one": "… et {{count}} autre",

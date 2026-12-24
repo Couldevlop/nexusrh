@@ -133,7 +133,7 @@ function formatMonthFr(month: string): string {
 }
 
 /** Libellé lisible du mode de paiement (les bulletins stockent un code brut). */
-function paymentMethodLabel(raw: string | null | undefined): string {
+export function paymentMethodLabel(raw: string | null | undefined): string {
   if (!raw) return ''
   const LABELS: Record<string, string> = {
     mobile_money: 'Mobile Money', bank_transfer: 'Virement bancaire', virement: 'Virement bancaire',

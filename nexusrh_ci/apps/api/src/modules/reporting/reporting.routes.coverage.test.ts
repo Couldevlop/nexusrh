@@ -91,6 +91,18 @@ describe('GET /reporting/overview — agrégation avec données', () => {
     expect(data.departments).toHaveLength(1)
   })
 
+  it('groupe à filiales : la masse salariale vient des bulletins, chaque mois une seule fois', async () => {
+    const res = await app.inject({
+      method: 'GET', url: '/reporting/overview?year=2026',
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+    })
+    expect(res.statusCode).toBe(200)
+    const paySql = (queryMock.mock.calls as Array<[string]>).map(([q]) => q).find((q) => q.includes('SUM(ps.gross_salary)'))
+    expect(paySql).toContain('SELECT DISTINCT month')
+    expect(paySql).not.toContain('pp.total_gross')
+    expect(paySql).toContain('GROUP BY pp.month')
+  })
+
   it('tolère des lignes de paie à valeurs nulles (annualTotals = 0)', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [] }) // depts

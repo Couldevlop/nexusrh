@@ -141,6 +141,9 @@ const envSchema = z.object({
   MEILISEARCH_URL:        z.string().default('http://localhost:7701'),
   MEILISEARCH_MASTER_KEY: z.string().default('nexusrhci-dev-master-key'),
 
+  // Schémas de DÉMO (séparés par des virgules) où un virement sans opérateur est
+  // simulé en production ; partout ailleurs il échoue (jamais de faux « Payé »).
+  MOBILE_MONEY_SIMULATION_SCHEMAS: z.string().default(''),
   WAVE_API_KEY:        z.string().optional(),
   WAVE_API_URL:        z.string().default('https://api.wave.com/v1'),
   WAVE_WEBHOOK_SECRET: z.string().optional(),
@@ -360,6 +363,7 @@ export const config = {
   },
 
   mobileMoney: {
+    simulationSchemas: env.MOBILE_MONEY_SIMULATION_SCHEMAS.split(',').map((s) => s.trim()).filter(Boolean),
     wave: {
       apiKey:        env.WAVE_API_KEY,
       apiUrl:        env.WAVE_API_URL,

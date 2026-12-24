@@ -94,6 +94,7 @@
       "broken_link": "Une entrée manque : le maillon suivant pointe vers une entrée absente."
     },
     "purgeMarkers": "{{count}} purge(s) de rétention consignée(s) : les périodes effacées sont documentées dans la piste.",
+    "concurrent": "{{count}} écriture(s) simultanée(s) : enregistrées au même instant qu'une autre, contenu vérifié.",
     "lastHash": "Dernière empreinte :",
     "lastHashHint": "Conservez cette empreinte hors de l'application (procès-verbal, coffre) : elle permettra plus tard de prouver que la piste n'a pas été reconstruite.",
     "notChained": "Ce tenant a été créé avant le chaînage : les entrées existantes ne sont pas chaînées, les nouvelles le sont. Aucune altération n'est signalée.",

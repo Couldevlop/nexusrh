@@ -8,7 +8,7 @@
  * main. Une semaine de congés du DRH ou d'un chef de service, et tout le
  * service attendait son retour.
  *
- * Deux sources de continuité, et seulement deux :
+ * Trois sources de continuité :
  *
  *  1. **L'absence constatée.** Le système sait déjà qui est absent : une
  *     absence APPROUVÉE qui couvre aujourd'hui. Aucune saisie supplémentaire
@@ -16,8 +16,10 @@
  *  2. **L'intérim déclaré** (`approval_interims`). Nommer le suppléant du DRH
  *     ne se déduit d'aucune donnée : cela se décide et s'enregistre, pour une
  *     période bornée.
+ *  3. **Le responsable sans compte.** Un N+1 qui n'a aucun accès actif à
+ *     NexusRH ne visera jamais : son étape est reprise comme celle d'un absent.
  *
- * Ni l'une ni l'autre n'élargit un périmètre : le suppléant agit là où
+ * Aucune n'élargit un périmètre : le suppléant agit là où
  * l'absent était valideur, et l'escalade hiérarchique ne va qu'au niveau
  * SUPÉRIEUR (N+2…) ou à l'équipe RH, qui termine de toute façon le circuit.
  * Chaque décision prise à ce titre est tracée (`override`, cause).
@@ -41,6 +43,12 @@ export interface InterimContext {
   absentEmployeeIds: ReadonlySet<string>
   /** Comptes de ces mêmes absents (l'étape RH désigne un utilisateur). */
   absentUserIds: ReadonlySet<string>
+  /**
+   * Responsables sans compte actif : ils ne peuvent viser aucune étape. Sans
+   * reprise, la demande de leur équipe attendrait indéfiniment sans que
+   * personne ne la voie.
+   */
+  unreachableEmployeeIds?: ReadonlySet<string>
   /** Employé remplacé → employés suppléants déclarés. */
   standInEmployees: ReadonlyMap<string, ReadonlySet<string>>
   /** Utilisateur remplacé → utilisateurs suppléants déclarés. */
@@ -50,6 +58,7 @@ export interface InterimContext {
 export const EMPTY_INTERIM: InterimContext = {
   absentEmployeeIds: new Set(),
   absentUserIds:     new Set(),
+  unreachableEmployeeIds: new Set(),
   standInEmployees:  new Map(),
   standInUsers:      new Map(),
 }
@@ -73,7 +82,7 @@ function add(map: Map<string, Set<string>>, key: string, value: string): void {
  * de circuit qui dépend de ce module reste ainsi testable sans base ni
  * variables d'environnement.
  *
- * Deux requêtes, parcours en mémoire — comme la table employé → responsable du
+ * Trois requêtes, parcours en mémoire — comme la table employé → responsable du
  * circuit. La FENÊTRE de validité et la révocation sont filtrées DANS le SQL :
  * aucun calcul de date côté Node, donc aucune dérive d'horloge entre l'API et
  * la base, et un intérim cesse à la seconde prévue sans qu'aucun job ne
@@ -83,6 +92,7 @@ export async function loadInterimContext(schema: string, db: Db): Promise<Interi
   assertValidSchemaName(schema)
   const absentEmployeeIds = new Set<string>()
   const absentUserIds = new Set<string>()
+  const unreachableEmployeeIds = new Set<string>()
   const standInEmployees = new Map<string, Set<string>>()
   const standInUsers = new Map<string, Set<string>>()
 
@@ -97,6 +107,24 @@ export async function loadInterimContext(schema: string, db: Db): Promise<Interi
     for (const row of absents.rows) {
       absentEmployeeIds.add(row.employee_id)
       if (row.user_id) absentUserIds.add(row.user_id)
+    }
+  } catch (err) {
+    if (!isMissingSchemaObject(err)) throw err
+  }
+
+  try {
+    // Même rattachement que actorEmployeeSql : par employee_id, sinon par email.
+    const unreachable = await db.query<{ manager_id: string }>(
+      `SELECT DISTINCT m.id::text AS manager_id
+         FROM "${schema}".employees e
+         JOIN "${schema}".employees m ON m.id = e.manager_id
+        WHERE NOT EXISTS (
+          SELECT 1 FROM "${schema}".users u
+           WHERE u.is_active
+             AND (u.employee_id = m.id OR (u.employee_id IS NULL AND u.email = m.email)))`,
+    )
+    for (const row of unreachable.rows) {
+      if (row.manager_id) unreachableEmployeeIds.add(row.manager_id)
     }
   } catch (err) {
     if (!isMissingSchemaObject(err)) throw err
@@ -127,5 +155,5 @@ export async function loadInterimContext(schema: string, db: Db): Promise<Interi
     if (!isMissingSchemaObject(err)) throw err
   }
 
-  return { absentEmployeeIds, absentUserIds, standInEmployees, standInUsers }
+  return { absentEmployeeIds, absentUserIds, unreachableEmployeeIds, standInEmployees, standInUsers }
 }

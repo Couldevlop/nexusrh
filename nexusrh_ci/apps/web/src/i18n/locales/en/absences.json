@@ -23,8 +23,10 @@
   "noReason": "—",
   "actions": {
     "approve": "Approve",
-    "reject": "Reject"
+    "reject": "Reject",
+    "withdraw": "Withdraw request"
   },
+  "withdrawn": "Request withdrawn.",
   "empty": "No {{status}} leave",
   "rejectModal": {
     "title": "Rejection reason",

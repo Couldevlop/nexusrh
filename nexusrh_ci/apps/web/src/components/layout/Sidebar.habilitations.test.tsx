@@ -21,12 +21,12 @@ vi.mock('@/components/shared/LanguageSwitcher', () => ({ LanguageSwitcher: () =>
 vi.mock('@/components/approvals/workflow', () => ({ usePendingApprovals: () => ({ data: null }) }))
 vi.mock('@/assets/OPENLAB.png', () => ({ default: 'logo.png' }))
 
-const state: { habPermissions: string[] | null; role: string } = { habPermissions: null, role: 'hr_manager' }
+const state: { habPermissions: string[] | null; role: string; hasSubsidiaries: boolean } = { habPermissions: null, role: 'hr_manager', hasSubsidiaries: false }
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: (sel?: (s: unknown) => unknown) => {
     const store = {
       user: { sub: 'u-1', role: state.role, firstName: 'A', lastName: 'B', email: 'a@sotra.ci' },
-      tenantConfig: { name: 'SOTRA', hasSubsidiaries: false, enabledModules: undefined },
+      tenantConfig: { name: 'SOTRA', hasSubsidiaries: state.hasSubsidiaries, enabledModules: undefined },
       habPermissions: state.habPermissions,
       logout: vi.fn(),
     }
@@ -48,6 +48,7 @@ function renderSidebar() {
 beforeEach(() => {
   state.habPermissions = null
   state.role = 'hr_manager'
+  state.hasSubsidiaries = false
   getMock.mockReset().mockResolvedValue({ data: { data: [] } })
   // Les groupes de la navigation sont repliés par défaut : on les déplie tous
   // (l'état est mémorisé dans localStorage) pour voir les entrées.
@@ -62,6 +63,14 @@ describe('Sidebar — filtrage par la grille d\'habilitations', () => {
     renderSidebar()
     expect(screen.getByText('payroll')).toBeTruthy()
     expect(screen.getByText('employees')).toBeTruthy()
+  })
+
+  it('RAF de site : seul « Paie de ma filiale », aucune entrée qui le renverrait sur la même page', () => {
+    state.role = 'raf_site'
+    state.hasSubsidiaries = true
+    renderSidebar()
+    expect(screen.getByText('payrollRaf')).toBeTruthy()
+    for (const key of ['dashboard', 'employees', 'absences']) expect(screen.queryByText(key)).toBeNull()
   })
 
   it('un habilité sans aucune case payroll:* ne voit plus Paie', () => {

@@ -1,4 +1,17 @@
 {
+  "roles": {
+    "admin": "Administrateur",
+    "hr_manager": "Responsable RH",
+    "hr_officer": "Chargé RH",
+    "manager": "Manager",
+    "employee": "Salarié",
+    "readonly": "Lecture seule",
+    "dg": "Directeur général",
+    "raf_site": "RAF de site",
+    "super_admin": "Super administrateur",
+    "agency_owner": "Responsable de cabinet",
+    "agency_member": "Membre de cabinet"
+  },
   "groups": {
     "collaborators": "Collaborateurs",
     "payroll": "Paie & déclarations",

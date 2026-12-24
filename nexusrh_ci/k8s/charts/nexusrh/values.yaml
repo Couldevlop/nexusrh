@@ -90,11 +90,18 @@ ingress:
     # reprend celle de l'amont quand il y en a une. Deux politiques présentes
     # s'appliquent par intersection — c'est la plus restrictive qui gagne, donc
     # sans risque d'affaiblissement.
+    #
+    # `Permissions-Policy` : la configuration globale du contrôleur interdit la
+    # caméra et la position à tous les sites du cluster. Sans cette ligne, la
+    # borne de pointage QR (/borne) ne peut PAS lire un badge avec la caméra et
+    # le téléphone (/pointer) ne peut pas joindre sa position. Même valeur que
+    # apps/web/security-headers.conf (test : nginx-security-headers.test.ts).
     nginx.ingress.kubernetes.io/configuration-snippet: |
-      more_clear_headers "X-Frame-Options" "X-XSS-Protection" "Strict-Transport-Security";
+      more_clear_headers "X-Frame-Options" "X-XSS-Protection" "Strict-Transport-Security" "Permissions-Policy";
       more_set_headers "X-Frame-Options: DENY";
       more_set_headers "X-XSS-Protection: 0";
       more_set_headers "Strict-Transport-Security: max-age=31536000; includeSubDomains; preload";
+      more_set_headers "Permissions-Policy: geolocation=(self), microphone=(), camera=(self), payment=()";
 
   # Annotations de l'Ingress /assets (fichiers statiques versionnes).
   # Identiques a celles ci-dessus, SAUF limit-connections, volontairement
@@ -155,6 +162,8 @@ api:
     JWT_EXPIRES_IN: "7d"
     JWT_REFRESH_EXPIRES_IN: "30d"
     MFA_ISSUER: NexusRH
+    # Virements Mobile Money simulés : espace de démonstration uniquement.
+    MOBILE_MONEY_SIMULATION_SCHEMAS: tenant_sotra
     S3_REGION: eu-west-1
     S3_FORCE_PATH_STYLE: "true"
     SMTP_PORT: "587"

@@ -43,7 +43,7 @@
     "intro": "CSV export in CI Labour Inspectorate format — annual summary of all payslips.",
     "yearLabel": "Year",
     "exportCsv": "Export CSV",
-    "feature1": "• 20 regulatory columns",
+    "feature1": "• 21 regulatory columns",
     "feature2": "• Monthly totals included",
     "feature3": "• Employer header (CNPS, RCCM)",
     "feature4": "• UTF-8 encoding"
@@ -188,7 +188,9 @@
     "colPayment": "Payment",
     "payStatus": {
       "paid": "Paid",
-      "pending": "Pending"
+      "pending": "Pending",
+      "processing": "Transfer in progress",
+      "failed": "Failed"
     },
     "empty": "No payslip for this period"
   },

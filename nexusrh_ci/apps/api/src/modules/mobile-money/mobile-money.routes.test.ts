@@ -250,6 +250,7 @@ describe('POST /mobile-money/campaigns/:reference/execute — Zod + UUID (OWASP 
         first_name: 'Kouassi', last_name: 'Jean',
         mobile_money_provider: 'wave', mobile_money_phone: '+22507111222',
       }] })
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A }] }) // bulletin réservé
       .mockResolvedValueOnce({ rows: [] }) // INSERT mobile_money_payments
       .mockResolvedValueOnce({ rows: [] }) // UPDATE pay_slips
       .mockResolvedValueOnce({ rows: [] }) // audit_log
@@ -362,6 +363,7 @@ describe('PATCH /mobile-money/payments/:id/retry — UUID + audit (OWASP A03 + A
         provider: 'wave', phone_number: '+22507111222', amount: '150000', reference: 'R',
         status: 'failed', first_name: 'K', last_name: 'J',
       }] })
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A }] }) // bulletin réservé
       .mockResolvedValueOnce({ rows: [] }) // UPDATE mobile_money_payments
       .mockResolvedValueOnce({ rows: [] }) // UPDATE pay_slips (si success)
       .mockResolvedValueOnce({ rows: [] }) // audit_log

@@ -625,7 +625,7 @@
     "unlinkedManagers": {
       "title_one": "{{count}} line manager without a user account",
       "title_other": "{{count}} line managers without a user account",
-      "description": "Their reports have them as line manager: without an account linked to their record, line-manager approvals will stay blocked. Grant them access from their employee record or link their account in Settings → Users.",
+      "description": "Their reports have them as line manager: without an account linked to their record, their approvals are taken over by the next level or the HR team. Grant them access from their employee record or link their account in Settings → Users.",
       "reports_one": "{{count}} report",
       "reports_other": "{{count}} reports",
       "more_one": "… and {{count}} more",

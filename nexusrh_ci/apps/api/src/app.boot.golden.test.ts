@@ -150,6 +150,19 @@ describe('Golden Boot — l\'API NexusRH démarre bout-à-bout', () => {
     expect(res.statusCode).toBe(401)
   })
 
+  it('super_admin : corpus juridique joignable, routes tenant toujours refusées', async () => {
+    // Le bouton « Recharger le corpus » du portail plateforme répondait 403.
+    const sign = (role: string) => app.jwt.sign({
+      sub: '11111111-1111-1111-1111-111111111111', tenantId: null, schemaName: 'platform', role,
+      email: 'x@y.ci', firstName: 'X', lastName: 'Y', employeeId: null,
+    })
+    const get = (url: string, role: string) =>
+      app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${sign(role)}` } })
+    expect((await get('/referentiels/stats', 'super_admin')).statusCode).not.toBe(403)
+    expect((await get('/referentiels/stats', 'agency_owner')).statusCode).toBe(403)
+    expect((await get('/employees', 'super_admin')).statusCode).toBe(403)
+  })
+
   it('route inconnue → 404 handler JSON', async () => {
     const res = await app.inject({ method: 'GET', url: '/route-qui-nexiste-pas' })
     expect(res.statusCode).toBe(404)

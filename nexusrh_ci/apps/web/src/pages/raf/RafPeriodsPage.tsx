@@ -29,6 +29,8 @@ interface RafPeriod {
   month: string
   status: string
   legal_entity_id: string | null
+  /** Nom de la filiale, joint par l'API (/settings/legal-entities est refusé au RAF). */
+  legal_entity_name?: string | null
   legislation_pack_code: string | null
   parent_period_id: string | null
   total_gross: string | null
@@ -53,14 +55,6 @@ export default function RafPeriodsPage() {
     queryKey: ['raf-periods'],
     queryFn: () => api.get('/payroll-workflow/periods', { params: { scope: 'raf' } }).then(r => r.data),
   })
-
-  // Charge les filiales pour résoudre nom → legal_entity_id (un RAF peut avoir
-  // accès à 1 filiale, mais on prévoit l'extensibilité multi-filiales/RAF).
-  const { data: entitiesData } = useQuery<{ data: Array<{ id: string; name: string; city?: string | null; cnps_number?: string | null }> }>({
-    queryKey: ['raf-legal-entities'],
-    queryFn: () => api.get('/settings/legal-entities').then(r => r.data),
-  })
-  const entityMap = new Map((entitiesData?.data ?? []).map(e => [e.id, e]))
 
   // Défense en profondeur : seules les périodes-filles (jamais la mère du groupe)
   const periods = (data?.data ?? []).filter(p => p.parent_period_id && p.legal_entity_id)
@@ -116,20 +110,16 @@ export default function RafPeriodsPage() {
                 label: STATUS_COLOR[p.status] ? t(`statuses.${p.status}`) : p.status,
                 color: STATUS_COLOR[p.status] ?? 'bg-muted text-foreground',
               }
-              const entity = p.legal_entity_id ? entityMap.get(p.legal_entity_id) : null
               const open = openId === p.id
               return (
                 <Fragment key={p.id}>
                 <tr className="hover:bg-muted/30">
                   <td className="px-4 py-3 font-medium">{p.month}</td>
                   <td className="px-4 py-3">
-                    {entity ? (
+                    {p.legal_entity_name ? (
                       <span className="inline-flex items-center gap-1.5">
                         <Building2 className="h-3.5 w-3.5 text-muted-foreground" />
-                        {entity.name}
-                        {entity.cnps_number && (
-                          <span className="text-xs text-muted-foreground">{t('cnpsLabel', { number: entity.cnps_number })}</span>
-                        )}
+                        {p.legal_entity_name}
                       </span>
                     ) : <span className="text-muted-foreground">—</span>}
                   </td>

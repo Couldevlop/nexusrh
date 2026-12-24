@@ -111,6 +111,16 @@ export async function getSecurityPolicy(pool: Pick<Pool, 'query'>): Promise<Secu
 }
 
 /**
+ * Le compte utilise-t-il encore son mot de passe PROVISOIRE (créé ou réinitialisé
+ * par un administrateur, donc connu d'une autre personne) ? `last_login_at` n'est
+ * posé qu'une fois ce mot de passe remplacé par l'utilisateur ; toute
+ * réinitialisation par un administrateur le remet à NULL.
+ */
+export function isProvisionalPassword(lastLoginAt: string | Date | null | undefined): boolean {
+  return lastLoginAt === null
+}
+
+/**
  * Un mot de passe est-il expiré ?
  *   maxAgeDays <= 0  → jamais (fonction désactivée)
  *   changedAt absent → non (grâce : on ne verrouille pas un compte hérité sans

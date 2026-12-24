@@ -54,6 +54,8 @@ const token = (role: string, employeeId: string | null, sub = `u-${employeeId ??
 function scenario(opts: {
   interims?: Array<Record<string, unknown>>
   absents?: Array<Record<string, unknown>>
+  /** Responsables sans compte actif. */
+  sansCompte?: string[]
   level?: number
 } = {}) {
   queryMock.mockReset().mockImplementation(async (sql: string) => {
@@ -62,6 +64,9 @@ function scenario(opts: {
     if (s.includes('FROM "tenant_sotra".absences a') && s.includes('users u')) {
       // Requête de continuité n° 1 : les absents du jour.
       return { rows: opts.absents ?? [] }
+    }
+    if (s.includes('AS manager_id') && s.includes('NOT EXISTS')) {
+      return { rows: (opts.sansCompte ?? []).map((manager_id) => ({ manager_id })) }
     }
     if (s.includes('approval_interims')) return { rows: opts.interims ?? [] }
     if (s.includes('FROM "tenant_sotra".absences') && s.includes('WHERE id')) {
@@ -121,6 +126,13 @@ describe('Responsable absent', () => {
   it('le N+2 reprend l’étape quand le N+1 est en congé', async () => {
     scenario({ absents: [{ employee_id: 'n1', user_id: 'u-n1' }] })
     expect((await approve('manager', 'n2')).statusCode).toBe(200)
+  })
+
+  it('le N+2 et la RH reprennent l’étape quand le N+1 n’a aucun compte', async () => {
+    scenario({ sansCompte: ['n1'] })
+    expect((await approve('manager', 'n2')).statusCode).toBe(200)
+    scenario({ sansCompte: ['n1'] })
+    expect((await approve('hr_manager', 'rh-1')).statusCode).toBe(200)
   })
 
   it('mais pas tant que le N+1 est présent', async () => {

@@ -81,6 +81,28 @@ function notifyAdminsMmFailure(schema: string, failedCount: number, reference: s
   )).catch(() => { /* tenant sans notifications : non bloquant */ })
 }
 
+/** Virement déjà engagé sur le bulletin `ps` (ni échoué ni annulé). */
+const engagedPaymentSql = (schema: string): string =>
+  `EXISTS (SELECT 1 FROM "${schema}".mobile_money_payments mm
+            WHERE mm.pay_slip_id = ps.id AND COALESCE(mm.status, 'pending') NOT IN ('failed', 'cancelled'))`
+
+/**
+ * Réserve un bulletin AVANT tout virement (OWASP A04, anti-double paiement).
+ * Un bulletin neuf est `pending` (à payer) : ce statut ne dit donc pas qu'un
+ * virement est en cours, c'est `processing` qui le dit. L'UPDATE est atomique :
+ * de deux requêtes simultanées, une seule obtient le bulletin.
+ */
+async function reservePaySlip(schema: string, paySlipId: string): Promise<boolean> {
+  const res = await rawPool.query(
+    `UPDATE "${schema}".pay_slips ps SET payment_status = 'processing', updated_at = now()
+      WHERE ps.id = $1 AND COALESCE(ps.payment_status, 'pending') IN ('pending', 'failed')
+        AND NOT ${engagedPaymentSql(schema)}
+      RETURNING ps.id`,
+    [paySlipId],
+  )
+  return res.rows.length > 0
+}
+
 const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.addHook('preHandler', ensureTenantSchemaHook)
 
@@ -128,7 +150,8 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
          FROM "${schema}".pay_slips ps
          JOIN "${schema}".employees e ON e.id = ps.employee_id
          WHERE ps.month = $1 AND ps.status IN ('generated','approved')
-           AND ps.payment_status IN ('pending','failed')
+           AND COALESCE(ps.payment_status, 'pending') IN ('pending','failed')
+           AND NOT ${engagedPaymentSql(schema)}
            AND COALESCE(e.payment_method, 'mobile_money') <> 'bank_transfer'${providerFilter}
            AND ${campaignScope}
          ORDER BY e.last_name`,
@@ -292,10 +315,9 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
           continue
         }
         // OWASP A04 — idempotence : ne JAMAIS réinitier un virement pour un
-        // bulletin déjà payé ou en cours (statut 'pending', virement réel async).
-        // Sans ce garde, un double-clic / un rejeu de la requête déclencherait un
-        // SECOND paiement réel pour le même salarié.
-        if (slip.payment_status === 'paid' || slip.payment_status === 'pending') {
+        // bulletin déjà payé ou en cours. Sans ce garde, un double-clic / un rejeu
+        // de la requête déclencherait un SECOND paiement réel pour le même salarié.
+        if (slip.payment_status === 'paid' || slip.payment_status === 'processing') {
           results.push({
             paySlipId, employeeId: slip.employee_id,
             name: `${slip.first_name} ${slip.last_name}`,
@@ -317,17 +339,27 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
           continue
         }
 
+        if (!(await reservePaySlip(schema, paySlipId))) {
+          results.push({
+            paySlipId, employeeId: slip.employee_id,
+            name: `${slip.first_name} ${slip.last_name}`,
+            provider: slip.mobile_money_provider, phone: slip.mobile_money_phone,
+            amount: 0, success: false, error: 'Virement déjà en cours',
+          })
+          continue
+        }
+
         const payResult = await initiateTransfer(schema, slip.mobile_money_provider, {
-          phone: slip.mobile_money_phone,
+          phone: slip.mobile_money_phone ?? '',
           amount,
           reference: `${reference}_${paySlipId.slice(0, 8)}`,
           description: `Salaire ${slip.month} — ${slip.first_name} ${slip.last_name}`,
         })
-        // Statut interne : pending (virement réel async, confirmé par webhook) /
-        // completed (succès immédiat ou simulation) / failed.
+        // Bulletin : processing (virement réel async, confirmé par webhook) /
+        // paid (succès immédiat ou simulation) / failed.
         const provider = normalizeMmProvider(slip.mobile_money_provider) ?? 'wave'
         const slipStatus = payResult.status === 'completed' ? 'paid'
-          : payResult.status === 'failed' ? 'failed' : 'pending'
+          : payResult.status === 'failed' ? 'failed' : 'processing'
 
         await rawPool.query(
           `INSERT INTO "${schema}".mobile_money_payments
@@ -550,6 +582,12 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(release.status).send({ error: release.error, reason: release.reason })
       }
 
+      // Le salarié a pu être payé entre-temps par une autre campagne, ou son
+      // virement être encore en cours : relancer le paierait deux fois.
+      if (!(await reservePaySlip(schema, payment.pay_slip_id))) {
+        return reply.status(409).send({ error: 'Ce bulletin est déjà payé ou son virement est en cours : relance refusée.' })
+      }
+
       const retryResult = await initiateTransfer(schema, payment.provider, {
         phone: payment.phone_number,
         amount: retryAmount,
@@ -576,6 +614,11 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
                paid_at = now(), updated_at = now()
            WHERE id = $2`,
           [retryResult.transactionId, payment.pay_slip_id],
+        )
+      } else if (retryResult.status === 'failed') {
+        await rawPool.query(
+          `UPDATE "${schema}".pay_slips SET payment_status = 'failed', updated_at = now() WHERE id = $1`,
+          [payment.pay_slip_id],
         )
       }
 
@@ -746,8 +789,8 @@ const mobileMoneyRoutes: FastifyPluginAsync = async (fastify) => {
           [transactionId, payment.pay_slip_id],
         )
       }
-      // MM-007 — si échec, repasser le bulletin en 'failed' + alerter les admins
-      if (status === 'failed') {
+      // MM-007 — échec ou annulation : bulletin de nouveau payable + alerte aux admins
+      if (status !== 'completed') {
         if (payment.pay_slip_id) {
           await rawPool.query(
             `UPDATE "${schema}".pay_slips SET payment_status = 'failed', updated_at = now() WHERE id = $1`,

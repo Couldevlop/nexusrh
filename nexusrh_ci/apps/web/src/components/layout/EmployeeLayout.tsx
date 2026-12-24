@@ -43,6 +43,10 @@ const NAV: EmployeeNavItem[] = [
 // entrée affichée seulement s'il a des demandes à suivre. Les rôles RH/manager
 // valident depuis l'espace RH (/approvals).
 const VALIDATIONS_ROUTE = '/mon-espace/validations'
+const MOBILE_TABS = [
+  '/mon-espace', '/mon-espace/bulletins', '/mon-espace/absences', '/mon-espace/pointages', '/mon-espace/frais', '/mon-espace/profil',
+]
+
 const VALIDATIONS_ITEM: EmployeeNavItem = { to: VALIDATIONS_ROUTE, labelKey: 'nav.validations', icon: ListChecks }
 
 const ROUTE_TITLE_KEYS: Record<string, string> = {
@@ -79,10 +83,15 @@ export default function EmployeeLayout() {
   const isEmployee = user?.role === 'employee'
   const { data: pending } = usePendingApprovals(!!user)
   const pendingCount = (pending?.summary?.actionable ?? 0) + (pending?.summary?.readOnly ?? 0)
-  // Inséré juste après « Accueil » : reste visible dans la barre mobile (5 premières entrées).
+  // Inséré juste après « Accueil » dans le menu.
   const visibleNav = isEmployee && pendingCount > 0
     ? [...moduleNav.slice(0, 1), VALIDATIONS_ITEM, ...moduleNav.slice(1)]
     : moduleNav
+  // Barre du téléphone : ce qu'un salarié ouvre chaque mois. L'ordre du menu
+  // complet y laissait l'intégration et les avertissements à la place du bulletin.
+  const tabBarNav = [VALIDATIONS_ROUTE, ...MOBILE_TABS]
+    .flatMap((to) => visibleNav.filter((item) => item.to === to))
+    .slice(0, 5)
   // Lien de la bannière d'échéances : page servie dans l'espace où l'utilisateur valide.
   const approvalsHref = isEmployee ? VALIDATIONS_ROUTE : '/approvals'
 
@@ -194,7 +203,7 @@ export default function EmployeeLayout() {
       {/* Bottom tab bar — mobile uniquement */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-border bg-card/95 backdrop-blur-sm">
         <div className="flex">
-          {visibleNav.slice(0, 5).map(({ to, labelKey, icon: Icon, end }) => (
+          {tabBarNav.map(({ to, labelKey, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}
