@@ -12,7 +12,8 @@
     "superAdmin": "Super Admin",
     "logout": "Log out",
     "billing": "Billing",
-    "leads": "Requests and partners"
+    "leads": "Requests and partners",
+    "openMenu": "Open menu"
   },
   "common": {
     "loading": "Loading...",

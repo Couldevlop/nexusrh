@@ -1,4 +1,4 @@
-import { Outlet, NavLink } from 'react-router-dom'
+import { NavLink } from 'react-router-dom'
 import { LayoutDashboard, Building2, LogOut, Settings, Scale, Briefcase, Sparkles, ScrollText, Landmark, Receipt, Inbox } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
@@ -7,7 +7,7 @@ import { LanguageSwitcher } from '@/components/shared/LanguageSwitcher'
 import { cn } from '@/lib/utils'
 import { api } from '@/lib/api'
 import nexusrhLogo from '@/assets/NexusRH.png'
-import PasswordExpiryBanner from './PasswordExpiryBanner'
+import DarkShell from './DarkShell'
 
 const NAV = [
   { to: '/platform/dashboard',    labelKey: 'nav.dashboard',  icon: LayoutDashboard },
@@ -37,8 +37,7 @@ export default function PlatformLayout() {
     pending: legalStats?.data?.pending ?? 0,
   }
   return (
-    <div className="flex h-screen overflow-hidden">
-      <aside className="flex h-full w-64 flex-col border-r border-border bg-slate-900 text-white">
+    <DarkShell title={t('nav.portal')} menuLabel={t('nav.openMenu')}>
         {/* Header */}
         <div className="border-b border-slate-700 p-4">
           <div className="flex flex-col gap-1.5">
@@ -95,12 +94,6 @@ export default function PlatformLayout() {
             </button>
           </div>
         </div>
-      </aside>
-
-      <main className="flex-1 overflow-auto bg-background">
-        <PasswordExpiryBanner />
-        <Outlet />
-      </main>
-    </div>
+    </DarkShell>
   )
 }
