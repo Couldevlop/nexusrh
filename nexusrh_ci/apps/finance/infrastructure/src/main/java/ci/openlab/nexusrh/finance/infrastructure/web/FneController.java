@@ -28,14 +28,16 @@ import java.util.UUID;
 public class FneController {
 
     record PlatformView(Environment environment, String url, boolean hasKey, String pointOfSale, String establishment,
-                        PaymentMethod paymentMethod, boolean enabled, Instant activatedAt, Integer stickerBalance, boolean stickerWarning) {
+                        PaymentMethod paymentMethod, boolean enabled, Instant activatedAt, Integer stickerBalance, boolean stickerWarning,
+                        String testNcc) {
         static PlatformView of(Platform p) {
             return new PlatformView(p.environment(), p.url(), p.apiKey() != null, p.pointOfSale(), p.establishment(),
-                    p.paymentMethod(), p.enabled(), p.activatedAt(), p.stickerBalance(), p.stickerWarning());
+                    p.paymentMethod(), p.enabled(), p.activatedAt(), p.stickerBalance(), p.stickerWarning(), p.testNcc());
         }
     }
 
-    record PlatformUpdate(String url, String apiKey, String pointOfSale, String establishment, PaymentMethod paymentMethod, boolean enabled) { }
+    record PlatformUpdate(String url, String apiKey, String pointOfSale, String establishment, PaymentMethod paymentMethod, boolean enabled,
+                          String testNcc) { }
 
     record CertificationView(UUID documentId, String number, String kind, String customer, long amountFcfa, String status, int attempts,
                              String errorCode, String errorDetail, String reference, String verificationUrl, Instant updatedAt) {
@@ -83,7 +85,7 @@ public class FneController {
         // Une clé contenant un retour à la ligne ne peut pas être un en-tête HTTP valide.
         if (key != null && !key.value().matches("[\\x21-\\x7e]{1,4096}")) throw ApplicationException.invalid("KEY_INVALID");
         return PlatformView.of(platforms.update(env, new ManagePlatform.Update(u.url(), key, u.pointOfSale(), u.establishment(),
-                u.paymentMethod() == null ? PaymentMethod.TRANSFER : u.paymentMethod(), u.enabled())));
+                u.paymentMethod() == null ? PaymentMethod.TRANSFER : u.paymentMethod(), u.enabled(), u.testNcc())));
     }
 
     @GetMapping("/certifications")

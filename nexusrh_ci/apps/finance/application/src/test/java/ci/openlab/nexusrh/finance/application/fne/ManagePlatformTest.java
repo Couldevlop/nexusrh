@@ -28,7 +28,7 @@ class ManagePlatformTest {
     }, new UrlPolicy("http://test.local/ws", Set.of("fne.example.com")), Clock.fixed(Instant.EPOCH, ZoneOffset.UTC));
 
     private static ManagePlatform.Update update(String url, String key, boolean enabled) {
-        return new ManagePlatform.Update(url, key == null ? null : new ApiKey(key), "Siège", "OPENLAB", PaymentMethod.TRANSFER, enabled);
+        return new ManagePlatform.Update(url, key == null ? null : new ApiKey(key), "Siège", "OPENLAB", PaymentMethod.TRANSFER, enabled, null);
     }
 
     @ParameterizedTest

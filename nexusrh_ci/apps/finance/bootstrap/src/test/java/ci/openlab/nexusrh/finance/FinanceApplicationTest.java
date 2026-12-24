@@ -127,6 +127,12 @@ class FinanceApplicationTest {
         return JSON.readTree(r.body());
     }
 
+    private String refused(String method, String path, String body) throws Exception {
+        HttpResponse<byte[]> r = call(method, path, body, new AesGcmCipher(KEY, null).derivedTokens(InternalTokenFilter.PURPOSE).getFirst());
+        assertThat(r.statusCode()).isBetween(400, 499);
+        return new String(r.body(), StandardCharsets.UTF_8);
+    }
+
     private UUID tenant() {
         UUID t = UUID.randomUUID();
         jdbc.sql("INSERT INTO platform.subscriptions VALUES (:t, 'compta@demo.test', '1234567A', '+225 0709080765', 'B2B')").param("t", t).update();
@@ -142,7 +148,7 @@ class FinanceApplicationTest {
 
     private void production() {
         platforms.save(new Platform(Environment.PRODUCTION, dgiUrl(), new ApiKey("cle-prod"), "Siège", "OPENLAB",
-                PaymentMethod.TRANSFER, true, Instant.now().minusSeconds(60), null, false));
+                PaymentMethod.TRANSFER, true, Instant.now().minusSeconds(60), null, false, null));
     }
 
     @Test
@@ -162,11 +168,17 @@ class FinanceApplicationTest {
         assertThat(p.path("hasKey").asBoolean()).isTrue();
         assertThat(p.toString()).doesNotContain("cle-secrete");
         assertThat(jdbc.sql("SELECT api_key_enc FROM finance.fne_platform").query(String.class).single()).doesNotContain("cle-secrete");
+        // Sans compte contribuable saisi, rien ne part ; mal écrit, il est refusé dès l'enregistrement.
+        assertThat(refused("POST", "/internal/v1/fne/specimens", null)).contains("TEST_NCC_REQUIRED");
+        assertThat(RECEIVED).isEmpty();
+        String settings = "{\"pointOfSale\":\"Siège\",\"establishment\":\"OPENLAB\",\"paymentMethod\":\"TRANSFER\",\"enabled\":true,\"testNcc\":\"%s\"}";
+        assertThat(refused("PUT", "/internal/v1/fne/platforms/TEST", settings.formatted("12A"))).contains("NCC_INVALID");
+        assertThat(ok("PUT", "/internal/v1/fne/platforms/TEST", settings.formatted(" 7654321 b ")).path("testNcc").asString()).isEqualTo("7654321B");
         JsonNode specimens = ok("POST", "/internal/v1/fne/specimens", null);
         assertThat(specimens.size()).isEqualTo(2);
         assertThat(RECEIVED).hasSize(2);
         assertThat(RECEIVED.get(0)).startsWith("POST /ws/external/invoices/sign Bearer cle-secrete ")
-                .contains("\"taxes\":[\"TVAD\"]", "\"clientCompanyName\":\"CLIENT FICTIF SPECIMEN\"", "\"invoiceType\":\"sale\"");
+                .contains("\"taxes\":[\"TVAD\"]", "\"clientCompanyName\":\"CLIENT FICTIF SPECIMEN\"", "\"clientNcc\":\"7654321B\"", "\"invoiceType\":\"sale\"");
         assertThat(RECEIVED.get(1)).startsWith("POST /ws/external/invoices/e2b2-1/refund Bearer cle-secrete {\"items\":[{");
         assertThat(ok("GET", "/internal/v1/fne/specimens", null).size()).isEqualTo(2);
     }

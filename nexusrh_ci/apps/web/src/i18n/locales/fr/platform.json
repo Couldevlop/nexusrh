@@ -1079,6 +1079,7 @@
         "apiKey": "Clé API reçue de la DGI",
         "pointOfSale": "Point de vente",
         "establishment": "Établissement",
+        "testNcc": "Compte contribuable (NCC) des pièces de test",
         "paymentMethod": "Mode de paiement déclaré"
       },
       "payment": {
@@ -1097,7 +1098,7 @@
       },
       "specimens": {
         "title": "2. Pièces de test",
-        "note": "Envoie des factures et un avoir fictifs au serveur de test, puis donne les PDF à transmettre à la DGI pour validation.",
+        "note": "Envoie une facture et un avoir fictifs au serveur de test. Transmettez ensuite à la DGI les PDF ci-dessous et les mêmes pièces téléchargées depuis votre espace FNE.",
         "run": "Envoyer les pièces de test",
         "running": "Envoi en cours…",
         "slow": "La DGI est lente à répondre. Les résultats s'afficheront ci-dessous dans une minute environ.",

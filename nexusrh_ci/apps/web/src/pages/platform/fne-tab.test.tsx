@@ -12,7 +12,7 @@ import frPlatform from '@/i18n/locales/fr/platform.json'
 import enPlatform from '@/i18n/locales/en/platform.json'
 
 const B = '/platform/billing/finance'
-const PLATFORM = { url: 'http://dgi.test/ws', hasKey: true, pointOfSale: 'Siège', establishment: 'OpenLab', paymentMethod: 'TRANSFER', enabled: false, stickerBalance: null, stickerWarning: false }
+const PLATFORM = { url: 'http://dgi.test/ws', hasKey: true, pointOfSale: 'Siège', establishment: 'OpenLab', paymentMethod: 'TRANSFER', enabled: false, stickerBalance: null, stickerWarning: false, testNcc: null }
 const DOC = { documentId: 'd1', number: 'NX-2026-0001', customer: 'SOTRA', amountFcfa: 1000, status: 'UNKNOWN', errorCode: 'TIMEOUT', errorDetail: null, reference: null, verificationUrl: 'javascript:alert(1)' }
 
 const show = () => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><FneTab /></QueryClientProvider>)
@@ -36,6 +36,16 @@ describe('FneTab', () => {
     fireEvent.click(screen.getByTestId('fne-TEST-save'))
     await waitFor(() => expect(putMock.mock.calls[1]?.[1]).toMatchObject({ apiKey: 'ma-cle' }))
     await waitFor(() => expect(key.value).toBe(''))
+  })
+
+  it('le compte contribuable des pièces de test se saisit, et seulement côté test', async () => {
+    show()
+    fireEvent.change(await screen.findByTestId('fne-TEST-testNcc'), { target: { value: '7654321B' } })
+    fireEvent.click(screen.getByTestId('fne-TEST-save'))
+    await waitFor(() => expect(putMock.mock.calls[0]?.[1]).toMatchObject({ testNcc: '7654321B' }))
+    expect(screen.queryByTestId('fne-PRODUCTION-testNcc')).toBeNull()
+    fireEvent.click(screen.getByTestId('fne-PRODUCTION-save'))
+    await waitFor(() => expect(putMock.mock.calls[1]?.[1]).not.toHaveProperty('testNcc'))
   })
 
   it('ne renvoie une facture incertaine qu’après confirmation de son absence sur le portail', async () => {

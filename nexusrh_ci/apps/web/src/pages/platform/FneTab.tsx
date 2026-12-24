@@ -13,6 +13,7 @@ type Env = 'TEST' | 'PRODUCTION'
 interface Platform {
   url: string | null; hasKey: boolean; pointOfSale: string | null; establishment: string | null
   paymentMethod: 'TRANSFER' | 'DEFERRED'; enabled: boolean; stickerBalance: number | null; stickerWarning: boolean
+  testNcc: string | null
 }
 interface Certification {
   documentId: string; number: string; customer: string; amountFcfa: number; status: string
@@ -61,12 +62,13 @@ function PlatformForm({ env }: { env: Env }) {
   const save = useMutation({
     mutationFn: async (f: Platform) => (await api.put(`${BASE}/platforms/${env}`, {
       url: f.url ?? '', pointOfSale: f.pointOfSale ?? '', establishment: f.establishment ?? '', paymentMethod: f.paymentMethod, enabled: f.enabled,
+      ...(env === 'TEST' ? { testNcc: f.testNcc ?? '' } : {}),
       ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
     })).data as Platform,
     onSuccess: (saved) => { qc.setQueryData(['fne', env], saved); setApiKey(''); setMessage({ ok: true, text: t('billing.fne.saved') }) },
     onError: err => setMessage({ ok: false, text: ta(financeErrorKey(err)) }),
   })
-  const field = (k: 'url' | 'pointOfSale' | 'establishment') => form && (
+  const field = (k: 'url' | 'pointOfSale' | 'establishment' | 'testNcc') => form && (
     <label className="block text-sm">{t(`billing.fne.fields.${k}`)}
       <input data-testid={`fne-${env}-${k}`} className={INPUT} value={form[k] ?? ''} readOnly={k === 'url' && env === 'TEST'}
         onChange={e => setForm({ ...form, [k]: e.target.value })} />
@@ -86,6 +88,7 @@ function PlatformForm({ env }: { env: Env }) {
           </label>
           {field('pointOfSale')}
           {field('establishment')}
+          {env === 'TEST' && field('testNcc')}
           <label className="block text-sm">{t('billing.fne.fields.paymentMethod')}
             <select className={INPUT} value={form.paymentMethod} onChange={e => setForm({ ...form, paymentMethod: e.target.value === 'DEFERRED' ? 'DEFERRED' : 'TRANSFER' })}>
               {(['TRANSFER', 'DEFERRED'] as const).map(k => <option key={k} value={k}>{t(`billing.fne.payment.${k}`)}</option>)}
