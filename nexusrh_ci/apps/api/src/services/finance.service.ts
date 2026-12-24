@@ -9,6 +9,8 @@ const MESSAGES: Record<string, string> = {
   URL_NOT_ALLOWED: "Cette adresse n'est pas autorisée : la production exige une adresse https de la DGI.",
   KEY_REQUIRED_FOR_NEW_URL: "L'adresse change : ressaisissez la clé API.",
   KEY_INVALID: 'La clé API contient des caractères non valides.',
+  NCC_INVALID: 'Le compte contribuable doit comporter 7 chiffres suivis d’une lettre.',
+  TEST_NCC_REQUIRED: "Renseignez et enregistrez le compte contribuable des pièces de test avant l'envoi.",
   SETTINGS_INCOMPLETE: "Renseignez l'adresse, la clé API, le point de vente et l'établissement avant d'activer.",
   TRANSITION_REFUSED: "Cette action n'est pas possible dans l'état actuel de la facture.",
   CHANGED_MEANWHILE: "La facture vient de changer d'état. Actualisez la page.",

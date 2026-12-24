@@ -20,10 +20,16 @@ public record Customer(String name, BillingTemplate template, String ncc, String
     public Customer {
         name = name == null ? "" : name.strip();
         template = template == null ? BillingTemplate.B2B : template;
-        ncc = ncc == null ? "" : ncc.replaceAll("\\s", "").toUpperCase(Locale.ROOT);
+        ncc = normalizeNcc(ncc);
         phone = normalizePhone(phone);
         email = email == null ? "" : email.strip();
     }
+
+    public static String normalizeNcc(String raw) {
+        return raw == null ? "" : raw.replaceAll("\\s", "").toUpperCase(Locale.ROOT);
+    }
+
+    public static boolean isNcc(String ncc) { return ncc != null && NCC.matcher(ncc).matches(); }
 
     private static String normalizePhone(String raw) {
         if (raw == null) return "";
@@ -36,7 +42,7 @@ public record Customer(String name, BillingTemplate template, String ncc, String
     public List<Defect> defects() {
         List<Defect> out = new ArrayList<>();
         if (name.isEmpty()) out.add(Defect.NAME_MISSING);
-        if (template == BillingTemplate.B2B && !NCC.matcher(ncc).matches()) out.add(Defect.NCC_INVALID);
+        if (template == BillingTemplate.B2B && !isNcc(ncc)) out.add(Defect.NCC_INVALID);
         if (!PHONE.matcher(phone).matches()) out.add(Defect.PHONE_INVALID);
         if (!EMAIL.matcher(email).matches()) out.add(Defect.EMAIL_INVALID);
         return List.copyOf(out);

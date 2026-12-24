@@ -24,6 +24,7 @@ const platformBody = z.object({
   establishment: text(100),
   paymentMethod: z.enum(['TRANSFER', 'DEFERRED']),
   enabled: z.boolean(),
+  testNcc: text(20).optional(),
 }).strict()
 const retryBody = z.object({ confirmedAbsentFromPortal: z.boolean() }).strict()
 const resolveBody = z.object({ reference: text(60).min(5), verificationUrl: z.url({ protocol: /^https?$/ }).max(500) }).strict()

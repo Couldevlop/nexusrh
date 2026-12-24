@@ -36,7 +36,7 @@ class CertifyDocumentsTest {
     @BeforeEach
     void setUp() {
         platforms.put(Environment.PRODUCTION, new Platform(Environment.PRODUCTION, "https://x.gouv.ci/ws", new ApiKey("k"),
-                "Siège", "OPENLAB", PaymentMethod.TRANSFER, true, T0.minusSeconds(60), null, false));
+                "Siège", "OPENLAB", PaymentMethod.TRANSFER, true, T0.minusSeconds(60), null, false, null));
         Clock clock = new Clock() {
             @Override public ZoneId getZone() { return ZoneOffset.UTC; }
             @Override public Clock withZone(ZoneId z) { return this; }

@@ -42,6 +42,8 @@
     "URL_NOT_ALLOWED": "Address refused: production requires an https address of the tax authority.",
     "KEY_REQUIRED_FOR_NEW_URL": "The address has changed: enter the API key again.",
     "KEY_INVALID": "The API key contains invalid characters.",
+    "NCC_INVALID": "The taxpayer number must be 7 digits followed by a letter.",
+    "TEST_NCC_REQUIRED": "Enter and save the taxpayer number for test documents before sending.",
     "SETTINGS_INCOMPLETE": "Enter the address, API key, point of sale and establishment before enabling.",
     "TRANSITION_REFUSED": "This action is not possible in the invoice's current state.",
     "CHANGED_MEANWHILE": "The invoice has just changed state. Refresh the page.",
