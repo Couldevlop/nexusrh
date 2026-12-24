@@ -30,7 +30,10 @@ describe('sage.service — sécurité CSV (injection de formule)', () => {
     // Date SQL (minuit local) : JJ/MM/AAAA, jamais « Fri Feb 12 1988 … ».
     expect(sanitizeCsvField(new Date(1988, 1, 12))).toBe('12/02/1988')
     expect(sanitizeCsvField('+33600')).toBe("'+33600")
-    expect(sanitizeCsvField('-2')).toBe("'-2")
+    expect(sanitizeCsvField('-2+3')).toBe("'-2+3")
+    // Retenue : le montant négatif reste un nombre lisible par SAGE.
+    expect(sanitizeCsvField('-5000')).toBe('-5000')
+    expect(sanitizeCsvField(-5000)).toBe('-5000')
     expect(sanitizeCsvField('@cmd')).toBe("'@cmd")
     expect(sanitizeCsvField('Kouassi')).toBe('Kouassi')
     expect(sanitizeCsvField(null)).toBe('')

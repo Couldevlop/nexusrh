@@ -105,6 +105,8 @@ function formatDateCsv(d: Date): string {
 export function sanitizeCsvField(value: unknown): string {
   if (value === null || value === undefined) return ''
   const s = value instanceof Date ? formatDateCsv(value) : scalarText(value)
+  // Un montant négatif (retenue) n'est pas une formule : il doit rester un nombre.
+  if (/^-\d+(\.\d+)?$/.test(s)) return s
   if (s.length > 0 && '=+-@\t\r'.includes(s[0]!)) return `'${s}`
   return s
 }
