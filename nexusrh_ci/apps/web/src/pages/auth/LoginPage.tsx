@@ -48,6 +48,17 @@ const changeSchema = z
 type LoginForm = z.infer<typeof loginSchema>;
 type ChangeForm = z.infer<typeof changeSchema>;
 
+/**
+ * Aucune réponse (réseau coupé) ou panne du serveur (5xx) : ce n'est pas un
+ * refus d'identifiants, le dire évite des essais inutiles. Rien n'est révélé
+ * sur le compte : un refus (401/403…) garde le message générique.
+ */
+function isServerDown(err: unknown): boolean {
+  const e = err as { isAxiosError?: boolean; response?: { status?: number } } | null;
+  if (!e?.response) return e?.isAxiosError === true;
+  return (e.response.status ?? 0) >= 500;
+}
+
 // ── Indicateur de force ───────────────────────────────────────────────────────
 
 function PasswordStrength({ value }: { value: string }) {
@@ -297,6 +308,8 @@ export default function LoginPage() {
           ? (e.response?.data?.error ?? t("errors.accountLocked"))
           : isValidation
           ? (e.response?.data?.error ?? t("errors.invalidFormat"))
+          : isServerDown(err)
+          ? t("errors.serverUnreachable")
           : t("errors.invalidCredentials"),
       );
     }
@@ -354,6 +367,8 @@ export default function LoginPage() {
       setError(
         e.response?.status === 429
           ? t("mfa.tooManyAttempts")
+          : isServerDown(err)
+          ? t("errors.serverUnreachable")
           : (e.response?.data?.error ?? t("mfa.invalidCode")),
       );
     } finally {

@@ -62,6 +62,19 @@ describe('LoginPage — compte verrouille (423)', () => {
   })
 })
 
+describe('LoginPage — serveur injoignable', () => {
+  it.each([
+    ['aucune reponse', Object.assign(new Error('Network Error'), { isAxiosError: true })],
+    ['panne 502', { isAxiosError: true, response: { status: 502, data: '<html>Bad Gateway</html>' } }],
+  ])('%s : le dit, sans accuser les identifiants', async (_cas, erreur) => {
+    postMock.mockRejectedValue(erreur)
+    render(<LoginPage />)
+    await submitLogin()
+    await waitFor(() => expect(screen.getByText('errors.serverUnreachable')).toBeTruthy())
+    expect(screen.queryByText('errors.invalidCredentials')).toBeNull()
+  })
+})
+
 describe('LoginPage — etape MFA : trop de tentatives (429)', () => {
   it('affiche un message clair au lieu du « Too Many Requests » de Fastify', async () => {
     postMock

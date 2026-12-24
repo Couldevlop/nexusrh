@@ -80,6 +80,24 @@ describe('KioskPage — appairage', () => {
     expect(await screen.findByText('kiosk.screen.moduleDisabled.title')).toBeTruthy()
   })
 
+  it('le bouton caméra est proposé même sans BarcodeDetector (Chrome Windows, Safari)', async () => {
+    localStorage.setItem(KIOSK_TOKEN_KEY, TOKEN)
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator) as Navigator, { mediaDevices: { getUserMedia: vi.fn() } }))
+    try {
+      render(<KioskPage />)
+      expect(await screen.findByText('kiosk.modeB.cameraOn')).toBeTruthy()
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('le champ de lecture prend le focus SANS faire défiler l’écran', async () => {
+    localStorage.setItem(KIOSK_TOKEN_KEY, TOKEN)
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+    render(<KioskPage />)
+    await screen.findByLabelText('kiosk.modeB.inputLabel')
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+    focus.mockRestore()
+  })
+
   it('borne en mode badge seul : pas de QR demandé', async () => {
     localStorage.setItem(KIOSK_TOKEN_KEY, TOKEN)
     getMock.mockImplementation((url: string) => url.endsWith('/session')

@@ -8,8 +8,7 @@
  *  - Mode A : QR tournant à scanner avec le téléphone. Si la borne valide la
  *    présence (défaut), le téléphone reçoit ensuite un code de 6 chiffres (ou
  *    un petit QR « NXP… ») que la borne lit — caméra, douchette ou pavé.
- *  - Mode B : badge personnel lu par la caméra (`BarcodeDetector`, si le
- *    navigateur le propose) ou par une douchette USB/Bluetooth, qui « tape »
+ *  - Mode B : badge personnel lu par la caméra (voir `lib/qr-camera`) ou par une douchette USB/Bluetooth, qui « tape »
  *    le code puis Entrée dans un champ toujours focalisé.
  *
  * Fiabilité : signal de vie chaque minute (heure du serveur, réglages), file
@@ -30,6 +29,7 @@ import {
   presenceCodeOf, purgeExpired, readQueue, readSnapshot, recordRefused, refusedCount, registerKioskWorker,
   removeQueued, saveSnapshot,
 } from '@/lib/kiosk-runtime'
+import { cameraAvailable, createQrReader } from '@/lib/qr-camera'
 
 interface KioskSettings { id: string; name: string; modePhone: boolean; modeBadge: boolean; presenceCheck: boolean; photoEnabled: boolean }
 interface KioskSession {
@@ -47,16 +47,6 @@ type Feedback =
   | { kind: 'unknown' | 'wrongSite' | 'error' | 'locked' | 'notSaved' | 'codeInvalid' | 'codeStale' | 'tooManyAttempts' }
 
 interface PunchData { status: 'punched' | 'duplicate'; direction: string; at: string; displayName: string }
-
-/** API `BarcodeDetector` (Shape Detection) — absente de la bibliothèque DOM de TypeScript. */
-interface DetectedBarcode { rawValue: string }
-interface BarcodeDetectorLike { detect(source: HTMLVideoElement): Promise<DetectedBarcode[]> }
-type BarcodeDetectorCtor = new (opts: { formats: string[] }) => BarcodeDetectorLike
-
-function barcodeDetectorCtor(): BarcodeDetectorCtor | null {
-  const ctor = (window as unknown as { BarcodeDetector?: BarcodeDetectorCtor }).BarcodeDetector
-  return typeof ctor === 'function' ? ctor : null
-}
 
 const FEEDBACK_MS = 4_000
 const SAME_CODE_DEBOUNCE_MS = 5_000
@@ -360,17 +350,16 @@ export default function KioskPage() {
   useEffect(() => {
     if (!scanFieldShown) return undefined
     const id = setInterval(() => {
-      if (document.activeElement !== inputRef.current) inputRef.current?.focus()
+      if (document.activeElement !== inputRef.current) inputRef.current?.focus({ preventScroll: true })
     }, 1_000)
-    inputRef.current?.focus()
+    inputRef.current?.focus({ preventScroll: true })
     return () => clearInterval(id)
   }, [scanFieldShown])
 
-  // Caméra de la borne + BarcodeDetector.
+  // Lecture des badges par la caméra de la borne.
   useEffect(() => {
     if (!cameraOn) return undefined
-    const Ctor = barcodeDetectorCtor()
-    if (!Ctor || !navigator.mediaDevices?.getUserMedia) { setCameraError(true); setCameraOn(false); return undefined }
+    if (!cameraAvailable()) { setCameraError(true); setCameraOn(false); return undefined }
     let stream: MediaStream | null = null
     let timer: ReturnType<typeof setInterval> | undefined
     let cancelled = false
@@ -382,12 +371,15 @@ export default function KioskPage() {
         if (!video) return
         video.srcObject = stream
         await video.play()
-        const detector = new Ctor({ formats: ['qr_code'] })
+        const read = createQrReader()
+        let reading = false
         timer = setInterval(() => {
-          if (busyRef.current || video.readyState < 2) return
-          detector.detect(video)
-            .then((codes) => { const v = codes[0]?.rawValue; if (v) void submitScan(v) })
+          if (reading || busyRef.current || video.readyState < 2) return
+          reading = true
+          read(video)
+            .then((v) => { if (v && !cancelled) void submitScan(v) })
             .catch(() => undefined)
+            .finally(() => { reading = false })
         }, 350)
       } catch {
         if (!cancelled) { setCameraError(true); setCameraOn(false) }
@@ -401,7 +393,7 @@ export default function KioskPage() {
     }
   }, [cameraOn, submitScan])
 
-  const canUseCamera = barcodeDetectorCtor() !== null
+  const canUseCamera = cameraAvailable()
 
   // ── Rendu ───────────────────────────────────────────────────────────────
   if (screenError || !session) {
@@ -427,7 +419,7 @@ export default function KioskPage() {
 
   return (
     <div className="relative flex min-h-screen flex-col bg-slate-950 text-white">
-      <header className="flex items-center justify-between px-8 py-5" style={{ borderBottom: `4px solid ${accent}` }}>
+      <header className="sticky top-0 z-10 flex items-center justify-between bg-slate-950 px-8 py-5" style={{ borderBottom: `4px solid ${accent}` }}>
         <div className="flex items-center gap-3">
           {session.tenant.logoUrl && <img src={session.tenant.logoUrl} alt="" className="h-10 w-auto rounded bg-white p-1" />}
           <div>
@@ -460,10 +452,12 @@ export default function KioskPage() {
         </div>
       )}
 
-      <main className="flex flex-1 flex-wrap items-center justify-center gap-12 p-8">
+      <main className="flex flex-1 flex-wrap items-center justify-center gap-12 p-8 [@media(max-height:1000px)]:gap-8 [@media(max-height:1000px)]:p-4">
         {session.kiosk.modePhone && (
           <section className="flex flex-col items-center gap-4" aria-label={t('kiosk.modeA.title')}>
             <h2 className="text-3xl font-semibold">{t('kiosk.modeA.title')}</h2>
+            {/* Écran peu haut : pavé à côté du QR, pour que tout tienne sans défiler. */}
+            <div className="flex flex-col items-center gap-4 [@media(max-height:1000px)]:flex-row [@media(max-height:1000px)]:flex-wrap [@media(max-height:1000px)]:justify-center">
             <div className="rounded-2xl bg-white p-4">
               {!online
                 ? <div className="flex h-80 w-80 items-center justify-center p-6 text-center text-lg text-slate-700" data-testid="kiosk-modeA-offline">{t('kiosk.offline.modeA')}</div>
@@ -471,7 +465,6 @@ export default function KioskPage() {
                   ? <img src={svgDataUrl(qr)} alt={t('kiosk.modeA.alt')} className="h-80 w-80" data-testid="kiosk-qr" />
                   : <div className="flex h-80 w-80 items-center justify-center text-slate-500">{t('kiosk.modeA.loading')}</div>}
             </div>
-            <p className="max-w-sm text-center text-lg text-white/70">{t(presenceMode ? 'kiosk.modeA.hintPresence' : 'kiosk.modeA.hint')}</p>
             {presenceMode && online && (
               <div className="flex flex-col items-center gap-2" aria-label={t('kiosk.keypad.label')}>
                 <p className="h-10 font-mono text-3xl tracking-[0.4em]" data-testid="kiosk-keypad-value">{keypad.padEnd(6, '·')}</p>
@@ -486,6 +479,8 @@ export default function KioskPage() {
                 </div>
               </div>
             )}
+            </div>
+            <p className="max-w-sm text-center text-lg text-white/70">{t(presenceMode ? 'kiosk.modeA.hintPresence' : 'kiosk.modeA.hint')}</p>
           </section>
         )}
 
@@ -545,7 +540,7 @@ function FeedbackOverlay({ feedback }: { feedback: Feedback }) {
   const Icon = feedback.kind === 'in' ? LogIn : feedback.kind === 'out' ? LogOut : ok ? CheckCircle2 : XCircle
   return (
     <div role="status" aria-live="assertive" data-testid="kiosk-feedback"
-      className={`absolute inset-0 flex flex-col items-center justify-center gap-6 ${bg} p-8 text-center text-white`}>
+      className={`fixed inset-0 z-20 flex flex-col items-center justify-center gap-6 ${bg} p-8 text-center text-white`}>
       <Icon className="h-32 w-32" />
       {'name' in feedback && <p className="text-6xl font-bold">{feedback.name}</p>}
       <p className="text-5xl font-semibold">
