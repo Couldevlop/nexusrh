@@ -13,25 +13,24 @@
     "manager": "Manager",
     "readonly": "Read-only"
   },
+  "loadFailed": "Some data could not be loaded: missing values are shown as “—”. Reload the page or try again in a moment.",
   "kpi": {
     "headcount": "Active headcount",
     "headcountSub": "{{count}} departments",
     "payroll": "Payroll mass",
     "cnps": "CNPS contributions",
-    "cnpsSub": "Current month",
     "absencesToday": "Absences today",
     "absencesTodaySub": "{{count}} employee(s) absent",
     "absencesTodayNone": "No absences",
     "its": "ITS / DGI",
-    "itsSub": "Monthly withholdings",
     "netTotal": "Total net paid",
-    "netTotalSub": "Net salaries this month",
     "payslipsGenerated": "Payslips generated",
     "payslipsGeneratedSub": "over {{count}} period(s)",
     "payrollTrend": "Payroll trend",
     "payrollTrendSub": "vs previous month"
   },
   "charts": {
+    "noDepartment": "No department",
     "payrollEvolution": "Payroll mass evolution",
     "payrollEvolutionSub": "Last 6 months · in thousands FCFA",
     "employerCostBreakdown": "Employer cost breakdown",

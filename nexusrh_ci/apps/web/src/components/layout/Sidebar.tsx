@@ -324,7 +324,7 @@ export function Sidebar({ open, onClose }: SidebarProps) {
             </div>
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-medium">{user?.firstName} {user?.lastName}</p>
-              <p className="truncate text-xs text-muted-foreground capitalize">{user?.role?.replace('_', ' ')}</p>
+              <p className="truncate text-xs text-muted-foreground">{user ? t(`roles.${user.role}`) : ''}</p>
             </div>
             <button onClick={logout} className="rounded-md p-1 text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors" title={tc('actions.logout')}>
               <LogOut className="h-4 w-4" />

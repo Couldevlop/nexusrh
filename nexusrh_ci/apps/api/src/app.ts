@@ -96,6 +96,11 @@ import habilitationDelegationRoutes from './modules/habilitations/delegation.rou
 import habilitationAuditRoutes from './modules/habilitations/audit.routes.js'
 import dataExportRoutes from './modules/privacy/data-export.routes.js'
 
+/** Routes du corpus juridique (platform.*) ouvertes au super_admin hors /platform/. */
+const SUPER_ADMIN_CORPUS_ROUTES: ReadonlySet<string> = new Set([
+  '/referentiels/stats', '/referentiels/seed', '/referentiels/reindex',
+])
+
 export async function buildApp() {
   const fastify = Fastify({
     logger: {
@@ -274,7 +279,11 @@ export async function buildApp() {
       url.startsWith('/docs')
     ) return
     try { await request.jwtVerify() } catch { return }
-    if ((request.user as { schemaName?: string }).schemaName === 'platform') {
+    const actor = request.user as { schemaName?: string; role?: string }
+    if (actor.schemaName === 'platform') {
+      // Corpus juridique : global, rechargé par le super_admin depuis l'espace
+      // plateforme. Liste fermée ; aucune de ces routes ne lit un schéma tenant.
+      if (actor.role === 'super_admin' && SUPER_ADMIN_CORPUS_ROUTES.has(url)) return
       return reply.status(403).send({ error: 'Action hors de votre périmètre' })
     }
   })

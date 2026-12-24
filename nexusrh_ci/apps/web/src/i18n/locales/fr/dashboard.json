@@ -13,25 +13,24 @@
     "manager": "Manager",
     "readonly": "Lecture seule"
   },
+  "loadFailed": "Certaines données n’ont pas pu être chargées : les valeurs manquantes sont affichées « — ». Rechargez la page ou réessayez dans quelques instants.",
   "kpi": {
     "headcount": "Effectifs actifs",
     "headcountSub": "{{count}} départements",
     "payroll": "Masse salariale",
     "cnps": "Cotisations CNPS",
-    "cnpsSub": "Mois en cours",
     "absencesToday": "Absences aujourd'hui",
     "absencesTodaySub": "{{count}} employé(s) absent(s)",
     "absencesTodayNone": "Aucune absence",
     "its": "ITS / DGI",
-    "itsSub": "Retenues du mois",
     "netTotal": "Net total versé",
-    "netTotalSub": "Salaires nets mois",
     "payslipsGenerated": "Bulletins générés",
     "payslipsGeneratedSub": "sur {{count}} période(s)",
     "payrollTrend": "Tendance salariale",
     "payrollTrendSub": "vs mois précédent"
   },
   "charts": {
+    "noDepartment": "Sans service",
     "payrollEvolution": "Évolution masse salariale",
     "payrollEvolutionSub": "6 derniers mois · en milliers FCFA",
     "employerCostBreakdown": "Répartition coût employeur",

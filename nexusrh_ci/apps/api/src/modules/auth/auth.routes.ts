@@ -10,6 +10,7 @@ import type { SecurityPolicy } from '../../services/security-policy.service.js'
 import {
   getSecurityPolicy,
   isPasswordExpired,
+  isProvisionalPassword,
   daysUntilPasswordExpiry,
   isPasswordReused,
   effectiveTenantMfaRequired,
@@ -211,7 +212,7 @@ async function findTenantAndUser(
 interface AgencyCandidate {
   id: string; email: string; password_hash: string; role: string
   first_name: string; last_name: string; mfa_enabled: boolean
-  is_active: boolean; password_changed_at: string | null
+  is_active: boolean; password_changed_at: string | null; last_login_at?: string | null
   agency_id: string; agency_name: string; agency_status: string
   agency_offline_message: string | null
   primary_color: string | null; logo_url: string | null; city: string | null
@@ -226,7 +227,7 @@ async function findAgencyUser(email: string): Promise<AgencyCandidate | null> {
   try {
     const r = await pool.query<AgencyCandidate>(
       `SELECT au.id, au.email, au.password_hash, au.role, au.first_name, au.last_name,
-              au.mfa_enabled, au.is_active, au.password_changed_at,
+              au.mfa_enabled, au.is_active, au.password_changed_at, au.last_login_at,
               a.id AS agency_id, a.name AS agency_name, a.status AS agency_status,
               a.offline_message AS agency_offline_message,
               a.primary_color, a.logo_url, a.city
@@ -238,7 +239,7 @@ async function findAgencyUser(email: string): Promise<AgencyCandidate | null> {
       // Repli pré-migration : colonne offline_message absente.
       pool.query<AgencyCandidate>(
         `SELECT au.id, au.email, au.password_hash, au.role, au.first_name, au.last_name,
-                au.mfa_enabled, au.is_active, au.password_changed_at,
+                au.mfa_enabled, au.is_active, au.password_changed_at, au.last_login_at,
                 a.id AS agency_id, a.name AS agency_name, a.status AS agency_status,
                 NULL AS agency_offline_message,
                 a.primary_color, a.logo_url, a.city
@@ -479,10 +480,12 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
               // transporté dans le challenge signé.
               const agencyPwdState = await evaluatePasswordState(
                 policy, agencyUser.password_changed_at, password, now)
+              const agencyProvisional = isProvisionalPassword(agencyUser.last_login_at)
               const challenge = buildMfaChallenge(fastify, {
                 sub: agencyUser.id, schemaName: 'platform', tenantId: null,
-                pwdResetRequired: agencyPwdState.required,
+                pwdResetRequired: agencyPwdState.required || agencyProvisional,
                 pwdBreached: agencyPwdState.breached,
+                pwdFirst: agencyProvisional,
                 pwdDaysLeft: daysUntilPasswordExpiry(agencyUser.password_changed_at, policy.passwordMaxAgeDays, now),
               })
               auditLogAuth('platform', agencyUser.id, 'auth.login.mfa_required', { scope: 'agency' }, ip, ua)
@@ -495,14 +498,15 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
 
             // MFA obligatoire (politique plateforme, désactivée par défaut) →
             // token restreint au parcours d'activation MFA.
-            const mfaPending = policy.mfaRequiredSuperAdmin && !agencyUser.mfa_enabled
+            const provisional = isProvisionalPassword(agencyUser.last_login_at)
+            const mfaPending = !provisional && policy.mfaRequiredSuperAdmin && !agencyUser.mfa_enabled
             const expired = !mfaPending &&
               isPasswordExpired(agencyUser.password_changed_at, policy.passwordMaxAgeDays, now)
             let breached = false
             if (!mfaPending && policy.breachCheckEnabled) {
               breached = (await isPasswordBreached(password)) === true
             }
-            const pwdResetRequired = !mfaPending && (expired || breached)
+            const pwdResetRequired = !mfaPending && (expired || breached || provisional)
 
             const token = fastify.jwt.sign(withJti({
               sub:        agencyUser.id,
@@ -518,10 +522,12 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
               ...(mfaPending ? { mfaPending: true } : {}),
               ...(pwdResetRequired ? { pwdResetRequired: true } : {}),
             }))
-            await pool.query(
-              `UPDATE platform.agency_users SET last_login_at = now(), updated_at = now() WHERE id = $1`,
-              [agencyUser.id],
-            ).catch(() => undefined)
+            if (!provisional) {
+              await pool.query(
+                `UPDATE platform.agency_users SET last_login_at = now(), updated_at = now() WHERE id = $1`,
+                [agencyUser.id],
+              ).catch(() => undefined)
+            }
             auditLogAuth('platform', agencyUser.id, 'auth.login.success',
               { scope: 'agency', agencyId: agencyUser.agency_id,
                 mfaSetupRequired: mfaPending, passwordExpired: expired, passwordBreached: breached }, ip, ua)
@@ -601,9 +607,11 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
           // challenge signé, sinon le MFA contourne la politique.
           const pwdState = await evaluatePasswordState(
             policy, user.password_changed_at, password, now)
+          const provisional = isProvisionalPassword(user.last_login_at)
           const challenge = buildMfaChallenge(fastify, {
             sub: user.id, schemaName: tenant.schema_name, tenantId: tenant.id,
-            pwdResetRequired: pwdState.required, pwdBreached: pwdState.breached,
+            pwdResetRequired: pwdState.required || provisional, pwdBreached: pwdState.breached,
+            pwdFirst: provisional,
             pwdDaysLeft: daysUntilPasswordExpiry(user.password_changed_at, policy.passwordMaxAgeDays, now),
           })
           auditLogAuth(
@@ -621,7 +629,11 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         // globale (super_admin), durcissable par le tenant (mfa_required), jamais
         // assouplissable. Sans MFA actif → token restreint au parcours
         // d'activation MFA (le user a déjà passé le contrôle mot de passe).
-        const tenantMfaPending = effectiveTenantMfaRequired(policy, tenant.mfa_required)
+        // Mot de passe provisoire : son changement passe AVANT l'activation MFA,
+        // sinon le compte serait enrôlé puis utilisé avec un mot de passe que
+        // l'administrateur connaît.
+        const provisional = isProvisionalPassword(user.last_login_at)
+        const tenantMfaPending = !provisional && effectiveTenantMfaRequired(policy, tenant.mfa_required)
 
         // Trouver l'employeeId si lié
         let employeeId: string | null = null
@@ -643,7 +655,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         if (!tenantMfaPending && policy.breachCheckEnabled) {
           breached = (await isPasswordBreached(password)) === true
         }
-        const pwdResetRequired = !tenantMfaPending && (expired || breached)
+        const pwdResetRequired = !tenantMfaPending && (expired || breached || provisional)
 
         const token = fastify.jwt.sign(withJti({
           sub:        user.id,
@@ -658,12 +670,15 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
           ...(pwdResetRequired ? { pwdResetRequired: true } : {}),
         }))
 
-        const mustChangePassword = !user.last_login_at || pwdResetRequired
-
-        await pool.query(
-          `UPDATE "${tenant.schema_name}".users SET last_login_at = now() WHERE id = $1`,
-          [user.id],
-        )
+        // `last_login_at` reste NULL tant que le mot de passe provisoire n'est pas
+        // remplacé : c'est /auth/change-password qui le pose. L'écrire ici laissait
+        // entrer dès la deuxième connexion avec le mot de passe provisoire.
+        if (!provisional) {
+          await pool.query(
+            `UPDATE "${tenant.schema_name}".users SET last_login_at = now() WHERE id = $1`,
+            [user.id],
+          )
+        }
         // Habilitations RH : un salarié peut avoir reçu des cases par fiche.
         // Le moteur n'est consulté QUE pour ce rôle — les autres gardent leur
         // destination historique sans requête supplémentaire au login.
@@ -676,7 +691,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
 
         auditLogAuth(
           tenant.schema_name, user.id, 'auth.login.success',
-          { role: user.role, mustChangePassword, hasEmployeeLink: !!employeeId,
+          { role: user.role, mustChangePassword: pwdResetRequired, hasEmployeeLink: !!employeeId,
             mfaSetupRequired: tenantMfaPending, passwordExpired: expired, passwordBreached: breached },
           ip, ua,
         )
@@ -695,7 +710,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.send({
           token,
           refreshToken,
-          must_change_password: mustChangePassword,
+          must_change_password: pwdResetRequired,
           mfaSetupRequired: tenantMfaPending,
           passwordExpired: expired,
           passwordBreached: breached,
@@ -1149,8 +1164,11 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       // OWASP A07 — met à jour le hash ET la date de changement (réinitialise le
       // compteur de durée de vie). Le token restreint pwdResetRequired devient
       // caduc à la prochaine connexion / au prochain /auth/refresh.
+      // `last_login_at` marque la fin du mot de passe provisoire (les super_admin
+      // n'ont ni mot de passe provisoire ni cette colonne).
+      const personalized = table === 'platform.platform_users' ? '' : ', last_login_at = COALESCE(last_login_at, now())'
       await pool.query(
-        `UPDATE ${table} SET password_hash = $1, password_changed_at = now(), updated_at = now() WHERE id = $2`,
+        `UPDATE ${table} SET password_hash = $1, password_changed_at = now()${personalized}, updated_at = now() WHERE id = $2`,
         [newHash, user.sub],
       )
 

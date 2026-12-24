@@ -1369,7 +1369,12 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
       const visibility = await requestPeriodVisibility(request, 'pp')
       const res = await rawPool.query<PeriodForValidation & Record<string, unknown>>(
         scopeSql === 'TRUE'
-          ? `SELECT * FROM "${schema}".pay_periods ORDER BY month DESC`
+          // `employee_count` : bulletins de la période, déclinaisons filiales comprises.
+          ? `SELECT pp.*,
+                    (SELECT COUNT(*)::int FROM "${schema}".pay_slips ps
+                       JOIN "${schema}".pay_periods c ON c.id = ps.period_id
+                      WHERE c.id = pp.id OR c.parent_period_id = pp.id) AS employee_count
+               FROM "${schema}".pay_periods pp ORDER BY pp.month DESC`
           // Habilitations : seules les périodes portant un bulletin du périmètre (ou vides et
           // rattachées à une filiale du périmètre) sont listées : ni statut ni clôtureur d'ailleurs.
           : `SELECT pp.* FROM "${schema}".pay_periods pp WHERE ${visibility} ORDER BY pp.month DESC`
@@ -1378,10 +1383,11 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         // Totaux recalculés sur les SEULS bulletins du périmètre, déclinaisons filiales
         // comprises (une parente n'a pas de bulletin direct) ; jamais les totaux stockés.
         const tot = await rawPool.query<{
-          period_id: string; gross: string; net: string; cnps: string; its: string
+          period_id: string; gross: string; net: string; cnps: string; its: string; slips: number
         }>(
           `SELECT pp.id AS period_id, SUM(ps.gross_salary) AS gross, SUM(ps.net_payable) AS net,
-                  SUM(COALESCE(ps.total_cnps_sal,0) + COALESCE(ps.total_cnps_pat,0)) AS cnps, SUM(COALESCE(ps.its,0)) AS its
+                  SUM(COALESCE(ps.total_cnps_sal,0) + COALESCE(ps.total_cnps_pat,0)) AS cnps, SUM(COALESCE(ps.its,0)) AS its,
+                  COUNT(*)::int AS slips
              FROM "${schema}".pay_periods pp
              JOIN "${schema}".pay_periods c ON c.id = pp.id OR c.parent_period_id = pp.id
              JOIN "${schema}".pay_slips ps ON ps.period_id = c.id
@@ -1397,6 +1403,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
           row.total_net = t ? t.net : null
           row.total_cnps = t ? t.cnps : null
           row.total_its = t ? t.its : null
+          row.employee_count = t ? t.slips : 0
         }
       }
       // Valideur attendu (nom + fonction + échéance) des périodes en validation

@@ -129,7 +129,7 @@ export default function LoginPage() {
   // Raison d'un changement IMPOSÉ par la politique de sécurité (token restreint
   // pwdResetRequired). Si défini, on force une reconnexion après le changement
   // (on ne réutilise jamais le token restreint).
-  const [forcedReason, setForcedReason] = useState<null | "expired" | "breached">(null);
+  const [forcedReason, setForcedReason] = useState<null | "expired" | "breached" | "first">(null);
   // Message de succès posté par la page d'enrôlement MFA (/mfa-setup) : après
   // activation, le token reste restreint côté serveur → reconnexion imposée.
   const [infoMsg, setInfoMsg] = useState<string | null>(() => {
@@ -258,12 +258,12 @@ export default function LoginPage() {
 
       if (res.data.must_change_password === true && res.data.user && res.data.token) {
         setPendingAuth(res.data as Required<typeof res.data>);
-        // Changement IMPOSÉ par la politique (token restreint) vs première
-        // connexion (token plein). On mémorise la raison pour adapter l'après-coup.
+        // Token RESTREINT dans tous les cas (expiration, fuite, mot de passe
+        // provisoire) : on mémorise la raison pour adapter le message.
         setForcedReason(
           res.data.passwordBreached ? "breached"
             : res.data.passwordExpired ? "expired"
-            : null,
+            : "first",
         );
         setMustChange(true);
         return;
@@ -350,7 +350,7 @@ export default function LoginPage() {
           tenantConfig: res.data.tenantConfig,
           redirectTo: res.data.redirectTo,
         });
-        setForcedReason(res.data.passwordBreached ? "breached" : "expired");
+        setForcedReason(res.data.passwordBreached ? "breached" : res.data.passwordExpired ? "expired" : "first");
         setMustChange(true);
         return;
       }
@@ -397,32 +397,19 @@ export default function LoginPage() {
         },
       );
 
-      // Changement IMPOSÉ par la politique (expiration / fuite) : le token en
-      // poche est RESTREINT (pwdResetRequired) et désormais caduc. On ne le
-      // réutilise jamais — on force une reconnexion propre avec le nouveau mdp.
-      if (forcedReason) {
-        setMustChange(false);
-        setPendingAuth(null);
-        setForcedReason(null);
-        loginForm.reset();
-        setInfoMsg(
-          forcedReason === "breached"
-            ? t("change.successBreached")
-            : t("change.successExpired"),
-        );
-        return;
-      }
-
-      // Première connexion (token plein) : on peut enchaîner directement.
-      if (pendingAuth) {
-        setAuth(
-          pendingAuth.user,
-          pendingAuth.token,
-          pendingAuth.refreshToken,
-          pendingAuth.tenantConfig,
-        );
-        void navigate(postLoginTarget(pendingAuth.redirectTo), { replace: true });
-      }
+      // Le token en poche est RESTREINT (pwdResetRequired) et désormais caduc. On
+      // ne le réutilise jamais : reconnexion propre avec le nouveau mot de passe.
+      setMustChange(false);
+      setPendingAuth(null);
+      setForcedReason(null);
+      loginForm.reset();
+      setInfoMsg(
+        forcedReason === "breached"
+          ? t("change.successBreached")
+          : forcedReason === "expired"
+          ? t("change.successExpired")
+          : t("change.successFirst"),
+      );
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };
       setError(

@@ -88,7 +88,7 @@ afterAll(async () => { await app.close() })
 beforeEach(() => { queryMock.mockReset(); breachMock.mockReset().mockResolvedValue(null) })
 
 /** Séquence de requêtes de POST /auth/login pour un user tenant MFA-enrôlé. */
-function mockLogin(opts: { passwordChangedAt: string | null }): void {
+function mockLogin(opts: { passwordChangedAt: string | null; lastLoginAt?: string | null; mfaEnabled?: boolean; tenantMfa?: boolean }): void {
   queryMock
     .mockResolvedValueOnce({ rows: [{}] })                       // getSecurityPolicy
     .mockResolvedValueOnce({ rows: [] })                         // platform_users
@@ -96,12 +96,12 @@ function mockLogin(opts: { passwordChangedAt: string | null }): void {
       id: 't1', schema_name: SCHEMA, name: 'Sotra', slug: 'sotra',
       primary_color: '#E85D04', secondary_color: '#111', logo_url: null, city: 'Abidjan',
       has_subsidiaries: false, payroll_mode: 'monthly', default_country_code: 'CIV',
-      mfa_required: false, enabled_modules: {},
+      mfa_required: opts.tenantMfa ?? false, enabled_modules: {},
     }] })
     .mockResolvedValueOnce({ rows: [{                            // "<schema>".users
       id: USER_ID, email: EMAIL, password_hash: HASH, role: 'hr_manager',
-      first_name: 'Awa', last_name: 'Kone', mfa_enabled: true, is_active: true,
-      last_login_at: DAYS(1), password_changed_at: opts.passwordChangedAt,
+      first_name: 'Awa', last_name: 'Kone', mfa_enabled: opts.mfaEnabled ?? true, is_active: true,
+      last_login_at: opts.lastLoginAt === undefined ? DAYS(1) : opts.lastLoginAt, password_changed_at: opts.passwordChangedAt,
     }] })
     .mockResolvedValue({ rows: [] })                             // audits et divers
 }
@@ -221,5 +221,67 @@ describe('POST /auth/mfa/login-verify — tenantConfig complet (parite avec /aut
     const cfg = body['tenantConfig'] as Record<string, unknown>
     expect(cfg['enabledModules']).toBeDefined()
     expect((cfg['enabledModules'] as Record<string, boolean>)['dg_view']).toBe(true)
+  })
+})
+
+describe('Mot de passe provisoire — jamais remplacé par son titulaire', () => {
+  const touchesLastLogin = (): boolean =>
+    queryMock.mock.calls.some(([sql]) => /SET last_login_at = now\(\)/.test(String(sql)))
+
+  it('sans MFA : token restreint, et la connexion ne « consomme » pas la première fois', async () => {
+    // Avant : last_login_at était posé dès la première connexion, si bien que la
+    // deuxième entrait dans l'application avec le mot de passe provisoire.
+    mockLogin({ passwordChangedAt: DAYS(0), lastLoginAt: null, mfaEnabled: false })
+    const { status, body } = await login()
+    expect(status).toBe(200)
+    expect(body['must_change_password']).toBe(true)
+    expect(body['passwordExpired']).toBe(false)
+    expect(body['refreshToken']).toBeNull()
+    expect(app.jwt.verify<{ pwdResetRequired?: boolean }>(body['token'] as string).pwdResetRequired).toBe(true)
+    expect(touchesLastLogin()).toBe(false)
+  })
+
+  it('MFA obligatoire mais pas encore activée : le mot de passe passe en premier', async () => {
+    mockLogin({ passwordChangedAt: DAYS(0), lastLoginAt: null, mfaEnabled: false, tenantMfa: true })
+    const { body } = await login()
+    expect(body['mfaSetupRequired']).toBe(false)
+    expect(body['must_change_password']).toBe(true)
+  })
+
+  it('MFA active (réinitialisation par un admin) : le changement reste imposé', async () => {
+    mockLogin({ passwordChangedAt: DAYS(2), lastLoginAt: null })
+    const { body: loginBody } = await login()
+    queryMock.mockReset()
+    mockLoginVerify()
+    const { body } = await loginVerify(loginBody['challenge'] as string)
+    expect(body['must_change_password']).toBe(true)
+    expect(body['passwordExpired']).toBe(false)
+    expect(touchesLastLogin()).toBe(false)
+  })
+
+  it('le changement de mot de passe pose la date de connexion', async () => {
+    const token = app.jwt.sign({
+      sub: USER_ID, tenantId: 't1', schemaName: SCHEMA, role: 'hr_manager', email: EMAIL,
+      firstName: 'Awa', lastName: 'Kone', employeeId: null, pwdResetRequired: true,
+    })
+    queryMock.mockImplementation(async (sql: string) =>
+      /SELECT password_hash FROM "tenant_sotra"\.users/.test(sql) ? { rows: [{ password_hash: HASH }] } : { rows: [] })
+    const res = await app.inject({
+      method: 'POST', url: '/auth/change-password', headers: { authorization: `Bearer ${token}` },
+      payload: { oldPassword: PASSWORD, newPassword: 'Nouveau-Secret-2026!' },
+    })
+    expect(res.statusCode, res.body).toBe(200)
+    expect(queryMock.mock.calls.some(([sql]) => /last_login_at = COALESCE\(last_login_at, now\(\)\)/.test(String(sql)))).toBe(true)
+  })
+})
+
+describe('Compte à rebours d’expiration avec MFA', () => {
+  it('le nombre de jours restants survit à la deuxième étape', async () => {
+    mockLogin({ passwordChangedAt: DAYS(25) })   // politique par défaut : 30 j
+    const { body: loginBody } = await login()
+    queryMock.mockReset()
+    mockLoginVerify()
+    const { body } = await loginVerify(loginBody['challenge'] as string)
+    expect(body['passwordExpiresInDays']).toBe(5)
   })
 })

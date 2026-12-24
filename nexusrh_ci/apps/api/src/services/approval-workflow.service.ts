@@ -71,13 +71,13 @@ export type DenialReason = 'self' | 'not_your_step' | 'awaiting_designated'
 
 /**
  * Décision prise au titre d'un intérim : qui est remplacé, et pourquoi le
- * suppléant a pu agir (suppléant DÉCLARÉ, ou valideur ABSENT et étape reprise
- * par le niveau supérieur / l'équipe RH). Tracé dans la piste de validation.
+ * suppléant a pu agir (suppléant DÉCLARÉ, ou valideur ABSENT / SANS
+ * COMPTE et étape reprise par le niveau supérieur / l'équipe RH). Tracé dans la piste de validation.
  */
 export interface InterimGrant {
   /** Valideur remplacé : employé pour une étape hiérarchique, utilisateur pour l'étape RH. */
   replaced: string
-  cause: 'declared' | 'absence'
+  cause: 'declared' | 'absence' | 'no_account'
 }
 
 export type ActorDecision =
@@ -212,10 +212,12 @@ export function decideActor(
     if (actor.employeeId && interim.standInEmployees.get(approver)?.has(actor.employeeId)) {
       return { allowed: true, override: true, interim: { replaced: approver, cause: 'declared' } }
     }
-    if (interim.absentEmployeeIds.has(approver)) {
+    const cause = interim.absentEmployeeIds.has(approver) ? 'absence'
+      : interim.unreachableEmployeeIds?.has(approver) ? 'no_account' : null
+    if (cause) {
       const isUpperManager = !!actor.employeeId && (ctx.upperApprovers?.has(actor.employeeId) ?? false)
       if (isUpperManager || isHrDecisionRole(actor.role)) {
-        return { allowed: true, override: true, interim: { replaced: approver, cause: 'absence' } }
+        return { allowed: true, override: true, interim: { replaced: approver, cause } }
       }
     }
     return { allowed: false, reason: 'not_your_step' }

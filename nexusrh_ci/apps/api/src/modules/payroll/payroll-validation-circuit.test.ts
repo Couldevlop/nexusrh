@@ -85,7 +85,7 @@ function route() {
       })
       return { rows: withNames }
     }
-    if (q.includes('.pay_slips')) {
+    if (q.includes('.pay_slips') && !q.includes('AS employee_count')) {
       if (/^\s*DELETE/i.test(q)) {
         const ids = p[0] as string[]
         db.log.push(`delete:slips:${ids.join(',')}`)
