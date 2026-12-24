@@ -23,11 +23,14 @@ function closedPayrollByMonth(
   const lim = limit === null ? '' : ` LIMIT ${Math.trunc(limit)}`
   if (scopeSql === 'TRUE') {
     return pool.query(
-      `SELECT pp.month, pp.total_gross::int, pp.total_net::int, pp.total_cnps::int,
-              COALESCE(pp.total_its,0)::int AS total_its,
+      // Groupe à filiales : la période consolidée contient déjà ses filiales
+      // (parent_period_id) — les additionner doublait la masse salariale.
+      `SELECT pp.month, SUM(pp.total_gross)::int AS total_gross, SUM(pp.total_net)::int AS total_net,
+              SUM(pp.total_cnps)::int AS total_cnps, SUM(COALESCE(pp.total_its,0))::int AS total_its,
               (SELECT COUNT(*)::int FROM "${schema}".pay_slips ps WHERE ps.month = pp.month) AS employees_count
          FROM "${schema}".pay_periods pp
-        WHERE pp.status = 'closed' ${monthFilter} ORDER BY pp.month ${order}${lim}`,
+        WHERE pp.status = 'closed' AND pp.parent_period_id IS NULL ${monthFilter}
+        GROUP BY pp.month ORDER BY pp.month ${order}${lim}`,
       params,
     )
   }

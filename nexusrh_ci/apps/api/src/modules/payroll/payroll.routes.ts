@@ -12,7 +12,8 @@ import {
 } from '../../services/final-payslip.service.js'
 import { resolvePayrollContext } from '../../services/payroll-context-resolver.js'
 import { VARIABLE_ELEMENTS_SQL, treatmentFromRows, type VariableElementRow } from '../../services/payroll-variable-elements.js'
-import { renderPayslipPdf, resolvePayslipTemplateConfig, type PayslipPdfLine } from './payslip-pdf.js'
+import { paymentMethodLabel, renderPayslipPdf, resolvePayslipTemplateConfig, type PayslipPdfLine } from './payslip-pdf.js'
+import { scalarText } from '../../utils/scalar-text.js'
 import { getPackByCountry } from '../../services/legislation-packs.js'
 import { createPayslipLabelResolver, loadPayslipCountryLabels } from '../../services/payslip-labels.service.js'
 import { encodeField } from '../sage/sage.service.js'
@@ -1477,10 +1478,24 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         r.base_salary, r.gross_salary,
         r.cnps_retraite_sal, r.cnps_pf_pat, r.cnps_at_pat, r.cnps_retraite_pat,
         r.total_cnps_sal, r.total_cnps_pat, r.its, r.indemnite_absence,
-        r.net_payable, r.employer_cost, r.payment_method,
-      ].map(csvCell).join(';'))
+        r.net_payable, r.employer_cost, paymentMethodLabel(r.payment_method as string | null),
+      ])
 
-      const csv = `${csvCell(`Livre de paie ${year} — ${tenant?.name ?? ''} | CNPS: ${tenant?.cnps_number ?? ''}`)}\n${header}\n${rows.join('\n')}`
+      // Total de chaque mois, sous ses bulletins (colonnes de montants 8 à 19).
+      const lines: string[] = []
+      rows.forEach((row, i) => {
+        lines.push(row.map(csvCell).join(';'))
+        const month = row[0]
+        if (rows[i + 1]?.[0] === month) return
+        const ofMonth = rows.filter((x) => x[0] === month)
+        const total: Array<string | number> = row.map((_, col) => col >= 8 && col <= 19
+          ? ofMonth.reduce((sum, x) => sum + (Number(x[col]) || 0), 0) : '')
+        total[0] = `TOTAL ${scalarText(month)}`
+        total[1] = `${ofMonth.length} bulletin(s)`
+        lines.push(total.map(csvCell).join(';'))
+      })
+
+      const csv = `${csvCell(`Livre de paie ${year} — ${tenant?.name ?? ''} | CNPS: ${tenant?.cnps_number ?? ''}`)}\n${header}\n${lines.join('\n')}`
 
       reply.header('Content-Type', 'text/csv; charset=utf-8')
       reply.header('Content-Disposition', `attachment; filename="livre-paie-${year}.csv"`)

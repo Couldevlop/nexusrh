@@ -27,6 +27,8 @@ describe('sage.service — validations', () => {
 describe('sage.service — sécurité CSV (injection de formule)', () => {
   it('préfixe les champs débutant par = + - @ (et tab/CR)', () => {
     expect(sanitizeCsvField('=1+1')).toBe("'=1+1")
+    // Date SQL (minuit local) : JJ/MM/AAAA, jamais « Fri Feb 12 1988 … ».
+    expect(sanitizeCsvField(new Date(1988, 1, 12))).toBe('12/02/1988')
     expect(sanitizeCsvField('+33600')).toBe("'+33600")
     expect(sanitizeCsvField('-2')).toBe("'-2")
     expect(sanitizeCsvField('@cmd')).toBe("'@cmd")

@@ -56,6 +56,14 @@ const EMP_FULL: RnsEmployee = {
   year:         2024,
 }
 
+describe('RNS — poids du fichier', () => {
+  it('le fond du formulaire est partagé : 40 salariés pèsent à peine plus qu’un seul', async () => {
+    const one = await generateRnsPdf(EMPLOYER, [EMP_FULL])
+    const many = await generateRnsPdf(EMPLOYER, Array.from({ length: 40 }, () => EMP_FULL))
+    expect(many.length).toBeLessThan(one.length * 1.5)
+  })
+})
+
 // ─── 1. Fingerprint des coordonnées ──────────────────────────────────────────
 //
 // Golden SHA-256 calculé à la dernière calibration. Si le JSON est modifié

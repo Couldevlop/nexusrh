@@ -260,6 +260,10 @@ function overlayFromCoords(
   drawAt(employer.signatoryTitle ?? null, c.signature.title)
 }
 
+function hasFormFields(doc: PDFDocument): boolean {
+  try { return doc.getForm().getFields().length > 0 } catch { return false }
+}
+
 // ─── Export principal ────────────────────────────────────────────────────────
 export async function generateRnsPdf(
   employer:  RnsEmployer,
@@ -269,6 +273,21 @@ export async function generateRnsPdf(
   const outDoc        = await PDFDocument.create()
   const font          = await outDoc.embedFont(StandardFonts.Helvetica)
   const fontBold      = await outDoc.embedFont(StandardFonts.HelveticaBold)
+
+  // Formulaire sans champ à remplir (cas du gabarit CNPS livré) : le fond est
+  // incorporé UNE fois et partagé par toutes les pages. Le recopier par salarié
+  // ajoutait 0,5 Mo par personne (20 Mo pour 41 salariés).
+  const blank = await PDFDocument.load(templateBytes)
+  if (!hasFormFields(blank)) {
+    const [background] = await outDoc.embedPdf(blank, [0])
+    if (!background) throw new Error('Gabarit RNS sans page')
+    for (const emp of employees) {
+      const page = outDoc.addPage([background.width, background.height])
+      page.drawPage(background)
+      overlayFromCoords(page, font, fontBold, employer, emp)
+    }
+    return Buffer.from(await outDoc.save())
+  }
 
   for (const emp of employees) {
     // Recharge le template vierge pour chaque salarié

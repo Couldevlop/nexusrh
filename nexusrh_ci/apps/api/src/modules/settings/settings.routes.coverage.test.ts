@@ -1530,6 +1530,7 @@ describe('POST /settings/import/:type — branches complémentaires', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [] })            // salariés existants (plan hiérarchique)
       .mockResolvedValueOnce({ rows: [] })            // SELECT department (vide, deptName fourni)
+      .mockResolvedValueOnce({ rows: [{ id: 'dept-neuf' }] }) // service créé à la volée
       .mockResolvedValueOnce({ rows: [] })            // tenant (pas de salaire → SMIG du pack)
       .mockRejectedValueOnce(new Error('constraint')) // INSERT employee échoue
       .mockResolvedValueOnce({ rows: [] })            // audit_log
@@ -1541,6 +1542,33 @@ describe('POST /settings/import/:type — branches complémentaires', () => {
     const body = JSON.parse(res.body)
     expect(body.skipped).toBe(1)
     expect(body.errors[0]).toContain('a@b.ci')
+  })
+
+  it('employees : service inconnu créé une seule fois et annoncé, salaire sous le SMIG signalé', async () => {
+    queryMock.mockImplementation((sql: string) => {
+      if (/INSERT INTO "[^"]+"\.departments/.test(sql)) return Promise.resolve({ rows: [{ id: 'dept-neuf' }] })
+      if (/INSERT INTO "[^"]+"\.employees/.test(sql)) return Promise.resolve({ rows: [{ id: 'emp-neuf' }] })
+      return Promise.resolve({ rows: [] })
+    })
+    const res = await app.inject({
+      method: 'POST', url: '/settings/import/employees', headers: auth(tokenFor(app, 'admin')),
+      payload: {
+        headers: ['email', 'prenom', 'departement', 'salaire_brut', 'email_responsable'],
+        rows: [['a@b.ci', 'Alice', 'Finance', '75000', ''], ['c@d.ci', 'Carl', 'finance', '60000', 'a@b.ci']],
+      },
+    })
+    const calls = queryMock.mock.calls as Array<[string, unknown[]?]>
+    queryMock.mockReset()
+    queryMock.mockResolvedValue({ rows: [] })
+    const body = JSON.parse(res.body) as { inserted: number; errors: string[] }
+    expect(body.inserted).toBe(2)
+    expect(calls.filter(([q]) => /INSERT INTO "[^"]+"\.departments/.test(q))).toHaveLength(1)
+    const employees = calls.filter(([q]) => /INSERT INTO "[^"]+"\.employees/.test(q))
+    expect(employees.map(([, p]) => p?.[6])).toEqual(['dept-neuf', 'dept-neuf'])
+    // 75 000 = SMIG exact : conforme. 60 000 : importé, mais signalé.
+    expect(body.errors.filter((e) => e.includes('SMIG'))).toHaveLength(1)
+    expect(body.errors.join(' ')).toContain('c@d.ci')
+    expect(body.errors.join(' ')).toContain('Services créés à partir du fichier : Finance')
   })
 
   it('departments : nom manquant → skip', async () => {

@@ -1,3 +1,4 @@
+import { meetsMinimumWage } from '../../services/minimum-wage.js'
 import type { FastifyPluginAsync } from 'fastify'
 import { isSelfAction, SELF_ACTION_ERROR } from '../../services/habilitation.service.js'
 import { randomBytes } from 'crypto'
@@ -2690,6 +2691,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
     },
   })
 
+  // Même critère que generate-users : un compte quel que soit son rôle.
   // ── GET /settings/import/users-status ──────────────────────────────────────
   fastify.get('/import/users-status', {
     preHandler: [fastify.authorize('admin', 'hr_manager')],
@@ -2698,8 +2700,10 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       try {
         const res = await pool.query(`
           SELECT COUNT(*) AS total_employees,
-            (SELECT COUNT(*) FROM "${schema}".users WHERE role = 'employee') AS total_users
-          FROM "${schema}".employees WHERE is_active = true AND email IS NOT NULL AND email != ''
+            COUNT(*) FILTER (
+              WHERE EXISTS (SELECT 1 FROM "${schema}".users u WHERE u.email = e.email)
+            ) AS total_users
+          FROM "${schema}".employees e WHERE e.is_active = true AND e.email IS NOT NULL AND e.email != ''
         `)
         const total = parseInt(res.rows[0]?.total_employees ?? '0')
         const withAccount = parseInt(res.rows[0]?.total_users ?? '0')
@@ -2903,9 +2907,32 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
           let defaultSalaryPromise: Promise<number> | null = null
           const salaryOrSmig = async (raw: string): Promise<number> => {
             const v = parseInt(raw)
-            if (v) return v
+            return v || minimumWage()
+          }
+          const minimumWage = (): Promise<number> => {
             if (!defaultSalaryPromise) defaultSalaryPromise = tenantDefaultSmig(schema)
             return defaultSalaryPromise
+          }
+          // Services cités par le fichier mais absents de l'entreprise : créés à
+          // la volée et annoncés (sinon la colonne serait perdue sans un mot).
+          const departmentIds = new Map<string, string>()
+          const createdDepartments: string[] = []
+          const departmentIdFor = async (name: string): Promise<string | null> => {
+            const key = name.toLowerCase()
+            const known = departmentIds.get(key)
+            if (known) return known
+            const found = await pool.query<{ id: string }>(
+              `SELECT id FROM "${schema}".departments WHERE lower(name) = $1 LIMIT 1`, [key])
+            let id = found.rows[0]?.id
+            if (!id) {
+              const created = await pool.query<{ id: string }>(
+                `INSERT INTO "${schema}".departments (name) VALUES ($1) RETURNING id`, [name])
+              id = created.rows[0]?.id
+              if (id) createdDepartments.push(name)
+            }
+            if (!id) return null
+            departmentIds.set(key, id)
+            return id
           }
           // Catégorie : un libellé exact de la grille est rattaché à sa clé
           // (grille lue une fois, seulement si le fichier porte des catégories).
@@ -2955,19 +2982,16 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
               }
             }
             const deptName = get(row, 'departement')
-            let deptId: string | null = null
-            if (deptName) {
-              const d = await pool.query(`SELECT id FROM "${schema}".departments WHERE name ILIKE $1 LIMIT 1`, [deptName])
-              deptId = d.rows[0]?.id ?? null
-            }
             try {
+              const deptId = deptName ? await departmentIdFor(deptName) : null
               const baseSalary = await salaryOrSmig(get(row, 'salaire_brut'))
+              const weeklyHours = parseFloat(get(row, 'heures_hebdo')) || 40
               const ins = await pool.query(`
                 INSERT INTO "${schema}".employees
                   (first_name, last_name, email, birth_date, phone, job_title, department_id,
                    hire_date, base_salary, contract_type, is_active, gender, cnps_number, city,
-                   weekly_hours, professional_category, iban, bank_name, employee_number, manager_id)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NULLIF($19, ''),$20)
+                   weekly_hours, professional_category, iban, bank_name, employee_number, manager_id, payment_method)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NULLIF($19, ''),$20,$21)
                 ON CONFLICT (email) DO UPDATE SET
                   first_name=EXCLUDED.first_name, last_name=EXCLUDED.last_name,
                   birth_date=EXCLUDED.birth_date, phone=EXCLUDED.phone,
@@ -2982,6 +3006,10 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
                   bank_name=COALESCE(EXCLUDED.bank_name, "${schema}".employees.bank_name),
                   employee_number=COALESCE(NULLIF($19, ''), "${schema}".employees.employee_number),
                   manager_id=COALESCE(EXCLUDED.manager_id, "${schema}".employees.manager_id),
+                  payment_method=CASE
+                    WHEN EXCLUDED.payment_method = 'bank_transfer'
+                     AND COALESCE("${schema}".employees.mobile_money_phone, '') = ''
+                    THEN 'bank_transfer' ELSE "${schema}".employees.payment_method END,
                   updated_at=now()
                 RETURNING id
               `, [
@@ -2996,7 +3024,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
                 get(row, 'numero_cnps') || null,
                 get(row, 'ville') || 'Abidjan',
                 // Temps de travail hebdo (base CI 40h) + catégorie conventionnelle
-                parseFloat(get(row, 'heures_hebdo')) || 40,
+                weeklyHours,
                 normalizeCategoryValue(get(row, 'categorie'), categoryGrid),
                 // RGPD — RIB chiffré AES-256 (même traitement que le NNI)
                 encryptIfPresent(get(row, 'iban') || undefined),
@@ -3004,6 +3032,9 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
                 // Matricule facultatif (colonne « matricule ») : vide → généré par la base.
                 get(row, 'matricule').slice(0, 50),
                 managerId,
+                // RIB fourni → payé par virement ; sinon le salarié n'entrerait
+                // jamais dans le fichier de virement (défaut : Mobile Money).
+                get(row, 'iban') ? 'bank_transfer' : 'mobile_money',
               ])
               const newId = (ins.rows[0] as { id?: string } | undefined)?.id
               if (newId) {
@@ -3012,7 +3043,15 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
                 else if (!managerOf.has(newId)) managerOf.set(newId, null)
               }
               inserted++
+              // Importé quand même (reprise de l'existant), mais signalé.
+              const minimum = await minimumWage()
+              if (!meetsMinimumWage(baseSalary, weeklyHours, minimum)) {
+                errors.push(`Ligne ${i + 2} : salaire de ${email} inférieur au SMIG (${baseSalary} pour un minimum de ${minimum} à temps plein) — importé, à régulariser.`)
+              }
             } catch (e) { errors.push(`Ligne ${i + 2} (${email}): ${(e as Error).message}`); skipped++ }
+          }
+          if (createdDepartments.length > 0) {
+            errors.push(`Services créés à partir du fichier : ${createdDepartments.join(', ')}. Vérifiez l'orthographe dans Paramètres → Départements.`)
           }
 
         } else if (type === 'departments') {
