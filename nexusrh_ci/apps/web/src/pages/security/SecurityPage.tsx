@@ -22,7 +22,7 @@ interface SiemConfig {
 }
 interface SecurityEventRow { id: string; action: string; category: string; userId: string | null; ip: string | null; at: string; forwarded: boolean }
 interface ChainVerdict {
-  checked: number; intact: boolean; purgeMarkers: number
+  checked: number; intact: boolean; purgeMarkers: number; concurrent?: number
   brokenAt: { seq: string; id: string; reason: string } | null
   lastHash: string | null
   /** false = tenant provisionné avant le chaînage : rien à contrôler encore. */
@@ -312,6 +312,7 @@ export default function SecurityPage() {
                   <>
                     <p className="flex items-center gap-2 font-medium"><CheckCircle2 className="h-4 w-4" /> {t('trail.intact', { count: verifyM.data.checked })}</p>
                     {verifyM.data.purgeMarkers > 0 && <p className="text-xs">{t('trail.purgeMarkers', { count: verifyM.data.purgeMarkers })}</p>}
+                    {(verifyM.data.concurrent ?? 0) > 0 && <p className="text-xs">{t('trail.concurrent', { count: verifyM.data.concurrent })}</p>}
                     {verifyM.data.lastHash && (
                       <p className="text-xs">
                         {t('trail.lastHash')} <span className="font-mono">{verifyM.data.lastHash.slice(0, 32)}…</span>

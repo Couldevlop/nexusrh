@@ -1,10 +1,10 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, formatDate } from '@/lib/api'
 import { useAuthStore } from '@/stores/authStore'
 import { Calendar, CheckCircle, Plus, XCircle } from 'lucide-react'
-import { useApprovalDecision, type WorkflowSummary } from '@/components/approvals/workflow'
+import { apiErrorMessage, useApprovalDecision, type WorkflowSummary } from '@/components/approvals/workflow'
 import { FeedbackBanner, RejectReasonModal, SlaBadge, WorkflowStep } from '@/components/approvals/WorkflowBadges'
 import AbsenceEntryModal from './AbsenceEntryModal'
 
@@ -15,6 +15,7 @@ interface Absence {
   half_day: boolean; reason: string | null
   status: string; validation_level: number
   created_at: string
+  created_by?: string | null
   /** Circuit N+1 … N+n → RH : étape courante, échéance, droit d'agir (calculés par l'API). */
   workflow?: WorkflowSummary
 }
@@ -35,10 +36,20 @@ export default function AbsencesPage() {
   const { t } = useTranslation('absences')
   const { t: ta } = useTranslation('approvals')
   const role = useAuthStore(s => s.user?.role ?? '')
+  const userId = useAuthStore(s => s.user?.sub)
+  const queryClient = useQueryClient()
   const [statusFilter, setStatusFilter] = useState<string>('submitted')
   const [rejectId, setRejectId] = useState<string | null>(null)
   const [showEntry, setShowEntry] = useState(false)
   const { approve, reject, feedback, setFeedback } = useApprovalDecision()
+  // Retrait d'une demande saisie par erreur : seule la personne qui l'a saisie.
+  const withdraw = useMutation({
+    mutationFn: (id: string) => api.patch(`/absences/${id}/cancel`),
+    onMutate: () => setFeedback(null),
+    onSuccess: () => setFeedback({ type: 'success', message: t('withdrawn') }),
+    onError: (err) => setFeedback({ type: 'error', message: apiErrorMessage(err, ta('errors.generic')) }),
+    onSettled: () => { void queryClient.invalidateQueries({ queryKey: ['absences'] }) },
+  })
 
   const { data, isLoading } = useQuery<{ data: Absence[] }>({
     queryKey: ['absences', statusFilter],
@@ -152,6 +163,15 @@ export default function AbsencesPage() {
                           </div>
                         ) : (
                           <span className="text-xs text-muted-foreground">{ta('waitingOther')}</span>
+                        )}
+                        {userId && abs.created_by === userId && (
+                          <button
+                            onClick={() => withdraw.mutate(abs.id)}
+                            disabled={withdraw.isPending}
+                            className="mt-1 block text-xs text-muted-foreground underline hover:text-foreground disabled:opacity-50"
+                          >
+                            {t('actions.withdraw')}
+                          </button>
                         )}
                       </td>
                     )}

@@ -271,8 +271,10 @@ describe('Export livre de paie annuel (consolidé tenant-wide, inspection CI)', 
     expect(lines[0]).toContain('Livre de paie 2024')
     expect(lines[0]).toContain('Groupe Syrse')
     expect(lines[1]).toContain('Mois;Nom;Prénom')            // en-tête colonnes
-    // 1 ligne de titre + 1 ligne d'en-tête + 1 ligne par bulletin (toutes filiales)
-    expect(lines).toHaveLength(2 + SLIP_ROWS.length)
+    // Titre + en-tête + 1 ligne par bulletin (toutes filiales) + 1 total par mois
+    const totals = lines.filter((l) => l.startsWith('TOTAL '))
+    expect(totals).toHaveLength(new Set(SLIP_ROWS.map((r) => r.month)).size)
+    expect(lines).toHaveLength(2 + SLIP_ROWS.length + totals.length)
     expect(res.body).toContain('Koné')
     expect(res.body).toContain('Brou')
   })

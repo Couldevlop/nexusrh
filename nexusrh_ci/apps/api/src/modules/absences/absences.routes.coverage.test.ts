@@ -446,6 +446,17 @@ describe('PATCH /absences/:id/cancel — annulation par l\'employé', () => {
     expect(queryMock.mock.calls.some((c) => String(c[0]).includes('UPDATE'))).toBe(false)
   })
 
+  it('la RH retire une demande qu\'elle a saisie par erreur pour un salarié (200), même sans fiche', async () => {
+    queryMock
+      .mockResolvedValueOnce({ rows: [] }) // compte RH sans fiche
+      .mockResolvedValueOnce({ rows: [{ employee_id: 'emp-autre', days: 2, absence_type_id: 'at-1', start_date: '2026-03-01', status: 'submitted', created_by: 'u-rh' }] })
+      .mockResolvedValueOnce({ rows: [{ id: 'abs-1', status: 'cancelled' }] })
+      .mockResolvedValue({ rows: [] })
+    const token = tokenFor(app, 'hr_manager', { sub: 'u-rh' })
+    const res = await app.inject({ method: 'PATCH', url: '/absences/abs-1/cancel', headers: { authorization: `Bearer ${token}` } })
+    expect(res.statusCode).toBe(200)
+  })
+
   it('absence déjà approuvée : annulation refusée → 409', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ employee_id: 'emp-1', days: 3, absence_type_id: 'at-1', start_date: '2026-03-01', status: 'approved' }] }) // SELECT absence

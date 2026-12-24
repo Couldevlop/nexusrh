@@ -106,6 +106,33 @@ export interface ChainVerdict {
   lastHash: string | null
   /** Entrées de purge rencontrées : elles expliquent les trous légitimes. */
   purgeMarkers: number
+  /**
+   * Écritures simultanées d'avant l'attribution du rang sous verrou : empreinte
+   * valide, mais chaînées à une entrée de rang supérieur. Comptées, jamais tues.
+   */
+  concurrent: number
+}
+
+/** Écart maximal entre deux écritures réputées simultanées. */
+const CONCURRENT_WINDOW_MS = 60_000
+/**
+ * Fin de la tolérance. Le rang attribué sous le verrou (12/2026) ne laisse plus
+ * d'écritures croisées : au-delà de cette date, un maillon latéral redevient une
+ * rupture. Sans borne, une entrée ajoutée à la main passerait pour l'une d'elles.
+ */
+const CONCURRENT_TOLERATED_UNTIL = Date.parse('2027-02-01T00:00:00Z')
+
+/**
+ * Écriture simultanée historique : l'entrée pointe sur une entrée PRÉSENTE, de
+ * rang supérieur, écrite au même moment. Le trigger actuel ne peut plus en
+ * produire (rang attribué sous le verrou) : un lien vers l'avant ne se rencontre
+ * donc que dans les pistes antérieures.
+ */
+function isConcurrentWrite(row: AuditRow, linked: AuditRow | undefined): boolean {
+  if (!linked || BigInt(linked.seq) <= BigInt(row.seq)) return false
+  if (new Date(row.created_at).getTime() >= CONCURRENT_TOLERATED_UNTIL) return false
+  const gap = Math.abs(new Date(linked.created_at).getTime() - new Date(row.created_at).getTime())
+  return gap <= CONCURRENT_WINDOW_MS && entryDigest(row, row.prev_hash) === row.entry_hash
 }
 
 /**
@@ -150,6 +177,8 @@ export async function verifyChain(
 
   let checked = 0
   let purgeMarkers = 0
+  let concurrent = 0
+  const byHash = new Map(res.rows.filter((r) => r.entry_hash).map((r) => [r.entry_hash, r]))
   let previous: AuditRow | null = null
   let brokenAt: ChainVerdict['brokenAt'] = null
   let lastHash: string | null = null
@@ -159,6 +188,12 @@ export async function verifyChain(
     if (!row.entry_hash) {
       // Entrée d'avant le chaînage : rien à vérifier, et ce n'est pas une
       // altération. On ne la prend pas comme maillon précédent.
+      continue
+    }
+    if (row.prev_hash && isConcurrentWrite(row, byHash.get(row.prev_hash))) {
+      // Maillon latéral : la chaîne principale continue sans lui.
+      concurrent++
+      checked++
       continue
     }
     const expectedPrev = previous?.entry_hash ?? null
@@ -172,7 +207,7 @@ export async function verifyChain(
     lastHash = row.entry_hash
   }
 
-  return { checked, intact: brokenAt === null, brokenAt, lastHash, purgeMarkers }
+  return { checked, intact: brokenAt === null, brokenAt, lastHash, purgeMarkers, concurrent }
 }
 
 /** Échappement CSV : guillemets doublés, champ cité dès qu'il peut casser la ligne. */

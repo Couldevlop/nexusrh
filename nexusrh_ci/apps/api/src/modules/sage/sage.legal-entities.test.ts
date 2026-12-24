@@ -131,6 +131,8 @@ describe('Colonne filiale présente / absente selon le tenant', () => {
     expect(res.body).toContain('Montant;Societe;NumeroEmployeur')
     expect(res.body).toContain('MAT00002;2026-09;PRIME;Prime;5000;Groupe Dakar;SN-998')
     expect(String(dataCall('FROM "tenant_groupe".variable_elements ve')?.[0])).toContain('COALESCE(pp.legal_entity_id, e.legal_entity_id)')
+    // Saisie depuis Paramètres : seule la description est renseignée, elle sert de libellé.
+    expect(String(dataCall('FROM "tenant_groupe".variable_elements ve')?.[0])).toContain('COALESCE(ve.label, ve.description) AS label')
   })
 
   it('lecture des filiales en échec → repli mono-entité (export non bloqué)', async () => {

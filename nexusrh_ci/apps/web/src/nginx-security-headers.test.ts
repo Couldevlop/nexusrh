@@ -91,3 +91,15 @@ describe('nginx.conf — en-têtes de sécurité et aperçu du bulletin', () => 
     for (const f of includes) expect(dockerfile).toContain(f)
   })
 })
+
+describe('ingress — Permissions-Policy', () => {
+  // La configuration globale du contrôleur interdit la caméra : l'ingress doit
+  // rétablir la règle de l'application, sinon la borne QR ne lit aucun badge.
+  it('rétablit la règle de security-headers.conf (caméra et position pour NexusRH seul)', () => {
+    const app = /add_header Permissions-Policy\s+"([^"]+)"/.exec(readFileSync(path.join(WEB_DIR, 'security-headers.conf'), 'utf8'))?.[1]
+    const chart = readFileSync(path.resolve(WEB_DIR, '../../k8s/charts/nexusrh/values.yaml'), 'utf8')
+    expect(app).toContain('camera=(self)')
+    expect(chart).toContain(`more_set_headers "Permissions-Policy: ${app}";`)
+    expect(chart).toMatch(/more_clear_headers [^;]*"Permissions-Policy"/)
+  })
+})

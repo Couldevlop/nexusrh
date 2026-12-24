@@ -23,6 +23,7 @@ import { streamMistralChat } from './ai-mistral-chat.js'
 // renommé pour ne pas être masqué par `const Anthropic = (await import(...))`.
 import type AnthropicTypes from '@anthropic-ai/sdk'
 import { auditTenant } from '../../utils/audit-log.js'
+import { meetsMinimumWage } from '../../services/minimum-wage.js'
 
 // OWASP A04 — bornes anti-token-burn sur les prompts Claude.
 // Plafonds calibrés pour conversations RH normales (>= 99e percentile) tout
@@ -839,7 +840,7 @@ donnée demandée n'y figure pas, dis qu'elle n'est pas accessible.`
           cnps:         { salarial: c.totalCnpsSal, patronal: c.totalCnpsPat },
           cmu:          { salarial: c.cmuSal, patronal: c.cmuPat },
           its:          { base: c.baseImposable, brut: c.itsBrut, credit: c.reductionImpot, parts: c.partsFiscales ?? 1, net: c.its },
-          net:          { payable: c.netPayable, smigCompliant: c.smigCompliant },
+          net:          { payable: c.netPayable, smigCompliant: meetsMinimumWage(comparison.baseSalary, weeklyHours, effectivePack.smigMensuel) },
           employerCost: c.employerCost,
           lines:        c.lines,
           /** Écarts (positifs = en hausse par rapport au premier scénario). */
@@ -914,7 +915,7 @@ donnée demandée n'y figure pas, dis qu'elle n'est pas accessible.`
         overtime: { lines: overtime.lines, total: overtime.total, hourlyRate: Math.round(baseSalary / ((weeklyHours * 52) / 12)) },
         /** Conformité des minima : légal, et conventionnel si saisi. */
         compliance: {
-          smig: r.smigCompliant,
+          smig: meetsMinimumWage(baseSalary, weeklyHours, effectivePack.smigMensuel),
           smigMinimum: effectivePack.smigMensuel,
           categoryMinimum: categoryMinimum === undefined ? null : baseSalary >= categoryMinimum,
         },
@@ -928,7 +929,7 @@ donnée demandée n'y figure pas, dis qu'elle n'est pas accessible.`
         cnps:        { salarial: r.totalCnpsSal, patronal: r.totalCnpsPat },
         its:         { base: r.baseImposable, brut: r.itsBrut, credit: r.reductionImpot, parts: r.partsFiscales ?? 1, net: r.its },
         cmu:         { salarial: r.cmuSal, patronal: r.cmuPat },
-        net:         { payable: r.netPayable, smigCompliant: r.smigCompliant },
+        net:         { payable: r.netPayable, smigCompliant: meetsMinimumWage(baseSalary, weeklyHours, effectivePack.smigMensuel) },
         employerCost: r.employerCost,
         // Le DÉTAIL vient du moteur, pour le pays retenu. L'écran recopiait les
         // plafonds (3 375 000 / 75 000) et les taux (6,3 / 7,7 / 5,75 %)

@@ -91,10 +91,22 @@ export function sageColumnsFor(kind: ExportKind, multiEntity: boolean): SageColu
   return multiEntity ? [...SAGE_COLUMNS[kind], ...SAGE_ENTITY_COLUMNS] : SAGE_COLUMNS[kind]
 }
 
+/**
+ * Date SQL → JJ/MM/AAAA. Le pilote PostgreSQL rend un objet Date à minuit heure
+ * LOCALE : on lit donc ses composantes locales (toISOString reculerait d'un jour).
+ */
+function formatDateCsv(d: Date): string {
+  if (Number.isNaN(d.getTime())) return ''
+  const two = (n: number): string => String(n).padStart(2, '0')
+  return `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()}`
+}
+
 /** Neutralise une injection de formule CSV (OWASP CSV/Formula Injection). */
 export function sanitizeCsvField(value: unknown): string {
   if (value === null || value === undefined) return ''
-  const s = scalarText(value)
+  const s = value instanceof Date ? formatDateCsv(value) : scalarText(value)
+  // Un montant négatif (retenue) n'est pas une formule : il doit rester un nombre.
+  if (/^-\d+(\.\d+)?$/.test(s)) return s
   if (s.length > 0 && '=+-@\t\r'.includes(s[0]!)) return `'${s}`
   return s
 }

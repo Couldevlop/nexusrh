@@ -225,6 +225,7 @@ describe('POST /mobile-money/campaigns/:reference/execute — branches', () => {
         id: UUID_A, employee_id: UUID_B, net_payable: '150000', month: '2024-12',
         first_name: 'K', last_name: 'J', mobile_money_provider: 'wave', mobile_money_phone: '+33612345678',
       }] })
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A }] }) // bulletin réservé
       .mockResolvedValueOnce({ rows: [] }) // INSERT mobile_money_payments
       .mockResolvedValueOnce({ rows: [] }) // UPDATE pay_slips
       .mockResolvedValueOnce({ rows: [] }) // audit_log
@@ -247,6 +248,7 @@ describe('POST /mobile-money/campaigns/:reference/execute — branches', () => {
         id: UUID_A, employee_id: UUID_B, net_payable: '150000', month: '2024-12',
         first_name: 'K', last_name: 'J', mobile_money_provider: 'mtn_momo', mobile_money_phone: '+22505111222',
       }] })
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A }] }) // bulletin réservé
       .mockResolvedValueOnce({ rows: [] }) // INSERT mobile_money_payments
       .mockResolvedValueOnce({ rows: [] }) // UPDATE pay_slips
       .mockResolvedValueOnce({ rows: [] }) // audit_log
@@ -260,6 +262,57 @@ describe('POST /mobile-money/campaigns/:reference/execute — branches', () => {
     const r = JSON.parse(res.body).results[0]
     expect(r.success).toBe(false)
     expect(r.error).toContain('non configuré')
+  })
+})
+
+describe('Anti-double paiement — réservation du bulletin', () => {
+  const slip = (payment_status: string) => ({
+    id: UUID_A, employee_id: UUID_B, net_payable: '150000', month: '2026-12', payment_status,
+    first_name: 'K', last_name: 'J', mobile_money_provider: 'wave', mobile_money_phone: '+2250712345678',
+  })
+  const execute = () => app.inject({
+    method: 'POST', url: '/mobile-money/campaigns/CAMP_OK/execute',
+    headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` }, payload: { paySlipIds: [UUID_A] },
+  })
+  beforeEach(() => { initiateTransferMock.mockClear() })
+
+  it('un bulletin neuf (pending = à payer) est réservé puis payé', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [slip('pending')] }).mockResolvedValueOnce({ rows: [{ id: UUID_A }] })
+      .mockResolvedValue({ rows: [] })
+    const res = await execute()
+    expect(JSON.parse(res.body).summary).toMatchObject({ succeeded: 1, totalPaid: 150000 })
+    const [sql] = queryMock.mock.calls[1] as [string]
+    expect(sql).toContain("SET payment_status = 'processing'")
+    expect(sql).toContain('mobile_money_payments')
+  })
+
+  it('bulletin pris par une requête simultanée : aucun second virement', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [slip('pending')] }).mockResolvedValue({ rows: [] })
+    const res = await execute()
+    expect(JSON.parse(res.body).results[0].error).toBe('Virement déjà en cours')
+    expect(initiateTransferMock).not.toHaveBeenCalled()
+  })
+
+  it('virement asynchrone : le bulletin reste « en cours » jusqu’à la confirmation', async () => {
+    initiateTransferMock.mockResolvedValueOnce({ success: true, status: 'pending', transactionId: 'T1' })
+    queryMock.mockResolvedValueOnce({ rows: [slip('failed')] }).mockResolvedValueOnce({ rows: [{ id: UUID_A }] })
+      .mockResolvedValue({ rows: [] })
+    await execute()
+    const update = (queryMock.mock.calls as Array<[string, unknown[]]>).find(([q]) => q.includes('payment_status = $1'))
+    expect(update?.[1][0]).toBe('processing')
+  })
+
+  it('relance refusée (409) si le salarié a été payé entre-temps', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{
+      id: UUID_A, employee_id: UUID_B, pay_slip_id: UUID_A, provider: 'wave', phone_number: '+2250712345678',
+      amount: '150000', reference: 'R', status: 'failed', first_name: 'K', last_name: 'J',
+    }] }).mockResolvedValue({ rows: [] })
+    const res = await app.inject({
+      method: 'PATCH', url: `/mobile-money/payments/${UUID_A}/retry`,
+      headers: { authorization: `Bearer ${tokenFor(app, 'hr_manager')}` },
+    })
+    expect(res.statusCode).toBe(409)
+    expect(initiateTransferMock).not.toHaveBeenCalled()
   })
 })
 
@@ -388,6 +441,7 @@ describe('PATCH /mobile-money/payments/:id/retry — branches', () => {
         provider: 'wave', phone_number: '+2250712345678', amount: '150000', reference: 'R',
         status: 'failed', first_name: 'K', last_name: 'J',
       }] })
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A }] }) // bulletin réservé
       .mockResolvedValueOnce({ rows: [] }) // UPDATE mobile_money_payments
       .mockResolvedValueOnce({ rows: [] }) // UPDATE pay_slips (succès)
       .mockResolvedValueOnce({ rows: [] }) // audit_log
@@ -398,9 +452,9 @@ describe('PATCH /mobile-money/payments/:id/retry — branches', () => {
     })
     expect(res.statusCode).toBe(200)
     expect(JSON.parse(res.body).success).toBe(true)
-    // 2 UPDATE émis : mobile_money_payments + pay_slips
+    // 3 UPDATE émis : réservation, mobile_money_payments, pay_slips
     const updates = queryMock.mock.calls.filter(c => String(c[0]).includes('UPDATE'))
-    expect(updates.length).toBe(2)
+    expect(updates.length).toBe(3)
     spy.mockRestore()
   })
 })
@@ -436,6 +490,7 @@ describe('POST /mobile-money/webhooks/:provider — branches restantes', () => {
     queryMock
       .mockResolvedValueOnce({ rows: [{ schema_name: TENANT, status: 'active' }] }) // tenant
       .mockResolvedValueOnce({ rows: [{ id: UUID_A, pay_slip_id: UUID_B, status: 'pending', external_ref: null }] }) // payment
+      .mockResolvedValueOnce({ rows: [{ id: UUID_A }] }) // bulletin réservé
       .mockResolvedValueOnce({ rows: [] }) // UPDATE mobile_money_payments
       .mockResolvedValueOnce({ rows: [] }) // UPDATE pay_slips → failed (MM-007)
       .mockResolvedValueOnce({ rows: [] }) // audit_log

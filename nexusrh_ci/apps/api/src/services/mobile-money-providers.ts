@@ -173,8 +173,15 @@ function txnId(prefix = 'TXN'): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8).toUpperCase()}`
 }
 
-/** Simulation (aucun identifiant configuré) — garde la démo fonctionnelle. */
-function simulate(): TransferResult {
+/**
+ * Aucun identifiant configuré. Hors production et dans les espaces de démo
+ * déclarés : simulation. Pour un vrai client : ÉCHEC — un salaire ne doit jamais
+ * apparaître « Payé » alors qu'aucun argent n'est parti.
+ */
+function simulate(schema: string): TransferResult {
+  if (config.env === 'production' && !config.mobileMoney.simulationSchemas.includes(schema)) {
+    return { success: false, status: 'failed', error: 'Aucun opérateur Mobile Money configuré (Paramètres → Mobile Money). Aucun virement émis.' }
+  }
   const ok = Math.random() > 0.05
   return ok
     ? { success: true, status: 'completed', transactionId: txnId('SIM') }
@@ -325,7 +332,7 @@ export async function initiateTransfer(schema: string, rawProvider: string, p: {
   const provider = normalizeMmProvider(rawProvider)
   if (!provider) return { success: false, status: 'failed', error: `Provider inconnu : ${rawProvider}` }
   const creds = await resolveMmCreds(schema, provider)
-  if (creds.source === 'none' || !creds.apiKey) return simulate()
+  if (creds.source === 'none' || !creds.apiKey) return simulate(schema)
   try {
     if (provider === 'wave') return await transferWave(creds, args)
     if (provider === 'mtn_momo') return await transferMtn(creds, args)

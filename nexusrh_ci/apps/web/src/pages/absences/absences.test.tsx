@@ -23,7 +23,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string) => k }),
 }))
 vi.mock('@/stores/authStore', () => ({
-  useAuthStore: (sel: (s: { user: { role: string } }) => unknown) => sel({ user: { role: 'hr_manager' } }),
+  useAuthStore: (sel: (s: { user: { role: string; sub: string } }) => unknown) => sel({ user: { role: 'hr_manager', sub: 'u-rh' } }),
 }))
 
 import AbsencesPage from './AbsencesPage'
@@ -72,6 +72,24 @@ beforeEach(() => {
   patchMock.mockReset()
 })
 afterEach(() => cleanup())
+
+describe('AbsencesPage — retrait d’une demande saisie par erreur', () => {
+  it('seule la personne qui a saisi la demande peut la retirer', async () => {
+    getMock.mockImplementation((url: string) => url.startsWith('/absences?status=')
+      ? Promise.resolve({ data: { data: [
+        { ...row('a1', 'Saisie', false), created_by: 'u-rh' },
+        { ...row('a2', 'Autre', false), created_by: 'u-autre' },
+      ] } })
+      : defaultGetImpl(url))
+    patchMock.mockResolvedValue({ data: {} })
+    renderPage()
+    const buttons = await screen.findAllByText('actions.withdraw')
+    expect(buttons).toHaveLength(1)
+    fireEvent.click(buttons[0]!)
+    await waitFor(() => expect(patchMock).toHaveBeenCalledWith('/absences/a1/cancel'))
+    expect(await screen.findByText('withdrawn')).toBeTruthy()
+  })
+})
 
 describe('AbsencesPage — circuit de validation', () => {
   it('n’affiche les actions que pour les demandes à l’étape de l’utilisateur', async () => {

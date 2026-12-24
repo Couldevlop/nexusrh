@@ -11,6 +11,9 @@ function apiErrorMessage(err: unknown, fallback: string): string {
   return fallback
 }
 
+/** Heures d'Abidjan (UTC), comme sur la borne : jamais le fuseau du navigateur. */
+const ATTENDANCE_TZ = 'UTC'
+
 interface PunchRow {
   id: string; employee_id: string; raw_employee_ref: string | null; device_id: string | null
   punched_at: string; direction: string; source: string; created_at: string
@@ -78,8 +81,8 @@ export default function MesPointages() {
                           </span>
                         </td>
                         <td className="px-3 py-2 text-muted-foreground">{d.late_minutes}</td>
-                        <td className="px-3 py-2 text-xs text-muted-foreground">{d.first_in ? new Date(d.first_in).toLocaleTimeString() : '—'}</td>
-                        <td className="px-3 py-2 text-xs text-muted-foreground">{d.last_out ? new Date(d.last_out).toLocaleTimeString() : '—'}</td>
+                        <td className="px-3 py-2 text-xs text-muted-foreground">{d.first_in ? new Date(d.first_in).toLocaleTimeString(undefined, { timeZone: ATTENDANCE_TZ }) : '—'}</td>
+                        <td className="px-3 py-2 text-xs text-muted-foreground">{d.last_out ? new Date(d.last_out).toLocaleTimeString(undefined, { timeZone: ATTENDANCE_TZ }) : '—'}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -102,7 +105,7 @@ export default function MesPointages() {
                   <tbody>
                     {meQ.data.punches.map((p) => (
                       <tr key={p.id} className="border-b border-border/60 last:border-0">
-                        <td className="px-3 py-2 text-muted-foreground">{new Date(p.punched_at).toLocaleString()}</td>
+                        <td className="px-3 py-2 text-muted-foreground">{new Date(p.punched_at).toLocaleString(undefined, { timeZone: ATTENDANCE_TZ })}</td>
                         <td className="px-3 py-2">{t(`directions.${p.direction}`, { defaultValue: p.direction })}</td>
                       </tr>
                     ))}

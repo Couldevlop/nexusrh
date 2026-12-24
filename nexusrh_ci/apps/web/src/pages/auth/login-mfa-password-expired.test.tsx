@@ -85,6 +85,28 @@ describe('LoginPage — MFA validée mais mot de passe expiré', () => {
     expect(useAuthStore.getState().token).toBeFalsy()
   })
 
+  it('mot de passe provisoire → motif « première connexion », puis reconnexion demandée', async () => {
+    postMock
+      .mockResolvedValueOnce({ status: 200, data: {
+        token: 'restricted.jwt', user: USER, tenantConfig: null,
+        must_change_password: true, passwordExpired: false, redirectTo: '/change-password',
+      } })
+      .mockResolvedValueOnce({ status: 200, data: { success: true } })
+    render(<LoginPage />)
+    fireEvent.change(screen.getByPlaceholderText('login.emailPlaceholder'), { target: { value: 'rh@sotra.ci' } })
+    fireEvent.change(screen.getByPlaceholderText('login.passwordPlaceholder'), { target: { value: 'Provisoire123!' } })
+    fireEvent.click(screen.getByText('login.submit'))
+    await waitFor(() => expect(screen.getByText('change.reasonFirst')).toBeTruthy())
+
+    fireEvent.change(screen.getByPlaceholderText('change.newPasswordPlaceholder'), { target: { value: 'Nouveau-Secret-2026!' } })
+    fireEvent.change(screen.getByPlaceholderText('change.confirmPlaceholder'), { target: { value: 'Nouveau-Secret-2026!' } })
+    fireEvent.click(screen.getByText('change.submit'))
+    await waitFor(() => expect(screen.getByText('change.successFirst')).toBeTruthy())
+    // Le token restreint n'ouvre jamais de session.
+    expect(navigateMock).not.toHaveBeenCalled()
+    expect(useAuthStore.getState().token).toBeFalsy()
+  })
+
   it('mot de passe valide → connexion normale (aucune régression)', async () => {
     postMock
       .mockResolvedValueOnce({ status: 202, data: { mfaRequired: true, challenge: 'chal.jwt.x' } })

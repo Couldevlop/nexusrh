@@ -397,14 +397,31 @@ const absencesRoutes: FastifyPluginAsync = async (fastify) => {
         for (let i = 0; i < validationLevel; i++) trail.push({ ...trailEntry(i, steps[i]!, creator, false), onCreation: true })
       }
 
+      // Une même journée ne se pose pas deux fois : la paie la compterait double.
+      // Deux demi-journées le même jour restent possibles. La RH peut enregistrer
+      // un AUTRE type sur la période (arrêt maladie pendant un congé).
       const res = await rawPool.query(
         `INSERT INTO "${schema}".absences
            (employee_id, absence_type_id, start_date, end_date, days, half_day, reason,
             status, created_by, validation_level, approval_trail)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'submitted',$8,$9,$10::jsonb) RETURNING *`,
+         SELECT $1::uuid,$2::uuid,$3::date,$4::date,$5::numeric,$6::boolean,$7::text,'submitted',$8::uuid,$9::int,$10::jsonb
+          WHERE NOT EXISTS (
+            SELECT 1 FROM "${schema}".absences a
+             WHERE a.employee_id = $1::uuid
+               AND a.status IN ('pending', 'submitted', 'approved')
+               AND a.start_date <= $4::date AND a.end_date >= $3::date
+               AND NOT (COALESCE(a.half_day, false) AND $6::boolean)
+               AND (a.absence_type_id = $2::uuid OR NOT $11::boolean))
+         RETURNING *`,
         [employeeId, body.absenceTypeId, body.startDate, body.endDate, days, body.halfDay ?? false, body.reason ?? null,
-         request.user.sub, validationLevel, JSON.stringify(trail)]
+         request.user.sub, validationLevel, JSON.stringify(trail), isHrRole]
       )
+      if (!res.rows[0]) {
+        return reply.status(409).send({
+          error: 'Une absence est déjà enregistrée sur tout ou partie de cette période.',
+          code: 'ABSENCE_OVERLAP',
+        })
+      }
 
       // Incrémenter pending dans absence_balances
       const year = start.getFullYear()
@@ -669,21 +686,25 @@ const absencesRoutes: FastifyPluginAsync = async (fastify) => {
         )
         employeeId = r.rows[0]?.id ?? null
       }
-      if (!employeeId) {
-        return reply.status(422).send({ error: 'Aucun dossier employé associé à ce compte. Contactez votre RH.' })
-      }
 
-      const cur = await rawPool.query<{ employee_id: string; days: number; absence_type_id: string; start_date: string; status: string }>(
-        `SELECT employee_id, days, absence_type_id, start_date, status
+      const cur = await rawPool.query<{ employee_id: string; days: number; absence_type_id: string; start_date: string; status: string; created_by?: string | null }>(
+        `SELECT employee_id, days, absence_type_id, start_date, status, created_by
          FROM "${schema}".absences WHERE id = $1`, [id]
       )
       const absence = cur.rows[0]
+      // La personne qui a saisi la demande pour un collaborateur peut la retirer
+      // (erreur de saisie) : sans cela, la période resterait occupée.
+      const isCreator = Boolean(absence?.created_by) && absence?.created_by === request.user.sub
+      if (!employeeId && !isCreator) {
+        return reply.status(422).send({ error: 'Aucun dossier employé associé à ce compte. Contactez votre RH.' })
+      }
       if (!absence) return reply.status(404).send({ error: 'Absence introuvable' })
 
-      // OWASP A01 (IDOR) — un employé ne peut annuler QUE sa propre demande.
+      // OWASP A01 (IDOR) — hors demande saisie par soi, un employé ne peut
+      // annuler QUE la sienne.
       // On répond 404 (et non 403) pour ne pas divulguer l'existence d'une
       // absence appartenant à un autre employé.
-      if (absence.employee_id !== employeeId) {
+      if (absence.employee_id !== employeeId && !isCreator) {
         return reply.status(404).send({ error: 'Absence introuvable' })
       }
 

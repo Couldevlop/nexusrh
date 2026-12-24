@@ -498,7 +498,8 @@ const contractsRoutes: FastifyPluginAsync = async (fastify) => {
           `SELECT employee_id, type, status FROM "${schema}".contracts WHERE id = $1`,
           [id],
         )
-        const ownerId = snapshot.rows[0]?.employee_id
+        if (!snapshot.rows[0]) return reply.status(404).send({ error: 'Contrat introuvable' })
+        const ownerId = snapshot.rows[0].employee_id
         if (ownerId && isSelfAction(request, ownerId)) return reply.status(403).send({ error: SELF_ACTION_ERROR })
         await pool.query(
           `DELETE FROM "${schema}".contracts WHERE id = $1`, [id]

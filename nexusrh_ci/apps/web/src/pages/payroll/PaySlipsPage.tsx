@@ -33,6 +33,7 @@ export default function PaySlipsPage() {
   const payStatusColor: Record<string, string> = {
     paid: 'bg-green-100 text-green-700',
     pending: 'bg-yellow-100 text-yellow-700',
+    processing: 'bg-blue-100 text-blue-700',
     failed: 'bg-red-100 text-red-700',
   }
 
@@ -97,7 +98,7 @@ export default function PaySlipsPage() {
                     </td>
                     <td className="p-4">
                       <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${payStatusColor[slip.payment_status] ?? 'bg-muted text-muted-foreground'}`}>
-                        {slip.payment_status === 'paid' ? t('payslips.payStatus.paid') : slip.payment_status === 'pending' ? t('payslips.payStatus.pending') : slip.payment_status}
+                        {payStatusColor[slip.payment_status] ? t(`payslips.payStatus.${slip.payment_status}`) : slip.payment_status}
                       </span>
                       <p className="text-xs text-muted-foreground mt-0.5">{paymentMethodLabel(slip.payment_method)}</p>
                     </td>

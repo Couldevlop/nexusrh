@@ -31,4 +31,13 @@ describe('computeDay', () => {
     const d = computeDay({ workDate: '2026-07-11', punches: [], schedule: sched, isHoliday: false, approvedLeaveId: null })
     expect(d.status).toBe('off')
   })
+  it('une seule entrée → aucune sortie affichée', () => {
+    const d = computeDay({ workDate: '2026-07-08', punches: [p('2026-07-08T08:05:00Z')], schedule: sched, isHoliday: false, approvedLeaveId: null })
+    expect(d.firstIn).toEqual(new Date('2026-07-08T08:05:00Z')); expect(d.lastOut).toBeNull()
+  })
+  it('sortie explicite ; badgeuse sans sens → dernier passage', () => {
+    const day = (dir: string) => computeDay({ workDate: '2026-07-08', punches: [p('2026-07-08T08:05:00Z'), p('2026-07-08T17:02:00Z', dir)], schedule: sched, isHoliday: false, approvedLeaveId: null })
+    expect(day('out').lastOut).toEqual(new Date('2026-07-08T17:02:00Z'))
+    expect(day('in').lastOut).toEqual(new Date('2026-07-08T17:02:00Z'))
+  })
 })

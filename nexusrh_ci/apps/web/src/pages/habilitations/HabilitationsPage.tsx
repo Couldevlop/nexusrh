@@ -111,7 +111,8 @@ export default function HabilitationsPage() {
   const user = useAuthStore((s) => s.user)
   const me = user?.sub ?? ''
   const role = user?.role ?? ''
-  const [tab, setTab] = useState<Tab>('structure')
+  // Seul l'admin peut lire la structure : les autres ouvrent sur leurs fiches.
+  const [tab, setTab] = useState<Tab>(role === 'admin' ? 'structure' : 'fiches')
   const [previewUser, setPreviewUser] = useState<{ id: string; label: string } | null>(null)
 
   const structureQ = useQuery({
@@ -341,7 +342,7 @@ export default function HabilitationsPage() {
 
   const tabs: Tab[] = role === 'admin'
     ? ['structure', 'fiches', 'delegations', 'audit']
-    : ['structure', 'fiches', 'delegations']
+    : ['fiches', 'delegations']
 
   return (
     <div className="p-6 space-y-6">

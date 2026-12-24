@@ -1,4 +1,17 @@
 {
+  "roles": {
+    "admin": "Administrator",
+    "hr_manager": "HR manager",
+    "hr_officer": "HR officer",
+    "manager": "Manager",
+    "employee": "Employee",
+    "readonly": "Read-only",
+    "dg": "Managing director",
+    "raf_site": "Site finance manager",
+    "super_admin": "Super administrator",
+    "agency_owner": "Agency owner",
+    "agency_member": "Agency member"
+  },
   "groups": {
     "collaborators": "People",
     "payroll": "Payroll & filings",

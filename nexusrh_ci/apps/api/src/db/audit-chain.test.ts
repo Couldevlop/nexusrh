@@ -34,6 +34,15 @@ describe('Colonnes et index', () => {
     expect(joined).toContain('ORDER BY seq DESC')
   })
 
+  it('attribue le rang SOUS le verrou, sinon deux écritures simultanées croisent leurs maillons', () => {
+    const trigger = sql.find(s => s.includes('RETURNS trigger') && s.includes('NEW.entry_hash'))!
+    const verrou = trigger.indexOf('pg_advisory_xact_lock')
+    const rang = trigger.indexOf('NEW.seq := nextval')
+    expect(verrou).toBeGreaterThan(-1)
+    expect(rang).toBeGreaterThan(verrou)
+    expect(rang).toBeLessThan(trigger.indexOf('SELECT entry_hash INTO v_prev'))
+  })
+
   it('est rejouable sur un tenant déjà migré', () => {
     for (const s of all) {
       expect(/IF NOT EXISTS|CREATE OR REPLACE|DROP TRIGGER IF EXISTS|CREATE TRIGGER/.test(s), s.slice(0, 60)).toBe(true)

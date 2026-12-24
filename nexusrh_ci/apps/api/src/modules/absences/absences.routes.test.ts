@@ -92,6 +92,33 @@ function routeSql(routes: Array<[string, unknown[]]>) {
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────────
+describe('POST /absences — une période déjà posée ne se pose pas deux fois', () => {
+  const EMP = '22222222-2222-4222-8222-222222222222'
+  const send = (role: string) => app.inject({
+    method: 'POST', url: '/absences',
+    headers: { authorization: `Bearer ${tokenFor(app, role, { employeeId: EMP })}` },
+    payload: { absenceTypeId: '11111111-1111-1111-1111-111111111111', startDate: '2027-03-01', endDate: '2027-03-02' },
+  })
+  const insert = () => queryMock.mock.calls.find((c) => String(c[0]).includes('.absences\n') && String(c[0]).includes('INSERT INTO'))
+
+  it('l’insertion n’aboutit pas (période occupée) → 409, solde et audit intacts', async () => {
+    const res = await send('hr_manager')
+    expect(res.statusCode).toBe(409)
+    expect(JSON.parse(res.body).code).toBe('ABSENCE_OVERLAP')
+    const sent = queryMock.mock.calls.map((c) => String(c[0]))
+    expect(sent.some((s) => s.includes('SET pending = pending +') || s.includes('audit_log'))).toBe(false)
+  })
+
+  it('le contrôle vit dans l’INSERT ; seule la RH peut poser un autre type sur la période', async () => {
+    await send('hr_manager')
+    expect(String(insert()?.[0])).toContain('WHERE NOT EXISTS')
+    expect((insert()?.[1] as unknown[]).at(-1)).toBe(true)
+    queryMock.mockClear()
+    await send('employee')
+    expect((insert()?.[1] as unknown[]).at(-1)).toBe(false)
+  })
+})
+
 describe('POST /absences — validation Zod (OWASP A03)', () => {
   it('refuse un body sans absenceTypeId (400)', async () => {
     const token = tokenFor(app, 'employee', { employeeId: 'emp-1' })

@@ -273,5 +273,8 @@ describe('GET /payroll/livre-de-paie/:year/export — anti-injection CSV (OWASP 
     expect(res.statusCode).toBe(200)
     const csv = res.body.replace(/^\uFEFF/, '')
     expect(csv).toContain('Yao;Jean;C1;N1;Comptable;RH;cdi')
+    expect(csv).toContain('Virement bancaire')
+    // Total du mois sous ses bulletins, comme annoncé à l'écran.
+    expect(csv.split('\n').at(-1)).toMatch(/^TOTAL 2026-01;1 bulletin\(s\);;;;;;;100000;100000;/)
   })
 })

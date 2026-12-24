@@ -1012,7 +1012,7 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
         const tempPassword = `CI_${randomBytes(6).toString('base64url').toUpperCase()}!`
         const passwordHash = await bcrypt.hash(tempPassword, 12)
         await pool.query(
-          `UPDATE "${schemaName}".users SET password_hash = $1, is_active = true, updated_at = now() WHERE id = $2`,
+          `UPDATE "${schemaName}".users SET password_hash = $1, is_active = true, last_login_at = NULL, updated_at = now() WHERE id = $2`,
           [passwordHash, admin.id]
         )
 

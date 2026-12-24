@@ -1,9 +1,11 @@
 import { useRef } from 'react'
+import { Navigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useQuery } from '@tanstack/react-query'
 import { api, formatFCFA, formatMonth } from '@/lib/api'
 import { useAuthStore } from '@/stores/authStore'
 import ManagerDashboard from './ManagerDashboard'
+import { computedPeriods, type PayPeriod } from './payroll-periods'
 import ApprovalsWidget from '@/components/approvals/ApprovalsWidget'
 import {
   Users, CreditCard, FileText, AlertCircle, TrendingUp,
@@ -18,18 +20,9 @@ import {
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
-interface PayPeriod {
-  month: string
-  total_gross: string
-  total_net: string
-  total_cnps: string
-  total_its?: string
-  employee_count?: number
-}
-
 interface Employee {
   id: string
-  department?: string
+  department_name?: string | null
   is_active: boolean
   gross_salary?: string
 }
@@ -75,33 +68,43 @@ export default function DashboardPage() {
   // n'appelle aucun endpoint réservé RH/paie (évite les 403 sur /payroll/*).
   const isManager = user?.role === 'manager'
 
-  const { data: periodsData } = useQuery<{ data: PayPeriod[] }>({
-    queryKey: ['payroll-periods'],
-    // Le manager n'a pas accès à /payroll/periods (403) : on neutralise l'appel
-    // pour cette query et on protège le reste avec un .catch() de robustesse.
-    enabled: !isManager,
-    queryFn: () => api.get('/payroll/periods').then(r => r.data).catch(() => ({ data: [] })),
-  })
+  // Un RAF de site travaille sur la paie de SA filiale : ce tableau de bord lit
+  // des données du groupe qui lui sont refusées, il y verrait des zéros partout.
+  const isSiteRaf = user?.role === 'raf_site' && tenantConfig?.hasSubsidiaries === true
+  const enabled = !isManager && !isSiteRaf
 
-  const { data: empsData } = useQuery<{ data: Employee[] }>({
+  // Aucun `.catch` qui rendrait une liste vide : une lecture en échec doit se
+  // voir (« — » et bandeau), jamais s'afficher comme un zéro.
+  const periodsQ = useQuery<{ data: PayPeriod[] }>({
+    queryKey: ['payroll-periods'],
+    enabled,
+    queryFn: () => api.get('/payroll/periods').then(r => r.data),
+  })
+  const periodsData = periodsQ.data
+
+  const employeesQ = useQuery<{ data: Employee[] }>({
     queryKey: ['employees-active'],
+    enabled,
     queryFn: () => api.get('/employees?isActive=true&limit=500').then(r => r.data),
   })
 
-  const { data: absData } = useQuery<{ data: AbsenceToday[] }>({
+  const absencesQ = useQuery<{ data: AbsenceToday[] }>({
     queryKey: ['absences-today'],
-    queryFn: () => api.get('/absences?status=approved&today=true').then(r => r.data).catch(() => ({ data: [] })),
+    enabled,
+    queryFn: () => api.get('/absences?status=approved&today=true').then(r => r.data),
   })
 
   // REP-007 — Insights IA (max 3 alertes calculées sur données réelles)
   const { data: insightsData } = useQuery<{ data: Insight[] }>({
     queryKey: ['reporting-insights'],
+    enabled,
     queryFn: () => api.get('/reporting/insights').then(r => r.data).catch(() => ({ data: [] })),
   })
 
-  const periods  = periodsData?.data ?? []
-  const employees = empsData?.data ?? []
-  const absToday  = absData?.data ?? []
+  const loadFailed = periodsQ.isError || employeesQ.isError || absencesQ.isError
+  const periods  = computedPeriods(periodsData?.data ?? [])
+  const employees = employeesQ.data?.data ?? []
+  const absToday  = absencesQ.data?.data ?? []
   const insights  = insightsData?.data ?? []
 
   const last    = periods[0]
@@ -113,9 +116,10 @@ export default function DashboardPage() {
   // Répartition par département
   const deptMap: Record<string, number> = {}
   employees.forEach(e => {
-    const d = e.department ?? 'Autre'
+    const d = e.department_name ?? t('charts.noDepartment')
     deptMap[d] = (deptMap[d] ?? 0) + 1
   })
+  const deptCount = Object.keys(deptMap).filter(d => d !== t('charts.noDepartment')).length
   const deptData = Object.entries(deptMap)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 6)
@@ -175,6 +179,9 @@ export default function DashboardPage() {
 
   // Tableau de bord dédié au manager (équipe + demandes à valider).
   if (isManager) return <ManagerDashboard />
+  if (isSiteRaf) return <Navigate to="/raf/periods" replace />
+
+  const lastMonth = last ? formatMonth(last.month) : undefined
 
   return (
     <>
@@ -210,44 +217,52 @@ export default function DashboardPage() {
           </div>
         </div>
 
+        {loadFailed && (
+          <div role="alert" className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            {t('loadFailed')}
+          </div>
+        )}
+
         {/* ── KPI Cards ────────────────────────────────────────── */}
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           <KpiCard
             label={t('kpi.headcount')}
             value={employees.length > 0 ? String(employees.length) : '—'}
             icon={Users} color="blue"
-            sub={t('kpi.headcountSub', { count: deptData.length })}
+            sub={t('kpi.headcountSub', { count: deptCount })}
           />
           <KpiCard
             label={t('kpi.payroll')}
             value={grossLast > 0 ? formatFCFA(grossLast) : '—'}
             icon={CreditCard} color="orange"
             trend={trend}
-            sub={last ? formatMonth(last.month) : undefined}
+            sub={lastMonth}
           />
           <KpiCard
             label={t('kpi.cnps')}
-            value={formatFCFA(parseInt(last?.total_cnps ?? '0'))}
+            value={last ? formatFCFA(parseInt(last.total_cnps ?? '0')) : '—'}
             icon={ShieldCheck} color="emerald"
-            sub={t('kpi.cnpsSub')}
+            sub={lastMonth}
           />
           <KpiCard
             label={t('kpi.absencesToday')}
-            value={String(absToday.length)}
+            value={absencesQ.data ? String(absToday.length) : '—'}
             icon={Calendar} color="red"
-            sub={absToday.length > 0 ? t('kpi.absencesTodaySub', { count: absToday.length }) : t('kpi.absencesTodayNone')}
+            sub={!absencesQ.data ? undefined
+              : absToday.length > 0 ? t('kpi.absencesTodaySub', { count: absToday.length }) : t('kpi.absencesTodayNone')}
           />
           <KpiCard
             label={t('kpi.its')}
-            value={formatFCFA(parseInt(last?.total_its ?? '0'))}
+            value={last ? formatFCFA(parseInt(last.total_its ?? '0')) : '—'}
             icon={FileText} color="violet"
-            sub={t('kpi.itsSub')}
+            sub={lastMonth}
           />
           <KpiCard
             label={t('kpi.netTotal')}
-            value={formatFCFA(parseInt(last?.total_net ?? '0'))}
+            value={last ? formatFCFA(parseInt(last.total_net ?? '0')) : '—'}
             icon={Activity} color="teal"
-            sub={t('kpi.netTotalSub')}
+            sub={lastMonth}
           />
           <KpiCard
             label={t('kpi.payslipsGenerated')}

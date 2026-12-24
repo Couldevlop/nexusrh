@@ -507,20 +507,16 @@ describe('GET /contracts/my-contract — self-service', () => {
 
 // ── DELETE /contracts/:id ───────────────────────────────────────────────────────
 describe('DELETE /contracts/:id — branches restantes', () => {
-  it('supprime même si le snapshot est vide (changes null) (200)', async () => {
-    queryMock
-      .mockResolvedValueOnce({ rows: [] }) // SELECT snapshot : aucune ligne
-      .mockResolvedValueOnce({ rows: [] }) // DELETE
-      .mockResolvedValue({ rows: [] })     // audit best-effort
+  it('contrat inexistant → 404, sans suppression ni trace « supprimé »', async () => {
+    queryMock.mockResolvedValue({ rows: [] })
     const token = tokenFor(app, 'admin')
     const res = await app.inject({
       method: 'DELETE', url: '/contracts/aaaaaaaa-0000-4000-8000-000000000002',
       headers: { authorization: `Bearer ${token}` },
     })
-    expect(res.statusCode).toBe(200)
-    const auditCall = queryMock.mock.calls.find((c) => String(c[0]).includes('audit_log'))
-    const changes = JSON.parse(auditCall?.[1]?.[4] as string)
-    expect(changes.employeeId).toBeNull()
+    expect(res.statusCode).toBe(404)
+    const sent = queryMock.mock.calls.map((c) => String(c[0]))
+    expect(sent.some((s) => s.includes('DELETE FROM') || s.includes('audit_log'))).toBe(false)
   })
 
   it('renvoie 500 si la base échoue', async () => {

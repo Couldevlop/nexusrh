@@ -308,7 +308,7 @@ const securityRoutes: FastifyPluginAsync = async (fastify) => {
         // entrée n'est chaînée. Ce n'est pas une panne, et surtout pas une
         // altération : le dire tel quel.
         if (isMissingSchemaObject(err)) {
-          return reply.send({ data: { checked: 0, intact: true, brokenAt: null, lastHash: null, purgeMarkers: 0, chained: false } })
+          return reply.send({ data: { checked: 0, intact: true, brokenAt: null, lastHash: null, purgeMarkers: 0, concurrent: 0, chained: false } })
         }
         throw err
       }

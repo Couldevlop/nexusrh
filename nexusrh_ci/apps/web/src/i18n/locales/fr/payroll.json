@@ -43,7 +43,7 @@
     "intro": "Export CSV format Inspection du Travail CI — récapitulatif annuel de tous les bulletins.",
     "yearLabel": "Année",
     "exportCsv": "Exporter CSV",
-    "feature1": "• 20 colonnes règlementaires",
+    "feature1": "• 21 colonnes règlementaires",
     "feature2": "• Totaux mensuels inclus",
     "feature3": "• En-tête employeur (CNPS, RCCM)",
     "feature4": "• Encodage UTF-8"
@@ -188,7 +188,9 @@
     "colPayment": "Paiement",
     "payStatus": {
       "paid": "Payé",
-      "pending": "En attente"
+      "pending": "En attente",
+      "processing": "Virement en cours",
+      "failed": "Échec"
     },
     "empty": "Aucun bulletin pour cette période"
   },

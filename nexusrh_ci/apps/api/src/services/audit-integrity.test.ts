@@ -135,6 +135,43 @@ describe('Contrôle de la chaîne', () => {
     expect(v.brokenAt?.reason).toBe('hash_mismatch')
   })
 
+  /** Trois entrées dont la 2 et la 3 se sont croisées : 1 → 3 → 4, et 2 → 3. */
+  type Row = ReturnType<typeof chain>[number]
+  function croisees() {
+    const [e1, e2, e3, e4] = chain(4) as [Row, Row, Row, Row]
+    const relink = (r: Row, prev: Row) => { r.prev_hash = prev.entry_hash; r.entry_hash = entryDigest(r, r.prev_hash) }
+    relink(e3, e1); relink(e2, e3); relink(e4, e3)
+    return [e1, e2, e3, e4]
+  }
+
+  it('deux écritures simultanées (rangs croisés) ne sont pas une falsification, et sont comptées', async () => {
+    const v = await verifyChain('tenant_x', db(croisees()))
+    expect(v).toMatchObject({ checked: 4, intact: true, brokenAt: null, concurrent: 1 })
+  })
+
+  it('un maillon croisé dont le contenu a été réécrit reste une rupture', async () => {
+    const rows = croisees()
+    rows[1]!.action = 'payroll.closed'
+    expect((await verifyChain('tenant_x', db(rows))).intact).toBe(false)
+  })
+
+  it('après la fin de la tolérance, un maillon latéral redevient une rupture', async () => {
+    const rows = croisees()
+    for (const r of rows) r.created_at = r.created_at.replace(/^\d{4}-\d{2}/, '2027-03')
+    const [e1, e2, e3, e4] = rows as [Row, Row, Row, Row]
+    const seal = (r: Row, prev: string | null) => { r.prev_hash = prev; r.entry_hash = entryDigest(r, prev) }
+    seal(e1, null); seal(e3, e1.entry_hash); seal(e2, e3.entry_hash); seal(e4, e3.entry_hash)
+    expect((await verifyChain('tenant_x', db(rows))).brokenAt?.reason).toBe('broken_link')
+  })
+
+  it('un lien vers une entrée écrite bien plus tard n’est pas une écriture simultanée', async () => {
+    const rows = croisees()
+    rows[2]!.created_at = '2026-11-08T11:30:00.123456Z'
+    rows[2]!.entry_hash = entryDigest(rows[2]!, rows[2]!.prev_hash)
+    for (const i of [1, 3]) { rows[i]!.prev_hash = rows[2]!.entry_hash; rows[i]!.entry_hash = entryDigest(rows[i]!, rows[i]!.prev_hash) }
+    expect((await verifyChain('tenant_x', db(rows))).intact).toBe(false)
+  })
+
   it('signale la première rupture, pas la dernière', async () => {
     const rows = chain(6)
     rows[1]!.action = 'x'

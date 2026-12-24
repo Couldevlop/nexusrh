@@ -38,10 +38,15 @@ function pickFirstIn(punches: NormalizedPunch[]): Date | null {
   return pool.reduce((earliest, p) => (p.punchedAt < earliest.punchedAt ? p : earliest)).punchedAt
 }
 
-function pickLastOut(punches: NormalizedPunch[]): Date | null {
-  if (punches.length === 0) return null
+/**
+ * Dernière sortie. Sans aucune sortie explicite (badgeuse qui n'indique pas le
+ * sens), c'est le dernier passage APRÈS l'arrivée : un seul pointage n'est
+ * qu'une arrivée, jamais aussi une sortie.
+ */
+function pickLastOut(punches: NormalizedPunch[], firstIn: Date | null): Date | null {
   const outs = punches.filter((p) => p.direction === 'out')
-  const pool = outs.length > 0 ? outs : punches
+  const pool = outs.length > 0 ? outs : punches.filter((p) => firstIn !== null && p.punchedAt > firstIn)
+  if (pool.length === 0) return null
   return pool.reduce((latest, p) => (p.punchedAt > latest.punchedAt ? p : latest)).punchedAt
 }
 
@@ -57,7 +62,7 @@ export function computeDay(input: ComputeDayInput): ComputedDay {
   }
 
   const firstIn = pickFirstIn(safePunches)
-  const lastOut = pickLastOut(safePunches)
+  const lastOut = pickLastOut(safePunches, firstIn)
 
   if (!firstIn) {
     const status: DayStatus = approvedLeaveId ? 'absent_justified' : 'absent_unjustified'

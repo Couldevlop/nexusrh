@@ -37,7 +37,7 @@ const EMP    = '44444444-4444-4444-8444-444444444444'
 
 const periods = [
   { id: PARENT, month: '2026-10', status: 'sent_to_sites', legal_entity_id: null, legislation_pack_code: null, parent_period_id: null, total_gross: null, total_net: null, completed_by_site_at: null },
-  { id: CHILD, month: '2026-10', status: 'sent_to_sites', legal_entity_id: 'le-1', legislation_pack_code: 'BFA-2024', parent_period_id: PARENT, total_gross: null, total_net: null, completed_by_site_at: null },
+  { id: CHILD, month: '2026-10', status: 'sent_to_sites', legal_entity_id: 'le-1', legal_entity_name: 'Filiale Ouaga', legislation_pack_code: 'BFA-2024', parent_period_id: PARENT, total_gross: null, total_net: null, completed_by_site_at: null },
 ]
 
 function sheet(over: { ready?: boolean; missing?: string[]; validated?: boolean; warnings?: string[] } = {}) {
@@ -63,7 +63,8 @@ function setup(sheetData: ReturnType<typeof sheet>, role = 'admin') {
   authState.user = { sub: 'u-admin', role }
   getMock.mockImplementation((url: string) => {
     if (url === '/payroll-workflow/periods') return Promise.resolve({ data: { data: periods } })
-    if (url === '/settings/legal-entities') return Promise.resolve({ data: { data: [{ id: 'le-1', name: 'Filiale Ouaga' }] } })
+    // Refusé au RAF : le nom de la filiale vient de la liste des périodes.
+    if (url === '/settings/legal-entities') return Promise.reject(Object.assign(new Error('403'), { response: { status: 403 } }))
     if (url === `/payroll-workflow/periods/${CHILD}/variables`) return Promise.resolve({ data: { data: sheetData } })
     return Promise.resolve({ data: { data: [] } })
   })

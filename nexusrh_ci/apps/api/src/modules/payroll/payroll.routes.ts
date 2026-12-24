@@ -12,7 +12,8 @@ import {
 } from '../../services/final-payslip.service.js'
 import { resolvePayrollContext } from '../../services/payroll-context-resolver.js'
 import { VARIABLE_ELEMENTS_SQL, treatmentFromRows, type VariableElementRow } from '../../services/payroll-variable-elements.js'
-import { renderPayslipPdf, resolvePayslipTemplateConfig, type PayslipPdfLine } from './payslip-pdf.js'
+import { paymentMethodLabel, renderPayslipPdf, resolvePayslipTemplateConfig, type PayslipPdfLine } from './payslip-pdf.js'
+import { scalarText } from '../../utils/scalar-text.js'
 import { getPackByCountry } from '../../services/legislation-packs.js'
 import { createPayslipLabelResolver, loadPayslipCountryLabels } from '../../services/payslip-labels.service.js'
 import { encodeField } from '../sage/sage.service.js'
@@ -1369,7 +1370,12 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
       const visibility = await requestPeriodVisibility(request, 'pp')
       const res = await rawPool.query<PeriodForValidation & Record<string, unknown>>(
         scopeSql === 'TRUE'
-          ? `SELECT * FROM "${schema}".pay_periods ORDER BY month DESC`
+          // `employee_count` : bulletins de la période, déclinaisons filiales comprises.
+          ? `SELECT pp.*,
+                    (SELECT COUNT(*)::int FROM "${schema}".pay_slips ps
+                       JOIN "${schema}".pay_periods c ON c.id = ps.period_id
+                      WHERE c.id = pp.id OR c.parent_period_id = pp.id) AS employee_count
+               FROM "${schema}".pay_periods pp ORDER BY pp.month DESC`
           // Habilitations : seules les périodes portant un bulletin du périmètre (ou vides et
           // rattachées à une filiale du périmètre) sont listées : ni statut ni clôtureur d'ailleurs.
           : `SELECT pp.* FROM "${schema}".pay_periods pp WHERE ${visibility} ORDER BY pp.month DESC`
@@ -1378,10 +1384,11 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         // Totaux recalculés sur les SEULS bulletins du périmètre, déclinaisons filiales
         // comprises (une parente n'a pas de bulletin direct) ; jamais les totaux stockés.
         const tot = await rawPool.query<{
-          period_id: string; gross: string; net: string; cnps: string; its: string
+          period_id: string; gross: string; net: string; cnps: string; its: string; slips: number
         }>(
           `SELECT pp.id AS period_id, SUM(ps.gross_salary) AS gross, SUM(ps.net_payable) AS net,
-                  SUM(COALESCE(ps.total_cnps_sal,0) + COALESCE(ps.total_cnps_pat,0)) AS cnps, SUM(COALESCE(ps.its,0)) AS its
+                  SUM(COALESCE(ps.total_cnps_sal,0) + COALESCE(ps.total_cnps_pat,0)) AS cnps, SUM(COALESCE(ps.its,0)) AS its,
+                  COUNT(*)::int AS slips
              FROM "${schema}".pay_periods pp
              JOIN "${schema}".pay_periods c ON c.id = pp.id OR c.parent_period_id = pp.id
              JOIN "${schema}".pay_slips ps ON ps.period_id = c.id
@@ -1397,6 +1404,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
           row.total_net = t ? t.net : null
           row.total_cnps = t ? t.cnps : null
           row.total_its = t ? t.its : null
+          row.employee_count = t ? t.slips : 0
         }
       }
       // Valideur attendu (nom + fonction + échéance) des périodes en validation
@@ -1470,10 +1478,24 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         r.base_salary, r.gross_salary,
         r.cnps_retraite_sal, r.cnps_pf_pat, r.cnps_at_pat, r.cnps_retraite_pat,
         r.total_cnps_sal, r.total_cnps_pat, r.its, r.indemnite_absence,
-        r.net_payable, r.employer_cost, r.payment_method,
-      ].map(csvCell).join(';'))
+        r.net_payable, r.employer_cost, paymentMethodLabel(r.payment_method as string | null),
+      ])
 
-      const csv = `${csvCell(`Livre de paie ${year} — ${tenant?.name ?? ''} | CNPS: ${tenant?.cnps_number ?? ''}`)}\n${header}\n${rows.join('\n')}`
+      // Total de chaque mois, sous ses bulletins (colonnes de montants 8 à 19).
+      const lines: string[] = []
+      rows.forEach((row, i) => {
+        lines.push(row.map(csvCell).join(';'))
+        const month = row[0]
+        if (rows[i + 1]?.[0] === month) return
+        const ofMonth = rows.filter((x) => x[0] === month)
+        const total: Array<string | number> = row.map((_, col) => col >= 8 && col <= 19
+          ? ofMonth.reduce((sum, x) => sum + (Number(x[col]) || 0), 0) : '')
+        total[0] = `TOTAL ${scalarText(month)}`
+        total[1] = `${ofMonth.length} bulletin(s)`
+        lines.push(total.map(csvCell).join(';'))
+      })
+
+      const csv = `${csvCell(`Livre de paie ${year} — ${tenant?.name ?? ''} | CNPS: ${tenant?.cnps_number ?? ''}`)}\n${header}\n${lines.join('\n')}`
 
       reply.header('Content-Type', 'text/csv; charset=utf-8')
       reply.header('Content-Disposition', `attachment; filename="livre-paie-${year}.csv"`)
