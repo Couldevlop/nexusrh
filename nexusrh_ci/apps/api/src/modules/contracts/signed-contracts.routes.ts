@@ -155,7 +155,8 @@ const signedContractsRoutes: FastifyPluginAsync = async (fastify) => {
       const schema = request.user.schemaName
       try {
         const options = await loadSignedContractOptions(pool, schema)
-        if (!options.employeeContractAccess) return reply.status(403).send(FEATURE_DISABLED)
+        // Liste : fonction non activée = réponse normale, l'écran l'explique.
+        if (!options.employeeContractAccess) return reply.send({ data: [], featureDisabled: true })
         const empId = await selfEmployeeId(schema, request.user)
         if (!empId) return reply.send({ data: [] })
         const [docs, sigs] = await Promise.all([

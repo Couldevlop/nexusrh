@@ -828,7 +828,7 @@ describe('POST /settings/payroll-rules — branches complémentaires', () => {
     queryMock.mockRejectedValueOnce(new Error('x'))
     const res = await app.inject({
       method: 'POST', url: '/settings/payroll-rules', headers: auth(tokenFor(app, 'admin')),
-      payload: { code: '1000', name: 'Base', type: 'earning' },
+      payload: { code: 'P01', name: 'Base', type: 'earning' },
     })
     expect(res.statusCode).toBe(500)
   })
@@ -877,7 +877,7 @@ describe('PATCH /settings/payroll-rules/:id', () => {
       .mockResolvedValueOnce({ rows: [] })                            // audit_log
     const res = await app.inject({
       method: 'PATCH', url: `/settings/payroll-rules/${UUID_A}`, headers: auth(tokenFor(app, 'admin')),
-      payload: { name: 'Maj', rate: 0.05, order: 10 },
+      payload: { name: 'Maj', order: 10 },
     })
     expect(res.statusCode).toBe(200)
     const auditCall = queryMock.mock.calls.find(c => String(c[0]).includes('audit_log'))
@@ -898,6 +898,15 @@ describe('PATCH /settings/payroll-rules/:id', () => {
 // DELETE /settings/payroll-rules/:id
 // ════════════════════════════════════════════════════════════════════════════
 describe('DELETE /settings/payroll-rules/:id', () => {
+  it('409 (suppression et désactivation) si des montants sont saisis dans une paie non clôturée', async () => {
+    const headers = auth(tokenFor(app, 'admin'))
+    const url = `/settings/payroll-rules/${UUID_A}`
+    queryMock.mockResolvedValueOnce({ rows: [{ rule_code: 'C_P01' }] })
+    expect((await app.inject({ method: 'DELETE', url, headers })).statusCode).toBe(409)
+    queryMock.mockResolvedValueOnce({ rows: [{ rule_code: 'C_P01' }] })
+    expect((await app.inject({ method: 'PATCH', url, headers, payload: { is_active: false } })).statusCode).toBe(409)
+  })
+
   it('supprime (200)', async () => {
     queryMock.mockResolvedValueOnce({ rows: [] })
     const res = await app.inject({

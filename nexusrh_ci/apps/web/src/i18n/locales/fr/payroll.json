@@ -396,5 +396,24 @@
       "noEvents": "Aucun événement d'audit additionnel",
       "system": "Système"
     }
+  },
+  "variables": {
+    "title": "Primes, heures supplémentaires et retenues",
+    "intro": "Saisissez les montants du mois avant de lancer la clôture : ils seront repris sur les bulletins.",
+    "month": "Mois",
+    "search": "Rechercher un salarié",
+    "employee": "Salarié",
+    "amounts": "Montants du mois",
+    "none": "Aucun",
+    "edit": "Modifier",
+    "editFor": "Modifier les primes de {{name}}",
+    "empty": "Aucun salarié dans la paie de ce mois.",
+    "locked": "La clôture de ce mois est déjà lancée : les montants ne sont plus modifiables.",
+    "formHint": "Montants en francs CFA pour le mois. Laissez vide ce qui ne s'applique pas.",
+    "invalid": "Saisissez des nombres entiers, sans virgule.",
+    "save": "Enregistrer",
+    "cancel": "Annuler",
+    "saveError": "Enregistrement impossible. Réessayez.",
+    "loadError": "Impossible de charger les primes du mois."
   }
 }

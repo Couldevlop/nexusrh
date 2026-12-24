@@ -30,6 +30,7 @@ export const RAF_VARIABLE_CODES = [
   // au-delà de 46 h, nuit, dimanche / férié de jour, dimanche / férié de nuit.
   'HEURES_SUPP_NORM', 'HEURES_SUPP_47', 'HEURES_SUPP_NUIT', 'HEURES_SUPP_DIM', 'HEURES_SUPP_FERIE',
   'PRIME_RENDEMENT', 'PRIME_ANCIENNETE', 'PRIME_TRANSPORT', 'PRIME_PANIER',
+  'GRATIFICATION', 'AVANCE',
   'ABSENCE_INJ',
 ] as const
 export type RafVariableCode = (typeof RAF_VARIABLE_CODES)[number]
@@ -53,6 +54,8 @@ export const RAF_VARIABLE_LABELS: Record<RafVariableCode, string> = {
   PRIME_ANCIENNETE:  "Prime d'ancienneté",
   PRIME_TRANSPORT:   'Prime de transport',
   PRIME_PANIER:      'Prime de panier',
+  GRATIFICATION:     'Gratification',
+  AVANCE:            'Avance sur salaire',
   ABSENCE_INJ:       'Absences injustifiées (jours)',
 }
 

@@ -31,7 +31,8 @@ import { auditTenant } from '../../utils/audit-log.js'
 import { actorEmployeeSql } from '../../utils/actor-employee.js'
 import { ensureTenantSchemaHook } from '../../utils/tenant-schema-hook.js'
 import { requestHrScope, legalEntityInHrScope, employeeInHrScope } from '../../utils/hr-scope.js'
-import { AUTH_COOKIE_NAME, getRequestHab } from '../../plugins/auth.js'
+import { getRequestHab } from '../../plugins/auth.js'
+import { verifiedSubject } from '../../utils/rate-limit-key.js'
 import { isSelfAction, SELF_ACTION_ERROR } from '../../services/habilitation.service.js'
 import { kioskAcceptsEmployee, previewAutoDirection, qrSvg, recordLivePunch, rejectOfflinePunch } from './attendance-qr.service.js'
 import { createPresenceCode, PRESENCE_QR_PREFIX } from './attendance-presence.service.js'
@@ -130,15 +131,8 @@ async function tenantSlug(tenantId: string | null | undefined): Promise<string |
  */
 function subjectKey(fastify: FastifyInstance) {
   return (req: FastifyRequest): string => {
-    const header = String(req.headers.authorization ?? '')
-    const token = header.toLowerCase().startsWith('bearer ') ? header.slice(7) : (req.cookies?.[AUTH_COOKIE_NAME] ?? '')
-    if (token) {
-      try {
-        const decoded = fastify.jwt.verify<{ sub?: string }>(token)
-        if (decoded.sub) return `qr-sub:${decoded.sub}`
-      } catch { /* jeton illisible, forgé ou expiré : repli sur l'IP */ }
-    }
-    return `qr-ip:${req.ip}`
+    const sub = verifiedSubject(fastify, req)
+    return sub ? `qr-sub:${sub}` : `qr-ip:${req.ip}`
   }
 }
 

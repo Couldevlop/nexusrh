@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * API FNE de la DGI (« Procédure d'interfaçage par API », mai 2025 ; communiqué du
@@ -38,6 +39,8 @@ public final class HttpFneGateway implements FneGateway {
     private static final Logger LOG = LoggerFactory.getLogger(HttpFneGateway.class);
     private static final JsonMapper JSON = JsonMapper.shared();
     private static final int MAX_BODY = 1 << 20;
+    /** Champs d'erreur décrits par la DGI ; « errors » est observé en plus. */
+    private static final Set<String> DOCUMENTED = Set.of("message", "error", "statusCode", "errors");
 
     private final HttpClient http;
     private final Duration timeout;
@@ -122,6 +125,7 @@ public final class HttpFneGateway implements FneGateway {
         } catch (JacksonException e) {
             json = JSON.nullNode();
         }
+        if (status != 200 && status != 201) LOG.warn("FNE : réponse {} de la DGI, motif visible à l'écran FNE", status);
         return switch (status) {
             case 200, 201 -> accepted(json, invoiceExpected);
             case 400, 404, 405, 413, 415, 422 -> new Outcome.Refused("HTTP_" + status, message(json));
@@ -155,9 +159,13 @@ public final class HttpFneGateway implements FneGateway {
         // Le motif utile (champ fautif) est dans « errors » ; « message » reste souvent générique.
         JsonNode errors = json.path("errors");
         String details = errors.isContainer() ? (errors.isEmpty() ? null : errors.toString()) : text(errors);
+        // Format non documenté : mieux vaut montrer la réponse entière qu'un motif inexploitable.
+        if (details == null && json.isObject() && !DOCUMENTED.containsAll(json.propertyNames())) return cut(json.toString());
         String all = m == null ? details : details == null ? m : m + " : " + details;
-        return all == null ? null : all.substring(0, Math.min(all.length(), 1000));
+        return all == null ? null : cut(all);
     }
+
+    private static String cut(String s) { return s.substring(0, Math.min(s.length(), 1000)); }
 
     private static String text(JsonNode n) {
         if (n.isNumber()) return n.toString();

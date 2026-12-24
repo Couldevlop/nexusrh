@@ -45,6 +45,8 @@ import employeesRoutes  from './modules/employees/employees.routes.js'
 import absencesRoutes   from './modules/absences/absences.routes.js'
 import payrollRoutes    from './modules/payroll/payroll.routes.js'
 import payrollWorkflowRoutes from './modules/payroll/payroll-workflow.routes.js'
+import payrollVariablesRoutes from './modules/payroll/payroll-variables.routes.js'
+import { rateLimitKey } from './utils/rate-limit-key.js'
 import ci2023ImpactRoutes from './modules/payroll/ci-2023-impact.routes.js'
 import cnpsRoutes       from './modules/cnps/cnps.routes.js'
 import mobileMoneyRoutes  from './modules/mobile-money/mobile-money.routes.js'
@@ -158,7 +160,9 @@ export async function buildApp() {
     global:     true,
     max:        200,
     timeWindow: '1 minute',
-    keyGenerator: (req) => req.ip,
+    // Une entreprise entière sort par la même adresse : après connexion, le
+    // compteur suit l'utilisateur. Avant connexion il reste lié à l'adresse.
+    keyGenerator: (req) => rateLimitKey(fastify, req),
     errorResponseBuilder: () => ({
       statusCode: 429,
       error: 'Too Many Requests',
@@ -455,6 +459,7 @@ export async function buildApp() {
   await fastify.register(absencesRoutes,     { prefix: '/absences' })
   await fastify.register(payrollRoutes,      { prefix: '/payroll' })
   await fastify.register(ci2023ImpactRoutes, { prefix: '/payroll' })
+  await fastify.register(payrollVariablesRoutes, { prefix: '/payroll' })
   await fastify.register(payrollWorkflowRoutes, { prefix: '/payroll-workflow' })
   await fastify.register(cnpsRoutes,         { prefix: '/cnps' })
   await fastify.register(mobileMoneyRoutes,  { prefix: '/mobile-money' })

@@ -8,7 +8,8 @@
     "subtitle": "Cabinet de recrutement",
     "roleOwner": "Propriétaire",
     "roleMember": "Recruteur",
-    "logout": "Déconnexion"
+    "logout": "Déconnexion",
+    "openMenu": "Ouvrir le menu"
   },
   "common": {
     "loading": "Chargement…",

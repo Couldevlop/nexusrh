@@ -5,7 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 const { getMock, postMock, putMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn(), putMock: vi.fn() }))
 vi.mock('@/lib/api', () => ({ api: { get: getMock, post: postMock, put: putMock }, formatFCFA: (n: number) => `${n} FCFA` }))
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k }) }))
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'fr' } }) }))
 
 import FneTab from './FneTab'
 import frPlatform from '@/i18n/locales/fr/platform.json'

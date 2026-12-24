@@ -6,8 +6,18 @@ import {
   getArticleById, getArticlesByPayrollCode,
   seedReferentiel, reindexFromDb, getReferentielStats,
 } from './referentiels.service.js'
-import { ensureIndex } from '../../services/meilisearch.js'
+import { ensureIndex, meiliClient } from '../../services/meilisearch.js'
 import { activityPlatform } from '../../utils/audit-log.js'
+
+const SEARCH_DOWN_ERROR = 'Le moteur de recherche est indisponible. La recherche continue sans lui ; réessayez plus tard.'
+
+async function searchEngineDown(): Promise<boolean> {
+  try {
+    return !(await meiliClient().isHealthy())
+  } catch {
+    return true
+  }
+}
 
 export async function referentielsRoutes(app: FastifyInstance): Promise<void> {
   await ensureIndex().catch(err => app.log.warn('[recherche] index non disponible :', err.message))
@@ -29,7 +39,9 @@ export async function referentielsRoutes(app: FastifyInstance): Promise<void> {
         },
       },
     },
-    preHandler: [app.authenticate, app.authorize('admin', 'hr_manager', 'hr_officer', 'manager', 'employee', 'readonly', 'raf_site')],
+    // Connexion vérifiée avant la saisie : sans jeton, 401 même si la recherche est mal formée.
+    preValidation: [app.authenticate],
+    preHandler: [app.authorize('admin', 'hr_manager', 'hr_officer', 'manager', 'employee', 'readonly', 'raf_site')],
   }, async (req, reply) => {
     try {
       // Forme garantie par le schéma `querystring` de la route (Fastify/Ajv).
@@ -159,6 +171,7 @@ export async function referentielsRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       // OWASP A10 — masquer le détail interne (path DB/ES, stack, connection string)
       app.log.error({ err: errorMessage(err) }, '[referentiels seed] failed')
+      if (await searchEngineDown()) return reply.status(503).send({ error: SEARCH_DOWN_ERROR })
       return reply.status(500).send({ error: 'Échec du seed du référentiel' })
     }
   })
@@ -176,6 +189,7 @@ export async function referentielsRoutes(app: FastifyInstance): Promise<void> {
     } catch (err) {
       // OWASP A10 — masquer le détail interne
       app.log.error({ err: errorMessage(err) }, '[referentiels reindex] failed')
+      if (await searchEngineDown()) return reply.status(503).send({ error: SEARCH_DOWN_ERROR })
       return reply.status(500).send({ error: 'Échec de la réindexation' })
     }
   })

@@ -70,6 +70,7 @@ const PREFIX: Record<string, string> = {
   'attendance/attendance-kiosk.routes.ts': '/public/attendance-kiosk',
   'payroll/payroll.routes.ts': '/payroll',
   'payroll/payroll-workflow.routes.ts': '/payroll-workflow',
+  'payroll/payroll-variables.routes.ts': '/payroll',
   'cnps/cnps.routes.ts': '/cnps',
   'mobile-money/mobile-money.routes.ts': '/mobile-money',
   'bank-transfer/bank-transfer.routes.ts': '/bank-transfer',
@@ -245,6 +246,9 @@ function concretize(path: string): string {
   })
 }
 
+/** Une adresse par requête : le limiteur de débit masquerait sinon les réponses. */
+const address = (i: number): string => `10.0.${i >> 8}.${i & 255}`
+
 let app: FastifyInstance
 let routes: Route[]
 
@@ -282,12 +286,12 @@ describe('Balayage autorisation — toutes les routes', () => {
 
   it('aucune route protégée ne répond sans token', async () => {
     const failures: string[] = []
-    for (const r of routes) {
+    for (const [i, r] of routes.entries()) {
       if (PUBLIC_ROUTES.has(r.key)) continue
-      const res = await app.inject({ method: r.method as 'GET', url: concretize(r.path) })
-      // Attendu : 401 (auth) ou 403 (garde amont) ; 429/503 tolérés (rate-limit,
-      // maintenance). Tout le reste est une anomalie.
-      if (![401, 403, 429, 503].includes(res.statusCode)) {
+      const res = await app.inject({ method: r.method as 'GET', url: concretize(r.path), remoteAddress: address(i) })
+      // Attendu : 401 (auth) ou 403 (garde amont) ; 503 toléré (maintenance).
+      // Un 429 serait une route NON vérifiée : d'où une adresse par requête.
+      if (![401, 403, 503].includes(res.statusCode)) {
         failures.push(`${r.key} → ${res.statusCode}  (${r.file}:${r.line})`)
       }
     }
@@ -308,22 +312,24 @@ describe('Balayage autorisation — toutes les routes', () => {
       const lines = src.split('\n')
       const window = lines.slice(r.line - 1, r.line + 12).join(' ')
       const m = /authorize\(([^)]*)\)/.exec(window)
-      return !!m && !/'employee'/.test(m[1] ?? '')
+      // SELF_ROLES / TENANT_USER_ROLES : espace personnel, salarié compris.
+      return !!m && !/'employee'|\.\.\.(SELF_ROLES|TENANT_USER_ROLES)\b/.test(m[1] ?? '')
     })
     expect(restricted.length).toBeGreaterThan(50)
 
-    const token = app.jwt.sign({
-      sub: UUID, jti: UUID, tenantId: UUID, schemaName: 'tenant_demo',
+    // Un compte par requête, pour la même raison que `address`.
+    const tokenFor = (i: number): string => app.jwt.sign({
+      sub: `${UUID.slice(0, -4)}${String(i).padStart(4, '0')}`, jti: UUID, tenantId: UUID, schemaName: 'tenant_demo',
       role: 'employee', email: 'salarie@demo.ci', firstName: 'A', lastName: 'B',
       employeeId: UUID,
     })
     const failures: string[] = []
-    for (const r of restricted) {
+    for (const [i, r] of restricted.entries()) {
       const res = await app.inject({
         method: r.method as 'GET', url: concretize(r.path),
-        headers: { authorization: `Bearer ${token}` },
+        headers: { authorization: `Bearer ${tokenFor(i)}` }, remoteAddress: address(i),
       })
-      if (![403, 429, 503].includes(res.statusCode)) {
+      if (![403, 503].includes(res.statusCode)) {
         failures.push(`${r.key} → ${res.statusCode}  (${r.file}:${r.line})`)
       }
     }

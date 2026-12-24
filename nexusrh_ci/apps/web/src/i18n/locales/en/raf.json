@@ -67,7 +67,9 @@
     "PRIME_ANCIENNETE": "Seniority bonus",
     "PRIME_TRANSPORT": "Transport allowance",
     "PRIME_PANIER": "Meal allowance",
-    "ABSENCE_INJ": "Unjustified absences"
+    "ABSENCE_INJ": "Unjustified absences",
+    "GRATIFICATION": "Annual bonus",
+    "AVANCE": "Advance / down payment"
   },
   "missing": {
     "marital_status": "marital status",

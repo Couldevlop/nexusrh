@@ -41,6 +41,7 @@ const PREFIX: Record<string, string> = {
   'attendance/attendance-kiosk.routes.ts': '/public/attendance-kiosk',
   'payroll/payroll.routes.ts': '/payroll',
   'payroll/payroll-workflow.routes.ts': '/payroll-workflow',
+  'payroll/payroll-variables.routes.ts': '/payroll',
   'cnps/cnps.routes.ts': '/cnps',
   'mobile-money/mobile-money.routes.ts': '/mobile-money',
   'bank-transfer/bank-transfer.routes.ts': '/bank-transfer',
