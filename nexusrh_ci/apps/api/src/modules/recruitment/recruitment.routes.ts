@@ -1419,7 +1419,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
         const raw = err instanceof Error ? err.message : ''
         fastify.log.error({ err }, 'analyze-cv failed')
         const isUserActionable = /CV trop court|configuré|inconnu|stub/i.test(raw)
-        return reply.status(500).send({
+        return reply.status(/aucun modèle IA configuré/i.test(raw) ? 503 : 500).send({
           error: isUserActionable ? raw : 'Erreur lors de l\'analyse IA. Réessayez plus tard.',
         })
       }
@@ -2195,7 +2195,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
         const raw = err instanceof Error ? err.message : ''
         fastify.log.error({ err }, 'recruitment.source failed')
         const isUserActionable = /configuré|introuvable/i.test(raw)
-        return reply.status(500).send({
+        return reply.status(/aucun modèle IA configuré/i.test(raw) ? 503 : 500).send({
           error: isUserActionable ? raw : 'Erreur lors du sourcing IA. Réessayez plus tard.',
         })
       }
@@ -2519,7 +2519,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
         const raw = err instanceof Error ? err.message : ''
         fastify.log.error({ err }, 'recruitment.source.compare failed')
         const isUserActionable = /configuré|introuvable/i.test(raw)
-        return reply.status(500).send({
+        return reply.status(/aucun modèle IA configuré/i.test(raw) ? 503 : 500).send({
           error: isUserActionable ? raw : 'Erreur lors de la comparaison IA. Réessayez plus tard.',
         })
       }

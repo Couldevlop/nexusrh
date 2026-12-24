@@ -928,6 +928,23 @@ describe('POST /recruitment/applications/:id/analyze-cv — branches restantes',
     expect(JSON.parse(res.body).error).toMatch(/configurée/)
   })
 
+  it('503 et motif affiché si aucun modèle IA n\'est configuré', async () => {
+    const longCv = 'Profil RH expérimenté CNPS ITS Abidjan licence GRH Excel.'.repeat(3)
+    queryMock
+      .mockResolvedValueOnce({ rows: [{ id: 'app-1', job_id: 'job-1', cv_text: longCv, cover_letter: null }] })
+      .mockResolvedValueOnce({ rows: [{ title: 'RH' }] })
+    vi.mocked(analyzeCV).mockRejectedValueOnce(new Error('Aucun modèle IA configuré. Un administrateur peut enregistrer une clé dans les Paramètres.'))
+    const token = tokenFor(app, 'hr_manager')
+    const res = await app.inject({
+      method: 'POST',
+      url: '/recruitment/applications/app-1/analyze-cv',
+      headers: { authorization: `Bearer ${token}` },
+      payload: {},
+    })
+    expect(res.statusCode).toBe(503)
+    expect(JSON.parse(res.body).error).toMatch(/Aucun modèle IA/)
+  })
+
   it('utilise le PDF stocké comme fallback vision pour analyzeCV', async () => {
     const longCv = 'Profil RH expérimenté CNPS ITS Abidjan licence GRH Excel.'.repeat(3)
     const pdfBlob = Buffer.from('%PDF-1.4 fake')
