@@ -42,6 +42,16 @@ const ISO2_TO_ISO3: Record<string, string> = {
 // Validation systématique des bodies. Le error handler global mappe ZodError
 // vers 400 avec issues exploitables côté client.
 
+const sourcingSettingsSchema = z.object({
+  max_profiles_min:         z.number().int().min(1).max(100),
+  max_profiles_max:         z.number().int().min(1).max(100),
+  max_profiles_default:     z.number().int().min(1).max(100),
+  max_cost_eur_per_request: z.number().min(0).max(1000),
+  claude_system_prompt:     z.string().max(50_000),
+  mistral_system_prompt:    z.string().max(50_000),
+  richness_weights:         z.record(z.string().max(60), z.number()),
+}).partial()
+
 const createTenantBodySchema = z.object({
   name: z.string().min(1, 'Nom requis').max(200),
   slug: z.string().min(2).max(50)
@@ -1825,16 +1835,15 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.patch('/sourcing/settings', {
     preHandler: [fastify.authorize('super_admin')],
     handler: async (request, reply) => {
-      const body = request.body as Record<string, unknown>
-      const allowed = [
-        'max_profiles_min', 'max_profiles_max', 'max_profiles_default',
-        'max_cost_eur_per_request', 'claude_system_prompt', 'mistral_system_prompt',
-        'richness_weights',
-      ]
+      const parsed = sourcingSettingsSchema.safeParse(request.body ?? {})
+      if (!parsed.success) {
+        const fields = [...new Set(parsed.error.issues.map(i => String(i.path[0] ?? '')))].filter(Boolean)
+        return reply.status(400).send({ error: `Réglage invalide : ${fields.join(', ')}.` })
+      }
+      const settings = Object.entries(parsed.data)
+      if (settings.length === 0) return reply.status(400).send({ error: 'Aucun réglage reconnu à enregistrer.' })
       try {
-        for (const key of Object.keys(body)) {
-          if (!allowed.includes(key)) continue
-          const value = body[key]
+        for (const [key, value] of settings) {
           // Sérialiser proprement : nombres/strings → JSON value, objets → JSONB
           const jsonValue = JSON.stringify({ value })
           await pool.query(

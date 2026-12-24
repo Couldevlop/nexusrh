@@ -325,7 +325,7 @@
       "code": "Code",
       "label": "Label",
       "type": "Type",
-      "formulaOrRate": "Formula / Rate",
+      "formulaOrRate": "Calculation",
       "subjectSocial": "Subject to CNPS",
       "subjectTax": "Subject to ITS",
       "status": "Status",
@@ -344,18 +344,20 @@
     "form": {
       "title": "New payroll item",
       "code": "Code *",
-      "codePlaceholder": "6000",
+      "codePlaceholder": "P01",
       "type": "Type *",
       "label": "Label *",
       "labelPlaceholder": "Performance bonus",
-      "formula": "Formula (e.g. BRUT_MENSUEL * 0.05)",
-      "formulaPlaceholder": "VAR:PRIME_RENDEMENT",
-      "rate": "Rate (if contribution, e.g. 0.063)",
       "description": "Description",
       "cancel": "Cancel",
       "create": "Create",
-      "creating": "Creating..."
-    }
+      "creating": "Creating...",
+      "hint": "The amount is entered each month, per employee, on the Payroll page. An earning is subject to CNPS and ITS unless you exempt it in the table. Contributions and tax are calculated automatically."
+    },
+    "standard": "Standard item",
+    "delete": "Delete",
+    "monthlyAmount": "Amount entered each month",
+    "error": "Could not save. Please try again."
   },
   "legalEntities": {
     "countries": {

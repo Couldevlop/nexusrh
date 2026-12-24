@@ -63,12 +63,11 @@ export default function MonContrat() {
   const listQ = useQuery({
     queryKey: ['contracts', 'signed', 'me'],
     retry: false,
-    queryFn: async () => (await api.get('/contracts/signed/me')).data.data as SignedContractItem[],
+    queryFn: async () => (await api.get('/contracts/signed/me')).data as { data: SignedContractItem[]; featureDisabled?: boolean },
   })
 
-  const disabled = (listQ.error as { response?: { status?: number; data?: { featureDisabled?: boolean } } } | null)
-    ?.response?.data?.featureDisabled === true
-  const items = listQ.data ?? []
+  const disabled = listQ.data?.featureDisabled === true
+  const items = listQ.data?.data ?? []
   const current = items.filter((i) => i.isCurrent)
   const history = items.filter((i) => !i.isCurrent)
 
@@ -132,12 +131,12 @@ export default function MonContrat() {
 
       {listQ.isLoading && <p className="py-10 text-center text-sm text-muted-foreground">{t('contract.loading')}</p>}
       {listQ.isError && (
-        <p className={cn('rounded-xl border border-border bg-card py-12 text-center text-sm', disabled ? 'text-muted-foreground' : 'text-destructive')}>
-          {disabled ? t('contract.disabled') : apiErrorMessage(listQ.error, t('contract.loadError'))}
+        <p className="rounded-xl border border-border bg-card py-12 text-center text-sm text-destructive">
+          {apiErrorMessage(listQ.error, t('contract.loadError'))}
         </p>
       )}
       {listQ.isSuccess && items.length === 0 && (
-        <p className="rounded-xl border border-border bg-card py-12 text-center text-sm text-muted-foreground">{t('contract.empty')}</p>
+        <p className="rounded-xl border border-border bg-card py-12 text-center text-sm text-muted-foreground">{t(disabled ? 'contract.disabled' : 'contract.empty')}</p>
       )}
 
       {current.length > 0 && (

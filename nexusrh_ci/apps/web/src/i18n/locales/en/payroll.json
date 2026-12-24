@@ -396,5 +396,24 @@
       "noEvents": "No additional audit event",
       "system": "System"
     }
+  },
+  "variables": {
+    "title": "Bonuses, overtime and deductions",
+    "intro": "Enter the amounts for the month before starting the closing: they will appear on the payslips.",
+    "month": "Month",
+    "search": "Search for an employee",
+    "employee": "Employee",
+    "amounts": "Amounts for the month",
+    "none": "None",
+    "edit": "Edit",
+    "editFor": "Edit bonuses for {{name}}",
+    "empty": "No employee in the payroll for this month.",
+    "locked": "The closing of this month has already started: amounts can no longer be changed.",
+    "formHint": "Amounts in CFA francs for the month. Leave blank anything that does not apply.",
+    "invalid": "Enter whole numbers, without decimals.",
+    "save": "Save",
+    "cancel": "Cancel",
+    "saveError": "Could not save. Please try again.",
+    "loadError": "Could not load the bonuses for the month."
   }
 }

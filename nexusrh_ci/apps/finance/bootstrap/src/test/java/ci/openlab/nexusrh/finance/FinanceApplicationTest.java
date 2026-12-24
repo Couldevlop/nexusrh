@@ -68,13 +68,14 @@ class FinanceApplicationTest {
                 int n = RECEIVED.size();
                 String answer = switch (mode) {
                     case "bad" -> "{\"message\":\"Bad Request Exception\",\"error\":\"bad_request\",\"errors\":{\"pointOfSale\":\"is not valid\"}}";
+                    case "bad-unknown" -> "{\"message\":\"Bad Request Exception\",\"validation\":[\"clientNcc inconnu\"]}";
                     case "crash" -> "<html>oups</html>";
                     default -> refund ? "{\"ncc\":\"1\",\"reference\":\"A1234567A27%03d\",\"token\":\"https://dgi.test/v/a\",\"warning\":false,\"balance_sticker\":8}".formatted(n)
                             : ("{\"ncc\":\"1\",\"reference\":\"1234567A27%03d\",\"token\":\"https://dgi.test/v/f\",\"warning\":true,\"balance_sticker\":9,"
                             + "\"invoice\":{\"id\":\"e2b2-%d\",\"amount\":%s,\"items\":[{\"id\":\"it-1\"}]}}").formatted(n, n, JSON.readTree(body).path("items").path(0).path("amount"));
                 };
                 byte[] out = answer.getBytes(StandardCharsets.UTF_8);
-                ex.sendResponseHeaders(mode.equals("bad") ? 400 : mode.equals("crash") ? 500 : 201, out.length);
+                ex.sendResponseHeaders(mode.startsWith("bad") ? 400 : mode.equals("crash") ? 500 : 201, out.length);
                 ex.getResponseBody().write(out);
                 ex.close();
             });
@@ -242,6 +243,15 @@ class FinanceApplicationTest {
         assertThat(c.path("status").asString()).isEqualTo("REJECTED");
         assertThat(c.path("errorDetail").asString()).isEqualTo("Bad Request Exception : {\"pointOfSale\":\"is not valid\"}");
         assertThat(jdbc.sql("SELECT kind FROM platform.billing_alerts").query(String.class).list()).containsExactly("fne_rejected");
+    }
+
+    @Test
+    void unRefusAuFormatInconnuEstMontreEnEntier() throws Exception {
+        production();
+        document(tenant(), "NX-2027-0004", "invoice", "due", null);
+        mode = "bad-unknown";
+        certify.sweep();
+        assertThat(ok("GET", "/internal/v1/fne/certifications", null).path(0).path("errorDetail").asString()).contains("clientNcc inconnu");
     }
 
     @Test

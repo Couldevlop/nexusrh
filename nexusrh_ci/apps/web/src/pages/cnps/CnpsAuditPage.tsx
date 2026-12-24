@@ -227,12 +227,13 @@ export default function CnpsAuditPage() {
   const [draftParams, setDraftParams] = useState<AuditParams>(defaultParams)
   // Multi-filiales : '' = tout le tenant (ventilation par filiale), sinon une filiale.
   const hasSubsidiaries = useAuthStore(s => s.tenantConfig?.hasSubsidiaries === true)
+  const role = useAuthStore(s => s.user?.role ?? '')
   const [legalEntityId, setLegalEntityId] = useState<string>('')
 
   const { data: entitiesData } = useQuery<{ data: LegalEntityOption[] }>({
     queryKey: ['legal-entities-for-cnps'],
     queryFn: () => api.get('/settings/legal-entities').then(r => r.data),
-    enabled: hasSubsidiaries,
+    enabled: hasSubsidiaries && role !== 'readonly',
   })
   const legalEntities = entitiesData?.data ?? []
   const selectedEntity = legalEntities.find(le => le.id === legalEntityId) ?? null

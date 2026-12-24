@@ -63,7 +63,9 @@ vi.mock('./referentiels.service.js', () => ({
 
 vi.mock('../../services/meilisearch.js', () => ({
   ensureIndex: (...a: unknown[]) => ensureIndexMock(...a),
+  meiliClient: () => ({ isHealthy: async () => searchEngine.up }),
 }))
+const searchEngine = vi.hoisted(() => ({ up: true }))
 
 import authPlugin from '../../plugins/auth.js'
 import { referentielsRoutes } from './referentiels.routes.js'
@@ -304,6 +306,21 @@ describe('POST /referentiels/seed', () => {
       headers: { authorization: `Bearer ${token}` },
     })
     expect(res.statusCode).toBe(403)
+  })
+})
+
+describe('moteur de recherche arrêté', () => {
+  it.each([['seed', seedMock], ['reindex', reindexMock]] as const)('POST /referentiels/%s → 503 explicite', async (route, mock) => {
+    searchEngine.up = false
+    mock.mockRejectedValueOnce(new Error('fetch failed http://internal'))
+    const res = await app.inject({
+      method: 'POST', url: `/referentiels/${route}`,
+      headers: { authorization: `Bearer ${tokenFor(app, 'super_admin')}` },
+    })
+    searchEngine.up = true
+    expect(res.statusCode).toBe(503)
+    expect(res.body).not.toContain('internal')
+    expect(JSON.parse(res.body).error).toMatch(/moteur de recherche est indisponible/)
   })
 })
 

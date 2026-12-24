@@ -67,6 +67,8 @@ interface PayrollRule {
   formula: string | null; rate: string | null; ceiling_type: string | null
   is_active: boolean; order: number; description: string | null
   subject_social?: boolean | null; subject_tax?: boolean | null
+  /** Gain ou retenue propre à l'entreprise, saisi chaque mois dans la paie. */
+  custom?: boolean
 }
 interface LegalEntity {
   id: string; name: string; rccm: string | null; cnps_number: string | null
@@ -1615,10 +1617,18 @@ function AbsenceTypesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
 }
 
 // ── Tab: Rubriques de paie ────────────────────────────────────────────────────
+const EMPTY_RULE = { code: '', name: '', type: 'earning', description: '' }
+/** Rubriques standard : calculées par la législation, jamais désactivées ici. */
+const STANDARD_RULE_CODE = /^[1-6]\d{3}$/
+
 function PayrollRulesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
   const { t } = useTranslation('settings')
   const [showNew, setShowNew] = useState(false)
-  const [form, setForm] = useState({ code: '', name: '', type: 'earning', formula: '', rate: '', description: '' })
+  const [form, setForm] = useState(EMPTY_RULE)
+  const [ruleError, setRuleError] = useState<string | null>(null)
+  const onRuleError = (err: unknown) => setRuleError(
+    (err as { response?: { data?: { error?: string } } }).response?.data?.error ?? t('payrollRules.error'))
+  const refreshRules = () => { setRuleError(null); void qc.invalidateQueries({ queryKey: ['settings-payroll-rules'] }) }
 
   const { data } = useQuery<{ data: PayrollRule[] }>({
     queryKey: ['settings-payroll-rules'],
@@ -1627,25 +1637,27 @@ function PayrollRulesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
   const rules = data?.data ?? []
 
   const create = useMutation({
-    mutationFn: (d: typeof form) => api.post('/settings/payroll-rules', {
-      ...d, rate: d.rate ? parseFloat(d.rate) : null
-    }),
-    onSuccess: () => { setShowNew(false); void qc.invalidateQueries({ queryKey: ['settings-payroll-rules'] }) },
+    mutationFn: (d: typeof form) => api.post('/settings/payroll-rules', d),
+    onSuccess: () => { setShowNew(false); setForm(EMPTY_RULE); refreshRules() },
+    onError: onRuleError,
   })
   const toggleActive = useMutation({
     mutationFn: ({ id, is_active }: { id: string; is_active: boolean }) =>
       api.patch(`/settings/payroll-rules/${id}`, { is_active }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['settings-payroll-rules'] }),
+    onSuccess: refreshRules,
+    onError: onRuleError,
   })
   const remove = useMutation({
     mutationFn: (id: string) => api.delete(`/settings/payroll-rules/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['settings-payroll-rules'] }),
+    onSuccess: refreshRules,
+    onError: onRuleError,
   })
   // Assujettissement CNPS / ITS d'une rubrique de gain : null = règle du pack
   const setSubject = useMutation({
     mutationFn: ({ id, field, value }: { id: string; field: 'subject_social' | 'subject_tax'; value: boolean | null }) =>
       api.patch(`/settings/payroll-rules/${id}`, { [field]: value }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['settings-payroll-rules'] }),
+    onSuccess: refreshRules,
+    onError: onRuleError,
   })
   const subjectValue = (v: boolean | null | undefined) => (v === true ? 'yes' : v === false ? 'no' : 'pack')
   const parseSubject = (v: string): boolean | null => (v === 'yes' ? true : v === 'no' ? false : null)
@@ -1656,11 +1668,12 @@ function PayrollRulesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
         <p className="text-sm text-muted-foreground">
           {t('payrollRules.count', { count: rules.length })}
         </p>
-        <button onClick={() => setShowNew(true)}
+        <button onClick={() => { setRuleError(null); setShowNew(true) }}
           className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90">
           <Plus className="h-4 w-4" /> {t('payrollRules.add')}
         </button>
       </div>
+      {ruleError && !showNew && <p role="alert" className="text-sm text-destructive">{ruleError}</p>}
 
       <div className="rounded-xl border border-border bg-card overflow-hidden">
         <table className="w-full text-sm">
@@ -1693,7 +1706,9 @@ function PayrollRulesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
                     <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${typeInfo.color}`}>{typeInfo.label}</span>
                   </td>
                   <td className="p-3 font-mono text-xs">
-                    {r.formula ?? (r.rate ? `${(parseFloat(r.rate) * 100).toFixed(2)} %` : '—')}
+                    {r.custom
+                      ? <span className="font-sans">{t('payrollRules.monthlyAmount')}</span>
+                      : r.formula ?? (r.rate ? `${(parseFloat(r.rate) * 100).toFixed(2)} %` : '—')}
                   </td>
                   {(['subject_social', 'subject_tax'] as const).map(field => (
                     <td key={field} className="p-3">
@@ -1715,12 +1730,17 @@ function PayrollRulesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
                     </span>
                   </td>
                   <td className="p-3 flex items-center gap-2">
-                    <button onClick={() => toggleActive.mutate({ id: r.id, is_active: !r.is_active })}
-                      className="text-xs text-muted-foreground hover:text-foreground">
-                      {r.is_active ? t('payrollRules.deactivate') : t('payrollRules.activate')}
-                    </button>
-                    <button onClick={async () => { if (await confirmDialog({ message: t('payrollRules.confirmDelete'), danger: true })) remove.mutate(r.id) }}
-                      className="text-red-400 hover:text-red-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                    {!r.custom && STANDARD_RULE_CODE.test(r.code) ? (
+                      <span className="text-xs text-muted-foreground">{t('payrollRules.standard')}</span>
+                    ) : (<>
+                      <button onClick={() => toggleActive.mutate({ id: r.id, is_active: !r.is_active })}
+                        className="text-xs text-muted-foreground hover:text-foreground">
+                        {r.is_active ? t('payrollRules.deactivate') : t('payrollRules.activate')}
+                      </button>
+                      <button aria-label={t('payrollRules.delete')}
+                        onClick={async () => { if (await confirmDialog({ message: t('payrollRules.confirmDelete'), danger: true })) remove.mutate(r.id) }}
+                        className="text-red-400 hover:text-red-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </>)}
                   </td>
                 </tr>
               )
@@ -1737,14 +1757,14 @@ function PayrollRulesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-medium text-muted-foreground">{t('payrollRules.form.code')}</label>
-                  <input value={form.code} onChange={e => setForm(p => ({ ...p, code: e.target.value }))}
+                  <input value={form.code} maxLength={10} onChange={e => setForm(p => ({ ...p, code: e.target.value }))}
                     className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none" placeholder={t('payrollRules.form.codePlaceholder')} />
                 </div>
                 <div>
                   <label className="text-xs font-medium text-muted-foreground">{t('payrollRules.form.type')}</label>
                   <select value={form.type} onChange={e => setForm(p => ({ ...p, type: e.target.value }))}
                     className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none">
-                    {RULE_TYPE_KEYS.map(v => <option key={v} value={v}>{t(`ruleTypes.${v}`)}</option>)}
+                    {(['earning', 'deduction'] as const).map(v => <option key={v} value={v}>{t(`ruleTypes.${v}`)}</option>)}
                   </select>
                 </div>
               </div>
@@ -1754,23 +1774,15 @@ function PayrollRulesTab({ qc }: { qc: ReturnType<typeof useQueryClient> }) {
                   className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none" placeholder={t('payrollRules.form.labelPlaceholder')} />
               </div>
               <div>
-                <label className="text-xs font-medium text-muted-foreground">{t('payrollRules.form.formula')}</label>
-                <input value={form.formula} onChange={e => setForm(p => ({ ...p, formula: e.target.value }))}
-                  className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm font-mono outline-none" placeholder={t('payrollRules.form.formulaPlaceholder')} />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-muted-foreground">{t('payrollRules.form.rate')}</label>
-                <input value={form.rate} onChange={e => setForm(p => ({ ...p, rate: e.target.value }))}
-                  type="number" step="0.001" className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none" />
-              </div>
-              <div>
                 <label className="text-xs font-medium text-muted-foreground">{t('payrollRules.form.description')}</label>
                 <input value={form.description} onChange={e => setForm(p => ({ ...p, description: e.target.value }))}
                   className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none" />
               </div>
             </div>
+            <p className="mt-3 text-xs text-muted-foreground">{t('payrollRules.form.hint')}</p>
+            {ruleError && <p role="alert" className="mt-3 text-sm text-destructive">{ruleError}</p>}
             <div className="mt-5 flex gap-2 justify-end">
-              <button onClick={() => setShowNew(false)} className="rounded-lg border border-border px-4 py-2 text-sm hover:bg-accent">{t('payrollRules.form.cancel')}</button>
+              <button onClick={() => { setShowNew(false); setRuleError(null) }} className="rounded-lg border border-border px-4 py-2 text-sm hover:bg-accent">{t('payrollRules.form.cancel')}</button>
               <button onClick={() => create.mutate(form)} disabled={!form.code || !form.name || create.isPending}
                 className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground hover:opacity-90 disabled:opacity-50">
                 {create.isPending ? t('payrollRules.form.creating') : t('payrollRules.form.create')}

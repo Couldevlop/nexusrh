@@ -325,7 +325,7 @@
       "code": "Code",
       "label": "Libellé",
       "type": "Type",
-      "formulaOrRate": "Formule / Taux",
+      "formulaOrRate": "Calcul",
       "subjectSocial": "Soumis CNPS",
       "subjectTax": "Imposable ITS",
       "status": "Statut",
@@ -344,18 +344,20 @@
     "form": {
       "title": "Nouvelle rubrique de paie",
       "code": "Code *",
-      "codePlaceholder": "6000",
+      "codePlaceholder": "P01",
       "type": "Type *",
       "label": "Libellé *",
       "labelPlaceholder": "Prime de rendement",
-      "formula": "Formule (ex: BRUT_MENSUEL * 0.05)",
-      "formulaPlaceholder": "VAR:PRIME_RENDEMENT",
-      "rate": "Taux (si cotisation, ex: 0.063)",
       "description": "Description",
       "cancel": "Annuler",
       "create": "Créer",
-      "creating": "Création..."
-    }
+      "creating": "Création...",
+      "hint": "Le montant se saisit chaque mois, par salarié, dans la page Paie. Un gain est soumis à la CNPS et à l'ITS, sauf si vous l'exonérez dans le tableau. Les cotisations et l'impôt sont calculés automatiquement."
+    },
+    "standard": "Rubrique standard",
+    "delete": "Supprimer",
+    "monthlyAmount": "Montant saisi chaque mois",
+    "error": "Enregistrement impossible. Réessayez."
   },
   "legalEntities": {
     "countries": {
