@@ -2691,8 +2691,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
     },
   })
 
-  // Même critère que generate-users : un compte quel que soit son rôle.
   // ── GET /settings/import/users-status ──────────────────────────────────────
+  // Même critère que generate-users : un compte quel que soit son rôle.
   fastify.get('/import/users-status', {
     preHandler: [fastify.authorize('admin', 'hr_manager')],
     handler: async (request, reply) => {

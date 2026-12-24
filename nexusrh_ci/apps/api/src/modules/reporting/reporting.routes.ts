@@ -11,8 +11,7 @@ type ClosedMonthRow = {
 }
 
 /**
- * Évolution mensuelle de la paie des périodes clôturées. Sans restriction : totaux
- * de la période (historique). Avec périmètre filiale : recalculés sur les SEULS
+ * Évolution mensuelle de la paie des périodes clôturées, calculée sur les SEULS
  * bulletins des salariés du périmètre (jamais la masse salariale des autres filiales).
  */
 function closedPayrollByMonth(
@@ -21,19 +20,9 @@ function closedPayrollByMonth(
   const params: unknown[] = monthLike === null ? [] : [monthLike]
   const monthFilter = monthLike === null ? '' : 'AND pp.month LIKE $1'
   const lim = limit === null ? '' : ` LIMIT ${Math.trunc(limit)}`
-  if (scopeSql === 'TRUE') {
-    return pool.query(
-      // Groupe à filiales : la période consolidée contient déjà ses filiales
-      // (parent_period_id) — les additionner doublait la masse salariale.
-      `SELECT pp.month, SUM(pp.total_gross)::int AS total_gross, SUM(pp.total_net)::int AS total_net,
-              SUM(pp.total_cnps)::int AS total_cnps, SUM(COALESCE(pp.total_its,0))::int AS total_its,
-              (SELECT COUNT(*)::int FROM "${schema}".pay_slips ps WHERE ps.month = pp.month) AS employees_count
-         FROM "${schema}".pay_periods pp
-        WHERE pp.status = 'closed' AND pp.parent_period_id IS NULL ${monthFilter}
-        GROUP BY pp.month ORDER BY pp.month ${order}${lim}`,
-      params,
-    )
-  }
+  // Toujours depuis les bulletins, jamais les totaux stockés sur la période : ils
+  // sont vides pour un historique importé, et comptés deux fois (groupe + filiales)
+  // dans une entreprise à filiales.
   return pool.query(
     `SELECT pp.month,
             COALESCE(SUM(ps.gross_salary),0)::int AS total_gross,
