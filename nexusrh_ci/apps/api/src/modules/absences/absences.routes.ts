@@ -397,14 +397,31 @@ const absencesRoutes: FastifyPluginAsync = async (fastify) => {
         for (let i = 0; i < validationLevel; i++) trail.push({ ...trailEntry(i, steps[i]!, creator, false), onCreation: true })
       }
 
+      // Une même journée ne se pose pas deux fois : la paie la compterait double.
+      // Deux demi-journées le même jour restent possibles. La RH peut enregistrer
+      // un AUTRE type sur la période (arrêt maladie pendant un congé).
       const res = await rawPool.query(
         `INSERT INTO "${schema}".absences
            (employee_id, absence_type_id, start_date, end_date, days, half_day, reason,
             status, created_by, validation_level, approval_trail)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'submitted',$8,$9,$10::jsonb) RETURNING *`,
+         SELECT $1::uuid,$2::uuid,$3::date,$4::date,$5::numeric,$6::boolean,$7::text,'submitted',$8::uuid,$9::int,$10::jsonb
+          WHERE NOT EXISTS (
+            SELECT 1 FROM "${schema}".absences a
+             WHERE a.employee_id = $1::uuid
+               AND a.status IN ('pending', 'submitted', 'approved')
+               AND a.start_date <= $4::date AND a.end_date >= $3::date
+               AND NOT (COALESCE(a.half_day, false) AND $6::boolean)
+               AND (a.absence_type_id = $2::uuid OR NOT $11::boolean))
+         RETURNING *`,
         [employeeId, body.absenceTypeId, body.startDate, body.endDate, days, body.halfDay ?? false, body.reason ?? null,
-         request.user.sub, validationLevel, JSON.stringify(trail)]
+         request.user.sub, validationLevel, JSON.stringify(trail), isHrRole]
       )
+      if (!res.rows[0]) {
+        return reply.status(409).send({
+          error: 'Une absence est déjà enregistrée sur tout ou partie de cette période.',
+          code: 'ABSENCE_OVERLAP',
+        })
+      }
 
       // Incrémenter pending dans absence_balances
       const year = start.getFullYear()
