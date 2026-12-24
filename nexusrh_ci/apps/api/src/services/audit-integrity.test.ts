@@ -135,6 +135,34 @@ describe('Contrôle de la chaîne', () => {
     expect(v.brokenAt?.reason).toBe('hash_mismatch')
   })
 
+  /** Trois entrées dont la 2 et la 3 se sont croisées : 1 → 3 → 4, et 2 → 3. */
+  type Row = ReturnType<typeof chain>[number]
+  function croisees() {
+    const [e1, e2, e3, e4] = chain(4) as [Row, Row, Row, Row]
+    const relink = (r: Row, prev: Row) => { r.prev_hash = prev.entry_hash; r.entry_hash = entryDigest(r, r.prev_hash) }
+    relink(e3, e1); relink(e2, e3); relink(e4, e3)
+    return [e1, e2, e3, e4]
+  }
+
+  it('deux écritures simultanées (rangs croisés) ne sont pas une falsification, et sont comptées', async () => {
+    const v = await verifyChain('tenant_x', db(croisees()))
+    expect(v).toMatchObject({ checked: 4, intact: true, brokenAt: null, concurrent: 1 })
+  })
+
+  it('un maillon croisé dont le contenu a été réécrit reste une rupture', async () => {
+    const rows = croisees()
+    rows[1]!.action = 'payroll.closed'
+    expect((await verifyChain('tenant_x', db(rows))).intact).toBe(false)
+  })
+
+  it('un lien vers une entrée écrite bien plus tard n’est pas une écriture simultanée', async () => {
+    const rows = croisees()
+    rows[2]!.created_at = '2026-11-08T11:30:00.123456Z'
+    rows[2]!.entry_hash = entryDigest(rows[2]!, rows[2]!.prev_hash)
+    for (const i of [1, 3]) { rows[i]!.prev_hash = rows[2]!.entry_hash; rows[i]!.entry_hash = entryDigest(rows[i]!, rows[i]!.prev_hash) }
+    expect((await verifyChain('tenant_x', db(rows))).intact).toBe(false)
+  })
+
   it('signale la première rupture, pas la dernière', async () => {
     const rows = chain(6)
     rows[1]!.action = 'x'
