@@ -39,7 +39,9 @@ export async function referentielsRoutes(app: FastifyInstance): Promise<void> {
         },
       },
     },
-    preHandler: [app.authenticate, app.authorize('admin', 'hr_manager', 'hr_officer', 'manager', 'employee', 'readonly', 'raf_site')],
+    // Connexion vérifiée avant la saisie : sans jeton, 401 même si la recherche est mal formée.
+    preValidation: [app.authenticate],
+    preHandler: [app.authorize('admin', 'hr_manager', 'hr_officer', 'manager', 'employee', 'readonly', 'raf_site')],
   }, async (req, reply) => {
     try {
       // Forme garantie par le schéma `querystring` de la route (Fastify/Ajv).

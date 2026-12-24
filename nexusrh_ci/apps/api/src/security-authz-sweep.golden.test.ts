@@ -288,7 +288,7 @@ describe('Balayage autorisation — toutes les routes', () => {
     const failures: string[] = []
     for (const [i, r] of routes.entries()) {
       if (PUBLIC_ROUTES.has(r.key)) continue
-      const res = await app.inject({ method: r.method as 'GET', url: concretize(r.path) + (r.path.endsWith('/search') ? '?q=x' : ''), remoteAddress: address(i) })
+      const res = await app.inject({ method: r.method as 'GET', url: concretize(r.path), remoteAddress: address(i) })
       // Attendu : 401 (auth) ou 403 (garde amont) ; 503 toléré (maintenance).
       // Un 429 serait une route NON vérifiée : d'où une adresse par requête.
       if (![401, 403, 503].includes(res.statusCode)) {
