@@ -188,7 +188,9 @@
     "colPayment": "Paiement",
     "payStatus": {
       "paid": "Payé",
-      "pending": "En attente"
+      "pending": "En attente",
+      "processing": "Virement en cours",
+      "failed": "Échec"
     },
     "empty": "Aucun bulletin pour cette période"
   },

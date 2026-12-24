@@ -100,9 +100,10 @@ function sendBank(sub: string, role = 'admin') {
 function mmHappyPath() {
   queryMock
     .mockResolvedValueOnce({ rows: [{
-      id: SLIP, employee_id: ADMIN_B, net_payable: '150000', month: '2026-12', payment_status: 'pending_payment',
+      id: SLIP, employee_id: ADMIN_B, net_payable: '150000', month: '2026-12', payment_status: 'pending',
       first_name: 'Awa', last_name: 'Koné', mobile_money_provider: 'wave', mobile_money_phone: '+2250711122233',
     }] })
+    .mockResolvedValueOnce({ rows: [{ id: SLIP }] }) // bulletin réservé
     .mockResolvedValue({ rows: [] })
   initiateTransferMock.mockResolvedValueOnce({ success: true, status: 'completed', transactionId: 'TX1' })
 }
@@ -219,6 +220,7 @@ describe('chemins voisins — même garde', () => {
   }
   function failedPayment() {
     queryMock.mockImplementation((sql: string) => {
+      if (sql.includes("= 'processing'")) return Promise.resolve({ rows: [{ id: SLIP }] })
       if (sql.includes('mobile_money_payments mp')) {
         return Promise.resolve({ rows: [{
           id: '22222222-2222-4222-8222-222222222222', employee_id: ADMIN_B, pay_slip_id: SLIP, provider: 'wave',

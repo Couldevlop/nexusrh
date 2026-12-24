@@ -188,7 +188,9 @@
     "colPayment": "Payment",
     "payStatus": {
       "paid": "Paid",
-      "pending": "Pending"
+      "pending": "Pending",
+      "processing": "Transfer in progress",
+      "failed": "Failed"
     },
     "empty": "No payslip for this period"
   },

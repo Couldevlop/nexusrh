@@ -9,6 +9,7 @@ vi.mock('../config.js', () => ({
     database: { url: 'postgresql://test', poolMin: 1, poolMax: 2 },
     redis: { url: 'redis://localhost:6380' },
     mobileMoney: {
+      simulationSchemas: ['tenant_demo'],
       wave:   { apiKey: '', apiUrl: 'https://wave.test', webhookSecret: 'w' },
       mtn:    { apiKey: '', apiUrl: 'https://mtn.test', subscriptionKey: 's', env: 'sandbox', webhookSecret: 'm' },
       orange: { apiKey: '', apiUrl: 'https://orange.test', merchantKey: 'o', webhookSecret: 'r' },
@@ -21,6 +22,7 @@ vi.mock('@nexusrhci/shared/crypto', () => ({
   decryptStoredValue: vi.fn((v: string | null | undefined) => v ?? null),
 }))
 
+import { config } from '../config.js'
 import {
   normalizeMmProvider, CI_MM_PHONE_RE, verifyNumber, initiateTransfer, resolveMmCreds,
   resolveAggregator,
@@ -107,6 +109,19 @@ describe('initiateTransfer', () => {
     queryMock.mockResolvedValueOnce({ rows: [] }) // pas de config tenant, env vide
     const r = await initiateTransfer('tenant_x', 'wave', { phone: '+2250712345678', amount: 150000, reference: 'R' })
     expect(['completed', 'failed']).toContain(r.status)
+  })
+  it('en production sans opérateur : échec explicite, jamais un faux « payé » (sauf démo déclarée)', async () => {
+    const cfg = config as { env: string }
+    cfg.env = 'production'
+    const spy = vi.spyOn(Math, 'random').mockReturnValue(0.99)
+    try {
+      queryMock.mockResolvedValue({ rows: [] })
+      const p = { phone: '+2250712345678', amount: 150000, reference: 'R' }
+      const real = await initiateTransfer('tenant_client', 'wave', p)
+      expect(real).toMatchObject({ success: false, status: 'failed' })
+      expect(real.error).toContain('Aucun opérateur Mobile Money configuré')
+      expect((await initiateTransfer('tenant_demo', 'wave', p)).status).toBe('completed')
+    } finally { cfg.env = 'test'; spy.mockRestore() }
   })
 })
 
