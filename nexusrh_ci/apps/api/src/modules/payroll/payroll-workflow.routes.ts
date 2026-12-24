@@ -24,7 +24,7 @@ import { z } from 'zod'
 import { pool } from '../../db/pool.js'
 import { LEGISLATION_PACKS, getLegislationPack } from '../../services/legislation-packs.js'
 import { calculatePayrollCI, transportZoneFromCity } from '../../services/payroll-engine-ci.js'
-import { VARIABLE_ELEMENTS_SQL, treatmentFromRows, type VariableElementRow } from '../../services/payroll-variable-elements.js'
+import { VARIABLE_ELEMENTS_SQL, customItemsFromRows, loadCustomVariables, treatmentFromRows, type VariableElementRow } from '../../services/payroll-variable-elements.js'
 import { getWorkingDays } from '../../services/payroll-absences.service.js'
 import { loadEffectiveAttendancePayrollSettings } from '../../services/attendance-payroll.service.js'
 import {
@@ -252,7 +252,11 @@ const variableValuesSchema = z.object(Object.fromEntries(RAF_VARIABLE_CODES.map(
   code,
   z.number().int().min(0).max(code === UNJUSTIFIED_ABSENCE_CODE ? MAX_UNJUSTIFIED_ABSENCE_DAYS : MAX_VARIABLE_AMOUNT).optional(),
 ]))).strict()
-const variablesBodySchema = z.object({ values: variableValuesSchema }).strict()
+const variablesBodySchema = (custom: readonly string[]) => z.object({
+  values: variableValuesSchema.extend(Object.fromEntries(
+    custom.map(code => [code, z.number().int().min(0).max(MAX_VARIABLE_AMOUNT).optional()]),
+  )).strict(),
+}).strict()
 const validateBodySchema = z.object({ mode: z.enum(['entered', 'none']) }).strict()
 
 async function assertMultiCountryTenant(
@@ -595,7 +599,7 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
             `${VARIABLE_ELEMENTS_SQL(schema)}
              WHERE ve.employee_id = $1 AND ve.period_id = $2`,
             [emp.id, id],
-          ).catch(() => ({ rows: [] as VariableElementRow[] }))
+          )
           for (const v of velRes.rows) varEls[v.rule_code] = parseInt(v.amount)
           const variableTreatment = treatmentFromRows(velRes.rows)
           // Absences injustifiées saisies par le RAF : des JOURS, retenus sur la base
@@ -624,6 +628,7 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
             legislationPack:  pack,
             transportZone,
             variableTreatment,
+            customItems: customItemsFromRows(velRes.rows),
           })
           totalGross += result.grossSalary
           totalNet   += result.netPayable
@@ -731,7 +736,10 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.send({
           data: {
             period: { id: period.id, month: period.month, status: period.status, legislationPackCode: pack.code },
-            codes: RAF_VARIABLE_CODES.map(code => ({ code, label: RAF_VARIABLE_LABELS[code], unit: code === UNJUSTIFIED_ABSENCE_CODE ? 'days' : 'fcfa' })),
+            codes: [
+              ...RAF_VARIABLE_CODES.map(code => ({ code, label: RAF_VARIABLE_LABELS[code], unit: code === UNJUSTIFIED_ABSENCE_CODE ? 'days' : 'fcfa' })),
+              ...(await loadCustomVariables(pool, schema)).map(v => ({ ...v, unit: 'fcfa' })),
+            ],
             editable: period.status === 'sent_to_sites',
             rows: readiness.employees,
             readiness: { ...readiness, employees: undefined },
@@ -756,12 +764,6 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
       const { id, employeeId } = request.params as { id: string; employeeId: string }
       if (!UUID_RE.test(employeeId)) return reply.status(400).send({ error: 'Identifiant de salarié invalide' })
       if (isSelfAction(request, employeeId)) return reply.status(403).send({ error: SELF_ACTION_ERROR })
-      const body = variablesBodySchema.safeParse(request.body ?? {})
-      if (!body.success) {
-        return reply.status(400).send({
-          error: `Valeurs invalides : montants en FCFA entiers positifs, absences injustifiées entre 0 et ${MAX_UNJUSTIFIED_ABSENCE_DAYS} jours.`,
-        })
-      }
       try {
         const loaded = await loadRafChildPeriod(schema, id, request.user, await requestHrScope(request, 'e'))
         if ('status' in loaded) return reply.status(loaded.status).send({ error: loaded.error })
@@ -769,13 +771,22 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
         if (period.status !== 'sent_to_sites') {
           return reply.status(409).send({ error: 'Période déjà soumise : les variables ne sont plus modifiables.' })
         }
+        const custom = await loadCustomVariables(pool, schema)
+        const body = variablesBodySchema(custom.map(v => v.code)).safeParse(request.body ?? {})
+        if (!body.success) {
+          return reply.status(400).send({
+            error: `Valeurs invalides : montants en FCFA entiers positifs, absences injustifiées entre 0 et ${MAX_UNJUSTIFIED_ABSENCE_DAYS} jours.`,
+          })
+        }
+        const values: Record<string, number | undefined> = body.data.values
+        const labels = new Map<string, string>([...Object.entries(RAF_VARIABLE_LABELS), ...custom.map(v => [v.code, v.label] as const)])
         const population = await loadPayrollPopulation(schema, period.month, { legalEntityId: period.legal_entity_id, employeeId })
         const emp = population.find(e => e.id === employeeId && parseInt(e.base_salary) > 0)
         if (!emp || !(await employeeInHrScope(schema, employeeId, await requestHrScope(request, 'e')))) {
           return reply.status(404).send({ error: 'Salarié introuvable dans cette filiale pour ce mois' })
         }
 
-        const entries = RAF_VARIABLE_CODES.map(code => ({ code, amount: body.data.values[code] ?? 0 }))
+        const entries = [...labels.keys()].map(code => ({ code, amount: values[code] ?? 0 }))
         const toDelete = entries.filter(e => e.amount === 0).map(e => e.code)
         const toUpsert = entries.filter(e => e.amount > 0)
         if (toDelete.length > 0) {
@@ -793,7 +804,7 @@ const payrollWorkflowRoutes: FastifyPluginAsync = async (fastify) => {
              ON CONFLICT (employee_id, rule_code, month)
                DO UPDATE SET amount = EXCLUDED.amount, period_id = EXCLUDED.period_id, label = EXCLUDED.label`,
             [employeeId, period.id, period.month,
-              toUpsert.map(e => e.code), toUpsert.map(e => RAF_VARIABLE_LABELS[e.code]), toUpsert.map(e => e.amount)],
+              toUpsert.map(e => e.code), toUpsert.map(e => labels.get(e.code) ?? e.code), toUpsert.map(e => e.amount)],
           )
         }
         // Toute modification invalide la validation de la ligne (à revalider)

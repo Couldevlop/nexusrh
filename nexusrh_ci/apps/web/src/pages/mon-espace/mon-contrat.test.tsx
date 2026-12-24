@@ -58,8 +58,8 @@ describe('MonContrat', () => {
     expect(screen.getAllByText('contract.download')).toHaveLength(2)
   })
 
-  it('option désactivée (403 featureDisabled) → message dédié, aucun document', async () => {
-    getMock.mockRejectedValue({ response: { status: 403, data: { error: 'x', featureDisabled: true } } })
+  it('option désactivée (featureDisabled) → message dédié, aucun document', async () => {
+    getMock.mockResolvedValue({ data: { data: [], featureDisabled: true } })
     wrap(<MonContrat />)
     await waitFor(() => expect(screen.getByText('contract.disabled')).toBeTruthy())
     expect(screen.queryByText('contract.download')).toBeNull()

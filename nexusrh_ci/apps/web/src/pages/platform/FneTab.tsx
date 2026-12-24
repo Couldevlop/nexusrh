@@ -110,7 +110,7 @@ function PlatformForm({ env }: { env: Env }) {
 }
 
 function Specimens() {
-  const { t } = useTranslation('platform')
+  const { t, i18n } = useTranslation('platform')
   const { t: ta } = useTranslation('accounting')
   const qc = useQueryClient()
   const [message, setMessage] = useState<Msg | null>(null)
@@ -146,7 +146,7 @@ function Specimens() {
         {data.map(s => (
           <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
             <div>
-              <p>{s.label} · {formatFCFA(s.amountFcfa)} · {s.createdAt.slice(0, 10)}</p>
+              <p>{s.label} · {formatFCFA(s.amountFcfa)} · {new Date(s.createdAt).toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' })}</p>
               {s.reference && <p className="font-mono text-xs text-green-700">{s.reference}</p>}
               <Reason code={s.errorCode} detail={s.errorDetail} />
             </div>

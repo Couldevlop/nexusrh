@@ -194,7 +194,7 @@ export default function CnpsPage() {
   const { data: entitiesData } = useQuery<{ data: LegalEntity[] }>({
     queryKey: ['legal-entities-for-cnps'],
     queryFn: () => api.get('/settings/legal-entities').then(r => r.data),
-    enabled: hasSubsidiaries,
+    enabled: hasSubsidiaries && role !== 'readonly',
   })
   const legalEntities = entitiesData?.data ?? []
   // Filiale sélectionnée retenue seulement si elle relève de la CNPS CI.

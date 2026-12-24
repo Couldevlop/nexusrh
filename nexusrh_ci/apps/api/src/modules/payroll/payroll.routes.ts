@@ -11,7 +11,7 @@ import {
   employeeCmu, loadPayrollPopulation, loadUnattachedPayableEmployees, markExpensesPaid, markSettlementPaid, previousMonth, resolveEmployeeMonth, slipPaymentMethod,
 } from '../../services/final-payslip.service.js'
 import { resolvePayrollContext } from '../../services/payroll-context-resolver.js'
-import { VARIABLE_ELEMENTS_SQL, treatmentFromRows, type VariableElementRow } from '../../services/payroll-variable-elements.js'
+import { VARIABLE_ELEMENTS_SQL, customItemsFromRows, treatmentFromRows, type VariableElementRow } from '../../services/payroll-variable-elements.js'
 import { paymentMethodLabel, renderPayslipPdf, resolvePayslipTemplateConfig, type PayslipPdfLine } from './payslip-pdf.js'
 import { scalarText } from '../../utils/scalar-text.js'
 import { getPackByCountry } from '../../services/legislation-packs.js'
@@ -260,6 +260,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
 
       const varEls: Record<string, number> = {}
       let variableTreatment: VariableTreatmentOverride | undefined
+      let customItems: ReturnType<typeof customItemsFromRows> = []
       if (periodId) {
         const velRes = await rawPool.query<VariableElementRow>(
           `${VARIABLE_ELEMENTS_SQL(schema)}
@@ -268,6 +269,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         )
         for (const v of velRes.rows) varEls[v.rule_code] = parseInt(v.amount)
         variableTreatment = treatmentFromRows(velRes.rows)
+        customItems = customItemsFromRows(velRes.rows)
       }
 
       const parsed = parseMonth(month)
@@ -302,6 +304,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         // Plafond d'exonération transport selon le lieu de travail
         transportZone:    transportZoneFromCity(workCity),
         variableTreatment,
+        customItems,
       })
 
       return reply.send({
@@ -533,6 +536,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         )
         for (const v of velRes.rows) varEls[v.rule_code] = parseInt(v.amount)
         const variableTreatment = treatmentFromRows(velRes.rows)
+        const customItems = customItemsFromRows(velRes.rows)
 
         // Prorata entrée / sortie, absences, pointage et solde de tout compte
         const monthInputs = await resolveEmployeeMonth(schema, emp, month, attendanceSettings)
@@ -565,6 +569,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
           // Plafond d'exonération transport selon le lieu de travail
           transportZone:    transportZoneFromCity(legalEntity?.city || tenant.city),
           variableTreatment,
+        customItems,
         })
 
         totalGross += result.grossSalary

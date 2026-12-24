@@ -107,6 +107,16 @@ function plafondTransport(pack: LegislationPack, zone: string | undefined): numb
   return (z && p.parZone?.[z] !== undefined) ? p.parZone[z]! : p.defaut
 }
 
+/** Montant du mois d'une rubrique propre au client. */
+export interface CustomPayItem {
+  code:   string
+  label:  string
+  type:   'earning' | 'deduction'
+  amount: number
+  social: boolean
+  tax:    boolean
+}
+
 export interface PayrollContext {
   baseSalary:      number  // FCFA brut mensuel
   workedDays:      number  // jours travaillés dans le mois (hors jours absence)
@@ -145,6 +155,13 @@ export interface PayrollContext {
    * du pack.
    */
   variableTreatment?: VariableTreatmentOverride
+  /**
+   * Rubriques créées par le client (`payroll_rules`, formule `VAR:<code>` hors
+   * des codes du moteur) et saisies pour le mois. Gain : ajouté au brut, soumis
+   * aux cotisations et à l'impôt sauf exonération paramétrée. Retenue : déduite
+   * du net, sans effet sur les assiettes.
+   */
+  customItems?: readonly CustomPayItem[]
   /**
    * Bénéficiaires CMU du salarié (packs portant `cmu`, loi n° 2014-131 ;
    * CLEISS 2025). Le salarié est toujours couvert. Conjoint : compté seulement
@@ -652,6 +669,15 @@ export function calculatePayrollCI(ctx: PayrollContext): PayrollResult {
     if (t.tax)    variablesTax    += amount
   }
 
+  // Rubriques propres au client
+  const customItems = (ctx.customItems ?? [])
+    .map(i => ({ ...i, amount: Math.max(0, Math.round(i.amount)) }))
+    .filter(i => i.amount > 0)
+  const customEarnings   = customItems.filter(i => i.type === 'earning')
+  const customDeductions = customItems.filter(i => i.type === 'deduction')
+  variablesSocial += customEarnings.filter(i => i.social).reduce((s, i) => s + i.amount, 0)
+  variablesTax    += customEarnings.filter(i => i.tax).reduce((s, i) => s + i.amount, 0)
+
   // Plafond ≤ 0 = pas de plafond (BEN, MLI, NER… : sinon base nulle, aucune cotisation)
   const plafond      = (p: number) => (p > 0 ? p : Infinity)
   const baseAtPf     = Math.min(brutProrata + variablesSocial + settlementSocial, plafond(pack.plafondCnpsAtPf))
@@ -754,6 +780,10 @@ export function calculatePayrollCI(ctx: PayrollContext): PayrollResult {
     if (amount > 0) lines.push({ code: e.code, label: variableEarningLabel(e, otLabels), type: 'earning', base: brutProrata, amount })
   }
 
+  for (const i of customEarnings) {
+    lines.push({ code: i.code, label: i.label, type: 'earning', base: brutProrata, amount: i.amount })
+  }
+
   // Ligne indemnité absence (si applicable)
   if (indemniteAbsence > 0 && absence) {
     if (absence.type === 'maternite') {
@@ -791,6 +821,11 @@ export function calculatePayrollCI(ctx: PayrollContext): PayrollResult {
   const avance = variableElements['AVANCE'] ?? 0
   if (avance > 0) lines.push({ code: '5000', label: 'Avance sur salaire', type: 'deduction', base: 0, amount: avance })
 
+  for (const i of customDeductions) {
+    lines.push({ code: i.code, label: i.label, type: 'deduction', base: 0, amount: i.amount })
+  }
+  const retenuesClient = customDeductions.reduce((s, i) => s + i.amount, 0)
+
   // Avantage en nature : valorisé dans le brut (soumis CNPS / ITS) puis repris
   // en retenue, l'avantage ayant déjà été fourni en nature (logement, véhicule…).
   const avantageNature = Math.max(0, variableElements['AVANTAGE_NATURE'] ?? 0)
@@ -814,7 +849,7 @@ export function calculatePayrollCI(ctx: PayrollContext): PayrollResult {
   }
 
   // ── ÉTAPE 5 : Totaux ─────────────────────────────────────────────────────────
-  const totalRetenues = totalCnpsSal + its + avance + mutuelleSal + avantageNature + cmuSal
+  const totalRetenues = totalCnpsSal + its + avance + mutuelleSal + avantageNature + cmuSal + retenuesClient
   const netPayable    = Math.max(0, grossSalary - totalRetenues) + reimbursement
   const employerCost  = grossSalary + totalCnpsPat + mutuellePat + cmuPat
 

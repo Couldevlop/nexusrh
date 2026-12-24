@@ -67,7 +67,9 @@
     "PRIME_ANCIENNETE": "Prime ancienneté",
     "PRIME_TRANSPORT": "Prime transport",
     "PRIME_PANIER": "Prime panier",
-    "ABSENCE_INJ": "Absences injustifiées"
+    "ABSENCE_INJ": "Absences injustifiées",
+    "GRATIFICATION": "Gratification",
+    "AVANCE": "Avance / acompte"
   },
   "missing": {
     "marital_status": "situation familiale",

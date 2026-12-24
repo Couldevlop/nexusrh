@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Navigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { Plus, Loader2, UserCircle } from 'lucide-react'
@@ -10,7 +11,13 @@ interface Member {
   role: string; is_active: boolean; last_login_at: string | null
 }
 
+/** La gestion des membres est réservée au propriétaire du cabinet (l'API la refuse aux autres). */
 export default function AgencyMembers() {
+  const isOwner = useAuthStore((s) => s.user?.role === 'agency_owner')
+  return isOwner ? <MembersPage /> : <Navigate to="/agency/dashboard" replace />
+}
+
+function MembersPage() {
   const { t } = useTranslation('agency')
   const qc = useQueryClient()
   const [showForm, setShowForm] = useState(false)

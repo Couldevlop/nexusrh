@@ -261,9 +261,11 @@ export default function RecruitmentPage() {
     queryFn: () => api.get('/employees/departments').then(r => r.data).catch(() => ({ data: [] })),
   })
 
+  const canUseAi = useAuthStore((s) => ['admin', 'hr_manager', 'hr_officer'].includes(s.user?.role ?? ''))
   const { data: aiCaps } = useQuery<{ claude: boolean; mistral: boolean }>({
     queryKey: ['recruitment-ai-caps'],
     queryFn: () => api.get('/recruitment/ai/capabilities').then(r => r.data),
+    enabled: canUseAi,
   })
 
   const createJob = useMutation({

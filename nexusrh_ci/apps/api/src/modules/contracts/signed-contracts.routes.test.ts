@@ -155,11 +155,11 @@ describe('Options tenant', () => {
 })
 
 describe('Self-service « Mon contrat »', () => {
-  it('option désactivée → 403 featureDisabled sur la liste ET le téléchargement', async () => {
+  it('option désactivée → liste vide signalée, téléchargement refusé (403)', async () => {
     db.employeeAccess = false
     const list = await app.inject({ method: 'GET', url: '/contracts/signed/me', headers: auth(app, 'employee', ME) })
-    expect(list.statusCode).toBe(403)
-    expect(JSON.parse(list.body).featureDisabled).toBe(true)
+    expect(list.statusCode).toBe(200)
+    expect(JSON.parse(list.body)).toEqual({ data: [], featureDisabled: true })
     const file = await app.inject({ method: 'GET', url: `/contracts/signed/me/${DOC}/file`, headers: auth(app, 'employee', ME) })
     expect(file.statusCode).toBe(403)
     expect(sqlCalls().some((s) => s.includes('employee_documents'))).toBe(false)

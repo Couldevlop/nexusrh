@@ -5,6 +5,7 @@ import { useTranslation, Trans } from 'react-i18next'
 import type { TFunction } from 'i18next'
 import { api, formatFCFA, formatMonth } from '@/lib/api'
 import { recentMonths } from '@/lib/months'
+import { PayrollVariablesCard } from './PayrollVariablesCard'
 import { useAuthStore } from '@/stores/authStore'
 import { PayrollStatusBadge, PayrollWorkflowModal, formatDateTime, type PendingWith } from './PayrollWorkflowModal'
 import {
@@ -41,6 +42,7 @@ export default function PayrollPage() {
   const user = useAuthStore(s => s.user)
   const tenantConfig = useAuthStore(s => s.tenantConfig)
   const hasSubsidiaries = tenantConfig?.hasSubsidiaries === true
+  const canEditVariables = useAuthStore(s => s.user?.role === 'admin' || s.user?.role === 'hr_manager')
 
   const [selectedMonth, setSelectedMonth] = useState<string>('')
   const [selectedEntityId, setSelectedEntityId] = useState<string>('')
@@ -154,6 +156,8 @@ export default function PayrollPage() {
       )}
 
       {/* Clôture */}
+      {!hasSubsidiaries && canEditVariables && <PayrollVariablesCard />}
+
       <div className="rounded-xl border border-border bg-card p-6">
         <h2 className="font-semibold mb-1 flex items-center gap-2">
           <Lock className="h-4 w-4" /> {t('close.title')}

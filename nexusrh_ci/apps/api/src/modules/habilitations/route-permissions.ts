@@ -221,6 +221,8 @@ export const EXACT_ROUTES: Readonly<Record<string, RoutePermission>> = {
   'GET /settings/variable-elements': { fn: 'payroll', action: 'configure' },
   'POST /settings/variable-elements': { fn: 'payroll', action: 'configure' },
   'POST /payroll/periods/:month': { fn: 'payroll', action: 'configure' },
+  'GET /payroll/periods/:month/variables': { fn: 'payroll', action: 'configure' },
+  'PUT /payroll/periods/:month/variables/:employeeId': { fn: 'payroll', action: 'configure' },
   'POST /contracts': { fn: 'contracts', action: 'validate' },
   'POST /contracts/:id/renew': { fn: 'contracts', action: 'validate' },
   'PATCH /contracts/:id': { fn: 'contracts', action: 'validate' },

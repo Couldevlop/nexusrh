@@ -12,7 +12,8 @@
     "superAdmin": "Super Admin",
     "logout": "Déconnexion",
     "billing": "Facturation",
-    "leads": "Demandes et partenaires"
+    "leads": "Demandes et partenaires",
+    "openMenu": "Ouvrir le menu"
   },
   "common": {
     "loading": "Chargement...",

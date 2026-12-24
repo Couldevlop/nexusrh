@@ -279,6 +279,7 @@ describe('Feuille de variables RAF', () => {
   it('PUT : enregistre dans variable_elements et invalide la validation de la ligne', async () => {
     queryMock
       .mockResolvedValueOnce({ rows: [child()] })                 // période
+      .mockResolvedValueOnce({ rows: [{ formula: 'VAR:C_P01', label: 'Prime de salissure' }] }) // rubriques du client
       .mockResolvedValueOnce({ rows: [employee()] })              // population (salarié)
       .mockResolvedValueOnce({ rows: [] })                        // DELETE codes à 0
       .mockResolvedValueOnce({ rows: [] })                        // INSERT … ON CONFLICT
@@ -287,18 +288,19 @@ describe('Feuille de variables RAF', () => {
     const res = await app.inject({
       method: 'PUT', url: `/payroll-workflow/periods/${CHILD}/variables/${EMP}`,
       headers: { authorization: `Bearer ${tokenFor(app, 'raf_site', RAF)}` },
-      payload: { values: { HEURES_SUPP_FERIE: 12000, ABSENCE_INJ: 1 } },
+      payload: { values: { HEURES_SUPP_FERIE: 12000, ABSENCE_INJ: 1, C_P01: 4000 } },
     })
     expect(res.statusCode).toBe(200)
     expect(JSON.parse(res.body).data.validationReset).toBe(true)
     const calls = queryMock.mock.calls
     const insert = calls.find(c => String(c[0]).includes('INSERT INTO "tenant_raf".variable_elements'))!
-    expect(insert[1]).toEqual([EMP, CHILD, '2026-10', ['HEURES_SUPP_FERIE', 'ABSENCE_INJ'], expect.any(Array), [12000, 1]])
+    expect(insert[1]).toEqual([EMP, CHILD, '2026-10', ['HEURES_SUPP_FERIE', 'ABSENCE_INJ', 'C_P01'], expect.any(Array), [12000, 1, 4000]])
     expect(calls.some(c => String(c[0]).includes('DELETE FROM "tenant_raf".payroll_variable_validations'))).toBe(true)
   })
 
   it('PUT : valeurs invalides (négatif, décimal, absences > 31 j, code inconnu) → 400', async () => {
-    for (const values of [{ PRIME_RENDEMENT: -1 }, { PRIME_RENDEMENT: 10.5 }, { ABSENCE_INJ: 40 }, { AVANCE: 1000 }]) {
+    for (const values of [{ PRIME_RENDEMENT: -1 }, { PRIME_RENDEMENT: 10.5 }, { ABSENCE_INJ: 40 }, { C_INCONNU: 1000 }]) {
+      queryMock.mockResolvedValueOnce({ rows: [child()] }).mockResolvedValueOnce({ rows: [] })
       const res = await app.inject({
         method: 'PUT', url: `/payroll-workflow/periods/${CHILD}/variables/${EMP}`,
         headers: { authorization: `Bearer ${tokenFor(app, 'raf_site', RAF)}` },
@@ -306,7 +308,7 @@ describe('Feuille de variables RAF', () => {
       })
       expect(res.statusCode).toBe(400)
     }
-    expect(queryMock).not.toHaveBeenCalled()
+    expect(queryMock.mock.calls.some(c => /INSERT INTO|DELETE FROM/.test(String(c[0])))).toBe(false)
   })
 
   it('PUT : IDOR autre RAF (403) / salarié hors filiale (404) / période soumise (409)', async () => {
@@ -318,7 +320,7 @@ describe('Feuille de variables RAF', () => {
     })
     expect(other.statusCode).toBe(403)
 
-    queryMock.mockResolvedValueOnce({ rows: [child()] }).mockResolvedValueOnce({ rows: [] })
+    queryMock.mockResolvedValueOnce({ rows: [child()] }).mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [] })
     const outside = await app.inject({
       method: 'PUT', url: `/payroll-workflow/periods/${CHILD}/variables/${EMP}`,
       headers: { authorization: `Bearer ${tokenFor(app, 'raf_site', RAF)}` },

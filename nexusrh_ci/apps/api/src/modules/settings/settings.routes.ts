@@ -50,6 +50,7 @@ import { MIN_RESPONSES_CEIL, MIN_RESPONSES_FLOOR, resolveMinResponses } from '..
 import { activeSubordinates, checkNewEmployeeManager, describeSubordinates, findApex, planImportHierarchy } from '../../services/employee-hierarchy.guard.js'
 import { createsCycle } from '../../services/hierarchy.service.js'
 import { PAYROLL_VARIABLE_CODES } from '../../services/payroll-engine-ci.js'
+import { isCustomVariable, loadCustomVariables, VARIABLE_FORMULA_RE } from '../../services/payroll-variable-elements.js'
 
 // OWASP A03 — patterns de validation stricts
 const UUID_RE        = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -210,8 +211,26 @@ const patchLegalEntitySchema = createLegalEntitySchema.partial().extend({
   is_active: z.boolean().optional(),
 }).strict()
 
+const RULE_FORMULA_ERROR = 'Les cotisations et l\'impôt sont calculés par la législation du pays. Créez un gain ou une retenue : son montant se saisit chaque mois dans la paie.'
+const RULE_IN_USE_ERROR = 'Des montants sont saisis pour cette rubrique dans une paie non clôturée. Retirez-les d\'abord, ou attendez la clôture.'
+
+/**
+ * Montants d'une rubrique propre au client saisis dans une paie non clôturée :
+ * la retirer les ferait disparaître du bulletin sans prévenir.
+ */
+async function ruleHasPendingAmounts(schema: string, ruleId: string): Promise<boolean> {
+  const res = await pool.query<{ rule_code: string }>(
+    `SELECT DISTINCT ve.rule_code
+       FROM "${schema}".payroll_rules r
+       JOIN "${schema}".variable_elements ve ON r.formula = 'VAR:' || ve.rule_code
+       JOIN "${schema}".pay_periods p ON p.id = ve.period_id
+      WHERE r.id = $1 AND p.status <> 'closed'`, [ruleId],
+  )
+  return (res?.rows ?? []).some(r => isCustomVariable(r.rule_code ?? ''))
+}
+
 const createPayrollRuleSchema = z.object({
-  code:         z.string().min(1).max(20),
+  code:         z.string().min(1).max(10).regex(/^[A-Za-z0-9_-]+$/),
   name:         z.string().min(1).max(200),
   type:         z.enum(['earning', 'deduction', 'employee_contribution', 'employer_contribution']),
   formula:      z.string().max(500).optional().nullable(),
@@ -1970,7 +1989,12 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       try {
         // La table stocke `label` ; l'API/front exposent `name` → alias.
         const res = await pool.query(`SELECT *, label AS name FROM "${schema}".payroll_rules ORDER BY "order", code`)
-        return reply.send({ data: res.rows })
+        return reply.send({
+          data: res.rows.map((r: { formula?: string | null }) => {
+            const code = VARIABLE_FORMULA_RE.exec(r.formula ?? '')?.[1]
+            return { ...r, custom: !!code && isCustomVariable(code) }
+          }),
+        })
       } catch (err) {
         fastify.log.error(err)
         return reply.status(500).send({ error: 'Erreur serveur' })
@@ -1987,15 +2011,23 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       // OWASP A03 — Zod stricte (type enum, rate borné -10..10, code max 20)
       const parsed = createPayrollRuleSchema.safeParse(request.body)
       if (!parsed.success) {
-        return reply.status(400).send({ error: 'Validation', issues: parsed.error.flatten() })
+        return reply.status(400).send({ error: 'Rubrique invalide : code (10 lettres ou chiffres au plus) et libellé obligatoires.', issues: parsed.error.flatten() })
       }
       const body = parsed.data
+      // Le moteur ne lit que les montants saisis chaque mois : une formule, un
+      // taux ou une cotisation seraient enregistrés sans jamais être appliqués.
+      const formula = body.formula?.trim() || `VAR:C_${body.code.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
+      const variable = VARIABLE_FORMULA_RE.exec(formula)?.[1]
+      if (body.rate != null || !variable || !isCustomVariable(variable) || (body.type !== 'earning' && body.type !== 'deduction')) {
+        return reply.status(400).send({ error: RULE_FORMULA_ERROR })
+      }
+      if (/^[1-6]\d{3}$/.test(body.code)) {
+        return reply.status(400).send({ error: 'Les codes 1000 à 6999 sont réservés aux rubriques standard. Choisissez un autre code, par exemple P01.' })
+      }
       try {
-        // La table payroll_rules a : code, label, type, formula (NOT NULL), order,
-        // is_active. On mappe name→label et, si seul un taux est fourni, on le
-        // traduit en formule (convention moteur : "BRUT * <taux>"). RETURNING
-        // expose label AS name pour le front.
-        const formula = body.formula ?? (body.rate != null ? `BRUT * ${body.rate}` : '0')
+        const taken = await pool.query(
+          `SELECT 1 FROM "${schema}".payroll_rules WHERE lower(code) = lower($1) OR formula = $2 LIMIT 1`, [body.code, formula])
+        if (taken.rows.length) return reply.status(409).send({ error: `Une rubrique porte déjà le code ${body.code}.` })
         const res = await pool.query<{ id: string }>(`
           INSERT INTO "${schema}".payroll_rules
             (code, label, type, formula, "order", is_active, subject_social, subject_tax)
@@ -2039,11 +2071,11 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       // l'accès par chaîne, et surtout il ne REMPLACE plus `body`, qui garde
       // donc les types inférés (`body.rate` reste un `number`).
       const champs = body as Record<string, unknown>
-      // Mappe le modèle API (name/rate/formula) vers les colonnes réelles
-      // (label/formula). 'rate' seul devient une formule "BRUT * <taux>".
+      if (body.rate != null || body.formula !== undefined) return reply.status(400).send({ error: RULE_FORMULA_ERROR })
+      // Mappe le modèle API (name) vers les colonnes réelles (label).
       // ceiling_type/description ne sont pas stockés (colonnes absentes).
       const colMap: Record<string, string> = {
-        name: 'label', formula: 'formula', is_active: 'is_active', order: '"order"',
+        name: 'label', is_active: 'is_active', order: '"order"',
         subject_social: 'subject_social', subject_tax: 'subject_tax',
       }
       const updates: string[] = []
@@ -2056,22 +2088,12 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
           changedFields[f] = champs[f]
         }
       }
-      // rate fourni sans formula explicite → traduit en formule.
-      //
-      // `rate` est validé par Zod comme un `number` borné (-10 à 10). Mais il
-      // était lu via `body['rate']` sur un `Record<string, unknown>` : le type
-      // que Zod venait d'établir était jeté une ligne plus haut, et la formule
-      // de paie écrite en base devenait « BRUT * [object Object] » pour toute
-      // valeur non scalaire. Lu sur `body`, le type survit et la concaténation
-      // ne porte plus que sur un nombre.
-      if (body.rate != null && body.formula === undefined) {
-        updates.push(`formula = $${values.length + 1}`)
-        values.push(`BRUT * ${body.rate}`)
-        changedFields['formula'] = `BRUT * ${body.rate}`
-      }
       if (!updates.length) return reply.status(400).send({ error: 'Aucun champ' })
       values.push(id)
       try {
+        if (body.is_active === false && await ruleHasPendingAmounts(schema, id)) {
+          return reply.status(409).send({ error: RULE_IN_USE_ERROR })
+        }
         const res = await pool.query(
           `UPDATE "${schema}".payroll_rules SET ${updates.join(', ')} WHERE id = $${values.length} RETURNING *, label AS name`, values
         )
@@ -2097,6 +2119,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       const schema = request.user.schemaName
       const { id } = request.params as { id: string }
       try {
+        if (await ruleHasPendingAmounts(schema, id)) return reply.status(409).send({ error: RULE_IN_USE_ERROR })
         const del = await pool.query(`DELETE FROM "${schema}".payroll_rules WHERE id = $1`, [id])
         if (del.rowCount === 0) return reply.status(404).send({ error: 'Rubrique introuvable' })
         return reply.send({ success: true })
@@ -2525,14 +2548,17 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(400).send({ error: 'Élément variable invalide', issues: parsed.error.flatten() })
       }
       const body = parsed.data
-      // Un code que le moteur ne lit pas serait accepté puis jamais payé.
-      if (!PAYROLL_VARIABLE_CODES.has(body.rule_code)) {
-        return reply.status(400).send({
-          error: `Rubrique « ${body.rule_code} » inconnue du calcul de paie. Codes acceptés : ${[...PAYROLL_VARIABLE_CODES].join(', ')}.`,
-        })
-      }
       if (isSelfAction(request, body.employee_id)) return reply.status(403).send({ error: SELF_ACTION_ERROR })
       try {
+        // Un code que le moteur ne lit pas serait accepté puis jamais payé.
+        if (!PAYROLL_VARIABLE_CODES.has(body.rule_code)) {
+          const custom = (await loadCustomVariables(pool, schema)).map(v => v.code)
+          if (!custom.includes(body.rule_code)) {
+            return reply.status(400).send({
+              error: `Rubrique « ${body.rule_code} » inconnue du calcul de paie. Codes acceptés : ${[...PAYROLL_VARIABLE_CODES, ...custom].join(', ')}.`,
+            })
+          }
+        }
         // Périmètre filiale : pas d'élément variable sur un salarié hors
         // périmètre (404, jamais 403 : le 403 révélerait son existence).
         if (!(await employeeInHrScope(schema, body.employee_id, await requestHrScope(request, 'e')))) {
@@ -2541,9 +2567,13 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         // Le moteur de paie lit les éléments variables par period_id (colonne
         // NOT NULL) : on résout la période depuis le mois. Sans période ouverte
         // pour ce mois → 400 clair (au lieu d'un 500 NOT NULL).
-        const per = await pool.query<{ id: string }>(
-          `SELECT id FROM "${schema}".pay_periods WHERE month = $1 LIMIT 1`, [body.month],
+        const per = await pool.query<{ id: string; status?: string }>(
+          `SELECT id, status FROM "${schema}".pay_periods WHERE month = $1 LIMIT 1`, [body.month],
         )
+        const status = per.rows[0]?.status
+        if (status === 'closed' || status === 'pending_validation') {
+          return reply.status(409).send({ error: 'La clôture de ce mois est déjà lancée : ce montant ne serait pas payé.' })
+        }
         const periodId = per.rows[0]?.id
         if (!periodId) {
           return reply.status(400).send({ error: `Aucune période de paie pour le mois ${body.month}. Créez d'abord la période.` })

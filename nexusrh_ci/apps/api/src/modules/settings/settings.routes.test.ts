@@ -450,18 +450,41 @@ describe('POST /settings/payroll-rules — Zod + audit (taux cotisation critique
 
   it('création OK + audit settings.payroll_rule_created', async () => {
     queryMock
-      .mockResolvedValueOnce({ rows: [{ id: 'rule-1', code: '4500', name: 'CNPS RB' }] })
+      .mockResolvedValueOnce({ rows: [] }) // code libre
+      .mockResolvedValueOnce({ rows: [{ id: 'rule-1', code: 'P01', name: 'Prime de salissure' }] })
       .mockResolvedValueOnce({ rows: [] }) // audit_log
 
     const token = tokenFor(app, 'admin')
     const res = await app.inject({
       method: 'POST', url: '/settings/payroll-rules',
       headers: { authorization: `Bearer ${token}` },
-      payload: { code: '4500', name: 'CNPS Retraite Bonifié', type: 'employee_contribution', rate: 0.065 },
+      payload: { code: 'P01', name: 'Prime de salissure', type: 'earning' },
     })
     expect(res.statusCode).toBe(201)
+    expect(JSON.stringify(queryMock.mock.calls)).toContain('VAR:C_P01')
     const auditCall = queryMock.mock.calls.find((c) => String(c[0]).includes('audit_log'))
     expect(auditCall?.[1]?.[1]).toBe('settings.payroll_rule_created')
+  })
+})
+
+describe('POST /settings/payroll-rules — jamais de rubrique sans effet', () => {
+  const post = (payload: object) => app.inject({
+    method: 'POST', url: '/settings/payroll-rules', headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` }, payload,
+  })
+  it.each([
+    ['cotisation avec taux', { code: 'P02', name: 'X', type: 'employee_contribution', rate: 0.065 }],
+    ['formule libre', { code: 'P02', name: 'X', type: 'earning', formula: 'BRUT * 0.05' }],
+    ['variable du moteur', { code: 'P02', name: 'X', type: 'earning', formula: 'VAR:PRIME_PANIER' }],
+    ['code standard', { code: '2000', name: 'X', type: 'earning' }],
+    ['code trop long', { code: 'ABCDEFGHIJK', name: 'X', type: 'earning' }],
+  ])('%s → 400', async (_n, payload) => {
+    const res = await post(payload)
+    expect(res.statusCode).toBe(400)
+    expect(queryMock.mock.calls.some(c => String(c[0]).includes('payroll_rules'))).toBe(false)
+  })
+  it('code déjà pris → 409', async () => {
+    queryMock.mockResolvedValueOnce({ rows: [{}] })
+    expect((await post({ code: 'P01', name: 'X', type: 'earning' })).statusCode).toBe(409)
   })
 })
 

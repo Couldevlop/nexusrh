@@ -1,10 +1,10 @@
-import { Outlet, NavLink } from 'react-router-dom'
+import { NavLink } from 'react-router-dom'
 import { LayoutDashboard, Building2, Users, Settings, LogOut, Briefcase } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useAuthStore } from '@/stores/authStore'
 import { LanguageSwitcher } from '@/components/shared/LanguageSwitcher'
 import { cn } from '@/lib/utils'
-import PasswordExpiryBanner from './PasswordExpiryBanner'
+import DarkShell from './DarkShell'
 
 export default function AgencyLayout() {
   const { t } = useTranslation('agency')
@@ -19,8 +19,7 @@ export default function AgencyLayout() {
   ]
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      <aside className="flex h-full w-64 flex-col border-r border-border bg-slate-900 text-white">
+    <DarkShell title={agencyConfig?.name ?? t('nav.title')} menuLabel={t('nav.openMenu')}>
         <div className="border-b border-slate-700 p-4">
           <div className="flex items-center gap-2">
             <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg bg-indigo-500 text-sm font-bold">
@@ -72,12 +71,6 @@ export default function AgencyLayout() {
             </button>
           </div>
         </div>
-      </aside>
-
-      <main className="flex-1 overflow-auto bg-background">
-        <PasswordExpiryBanner />
-        <Outlet />
-      </main>
-    </div>
+    </DarkShell>
   )
 }
