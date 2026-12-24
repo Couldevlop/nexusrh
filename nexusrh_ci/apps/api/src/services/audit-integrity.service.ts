@@ -115,6 +115,12 @@ export interface ChainVerdict {
 
 /** Écart maximal entre deux écritures réputées simultanées. */
 const CONCURRENT_WINDOW_MS = 60_000
+/**
+ * Fin de la tolérance. Le rang attribué sous le verrou (12/2026) ne laisse plus
+ * d'écritures croisées : au-delà de cette date, un maillon latéral redevient une
+ * rupture. Sans borne, une entrée ajoutée à la main passerait pour l'une d'elles.
+ */
+const CONCURRENT_TOLERATED_UNTIL = Date.parse('2027-02-01T00:00:00Z')
 
 /**
  * Écriture simultanée historique : l'entrée pointe sur une entrée PRÉSENTE, de
@@ -124,6 +130,7 @@ const CONCURRENT_WINDOW_MS = 60_000
  */
 function isConcurrentWrite(row: AuditRow, linked: AuditRow | undefined): boolean {
   if (!linked || BigInt(linked.seq) <= BigInt(row.seq)) return false
+  if (new Date(row.created_at).getTime() >= CONCURRENT_TOLERATED_UNTIL) return false
   const gap = Math.abs(new Date(linked.created_at).getTime() - new Date(row.created_at).getTime())
   return gap <= CONCURRENT_WINDOW_MS && entryDigest(row, row.prev_hash) === row.entry_hash
 }

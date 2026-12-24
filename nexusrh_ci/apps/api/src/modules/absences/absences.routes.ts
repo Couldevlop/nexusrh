@@ -686,21 +686,25 @@ const absencesRoutes: FastifyPluginAsync = async (fastify) => {
         )
         employeeId = r.rows[0]?.id ?? null
       }
-      if (!employeeId) {
-        return reply.status(422).send({ error: 'Aucun dossier employé associé à ce compte. Contactez votre RH.' })
-      }
 
-      const cur = await rawPool.query<{ employee_id: string; days: number; absence_type_id: string; start_date: string; status: string }>(
-        `SELECT employee_id, days, absence_type_id, start_date, status
+      const cur = await rawPool.query<{ employee_id: string; days: number; absence_type_id: string; start_date: string; status: string; created_by?: string | null }>(
+        `SELECT employee_id, days, absence_type_id, start_date, status, created_by
          FROM "${schema}".absences WHERE id = $1`, [id]
       )
       const absence = cur.rows[0]
+      // La personne qui a saisi la demande pour un collaborateur peut la retirer
+      // (erreur de saisie) : sans cela, la période resterait occupée.
+      const isCreator = Boolean(absence?.created_by) && absence?.created_by === request.user.sub
+      if (!employeeId && !isCreator) {
+        return reply.status(422).send({ error: 'Aucun dossier employé associé à ce compte. Contactez votre RH.' })
+      }
       if (!absence) return reply.status(404).send({ error: 'Absence introuvable' })
 
-      // OWASP A01 (IDOR) — un employé ne peut annuler QUE sa propre demande.
+      // OWASP A01 (IDOR) — hors demande saisie par soi, un employé ne peut
+      // annuler QUE la sienne.
       // On répond 404 (et non 403) pour ne pas divulguer l'existence d'une
       // absence appartenant à un autre employé.
-      if (absence.employee_id !== employeeId) {
+      if (absence.employee_id !== employeeId && !isCreator) {
         return reply.status(404).send({ error: 'Absence introuvable' })
       }
 

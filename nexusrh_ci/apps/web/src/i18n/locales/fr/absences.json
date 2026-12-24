@@ -23,8 +23,10 @@
   "noReason": "—",
   "actions": {
     "approve": "Approuver",
-    "reject": "Refuser"
+    "reject": "Refuser",
+    "withdraw": "Annuler la demande"
   },
+  "withdrawn": "Demande annulée.",
   "empty": "Aucune absence {{status}}",
   "rejectModal": {
     "title": "Motif du refus",
