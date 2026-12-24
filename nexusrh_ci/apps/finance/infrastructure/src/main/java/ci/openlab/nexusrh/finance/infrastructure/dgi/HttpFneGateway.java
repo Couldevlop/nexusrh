@@ -53,34 +53,28 @@ public final class HttpFneGateway implements FneGateway {
         Customer c = d.customer();
         Map<String, Object> item = new LinkedHashMap<>();
         item.put("taxes", List.of(TaxCode.TEE.name()));
-        item.put("customTaxes", List.of());
         item.put("reference", d.number());
         item.put("description", d.label());
         item.put("quantity", 1);
         item.put("amount", d.amountFcfa());
-        item.put("discount", 0);
         item.put("measurementUnit", "abonnement");
 
+        // Un champ facultatif sans valeur est omis : la DGI contrôle aussi les champs vides qu'on lui envoie.
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("invoiceType", "sale");
         body.put("paymentMethod", p.paymentMethod().code());
         body.put("template", c.template().name());
         body.put("isRne", false);
-        body.put("rne", "");
-        body.put("clientNcc", c.ncc());
+        if (!c.ncc().isEmpty()) body.put("clientNcc", c.ncc());
         body.put("clientCompanyName", c.name());
         body.put("clientPhone", c.phone());
         body.put("clientEmail", c.email());
-        body.put("clientSellerName", "");
         body.put("pointOfSale", p.pointOfSale());
         body.put("establishment", p.establishment());
         body.put("commercialMessage", "Facture " + d.number());
-        body.put("footer", "");
         body.put("foreignCurrency", "");
         body.put("foreignCurrencyRate", 0);
         body.put("items", List.of(item));
-        body.put("customTaxes", List.of());
-        body.put("discount", 0);
         return post(p, "/external/invoices/sign", body, true);
     }
 
@@ -156,8 +150,13 @@ public final class HttpFneGateway implements FneGateway {
     }
 
     private static String message(JsonNode json) {
-        String m = text(json.path("message"));
-        return m == null ? null : m.substring(0, Math.min(m.length(), 500));
+        JsonNode raw = json.path("message");
+        String m = raw.isArray() ? raw.toString() : text(raw);
+        // Le motif utile (champ fautif) est dans « errors » ; « message » reste souvent générique.
+        JsonNode errors = json.path("errors");
+        String details = errors.isContainer() ? (errors.isEmpty() ? null : errors.toString()) : text(errors);
+        String all = m == null ? details : details == null ? m : m + " : " + details;
+        return all == null ? null : all.substring(0, Math.min(all.length(), 1000));
     }
 
     private static String text(JsonNode n) {
