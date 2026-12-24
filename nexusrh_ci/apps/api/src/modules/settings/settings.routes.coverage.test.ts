@@ -601,6 +601,11 @@ describe('GET /settings/departments', () => {
 // POST /settings/departments
 // ════════════════════════════════════════════════════════════════════════════
 describe('POST /settings/departments', () => {
+  it.each([{}, { name: '   ' }])('refuse un service sans nom (400) %#', async (payload) => {
+    const res = await app.inject({ method: 'POST', url: '/settings/departments', headers: auth(tokenFor(app, 'hr_manager')), payload })
+    expect(res.statusCode).toBe(400)
+  })
+
   it('crée (201)', async () => {
     queryMock.mockResolvedValueOnce({ rows: [{ id: 'd1', name: 'RH' }] })
     const res = await app.inject({
@@ -695,6 +700,11 @@ describe('DELETE /settings/departments/:id', () => {
 // POST /settings/absence-types
 // ════════════════════════════════════════════════════════════════════════════
 describe('POST /settings/absence-types', () => {
+  it.each([{}, { code: 'CP' }, { label: 'Congés' }])('refuse un type incomplet (400) %#', async (payload) => {
+    const res = await app.inject({ method: 'POST', url: '/settings/absence-types', headers: auth(tokenFor(app, 'hr_manager')), payload })
+    expect(res.statusCode).toBe(400)
+  })
+
   it('crée avec valeurs par défaut (201)', async () => {
     queryMock.mockResolvedValueOnce({ rows: [{ id: 'at1', code: 'CP' }] })
     const res = await app.inject({
@@ -1223,11 +1233,22 @@ describe('GET /settings/variable-elements', () => {
 // POST /settings/variable-elements
 // ════════════════════════════════════════════════════════════════════════════
 describe('POST /settings/variable-elements', () => {
+  it('refuse une rubrique que le moteur de paie ne lit pas (400, rien d\'écrit)', async () => {
+    queryMock.mockClear()
+    const res = await app.inject({
+      method: 'POST', url: '/settings/variable-elements', headers: auth(tokenFor(app, 'hr_manager')),
+      payload: { employee_id: UUID_A, rule_code: '1200', amount: 10000, month: '2024-06' },
+    })
+    expect(res.statusCode).toBe(400)
+    expect(JSON.parse(res.body).error).toContain('PRIME_RENDEMENT')
+    expect(queryMock.mock.calls.some((c) => /INSERT INTO .*variable_elements/s.test(String(c[0])))).toBe(false)
+  })
+
   it('400 si aucune période pour le mois', async () => {
     queryMock.mockResolvedValueOnce({ rows: [] }) // SELECT pay_periods vide
     const res = await app.inject({
       method: 'POST', url: '/settings/variable-elements', headers: auth(tokenFor(app, 'hr_manager')),
-      payload: { employee_id: UUID_A, rule_code: 'PRIME', amount: 10000, month: '2024-06' },
+      payload: { employee_id: UUID_A, rule_code: 'PRIME_RENDEMENT', amount: 10000, month: '2024-06' },
     })
     expect(res.statusCode).toBe(400)
     expect(JSON.parse(res.body).error).toContain('Aucune période')
@@ -1239,7 +1260,7 @@ describe('POST /settings/variable-elements', () => {
       .mockResolvedValueOnce({ rows: [{ id: 've-1' }] })  // INSERT/UPSERT
     const res = await app.inject({
       method: 'POST', url: '/settings/variable-elements', headers: auth(tokenFor(app, 'admin')),
-      payload: { employee_id: UUID_A, rule_code: 'PRIME', amount: 10000, month: '2024-06', description: 'Prime' },
+      payload: { employee_id: UUID_A, rule_code: 'PRIME_RENDEMENT', amount: 10000, month: '2024-06', description: 'Prime' },
     })
     expect(res.statusCode).toBe(201)
   })
@@ -1248,7 +1269,7 @@ describe('POST /settings/variable-elements', () => {
     queryMock.mockRejectedValueOnce(new Error('x'))
     const res = await app.inject({
       method: 'POST', url: '/settings/variable-elements', headers: auth(tokenFor(app, 'admin')),
-      payload: { employee_id: UUID_A, rule_code: 'PRIME', amount: 10000, month: '2024-06' },
+      payload: { employee_id: UUID_A, rule_code: 'PRIME_RENDEMENT', amount: 10000, month: '2024-06' },
     })
     expect(res.statusCode).toBe(500)
   })
@@ -1996,5 +2017,14 @@ describe('POST /settings/import/:type — branches complémentaires', () => {
       payload: { headers: ['email'], rows: [['a@b.ci']] },
     })
     expect(res.statusCode).toBe(403)
+  })
+})
+
+describe('suppression d’un identifiant inexistant : 404, jamais un faux succès', () => {
+  const NONE = '00000000-0000-4000-8000-000000000000'
+  it.each(['users', 'departments', 'absence-types', 'legal-entities', 'payroll-rules'])('/settings/%s/:id', async (path) => {
+    queryMock.mockResolvedValue({ rows: [], rowCount: 0 })
+    const res = await app.inject({ method: 'DELETE', url: `/settings/${path}/${NONE}`, headers: auth(tokenFor(app, 'admin')) })
+    expect(res.statusCode).toBe(404)
   })
 })

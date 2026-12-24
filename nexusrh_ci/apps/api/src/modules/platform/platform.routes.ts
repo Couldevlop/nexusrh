@@ -712,13 +712,14 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
     schema: { tags: ['platform'], summary: 'Réactiver un tenant' },
     handler: async (request, reply) => {
       const { id } = request.params as { id: string }
-      await pool.query(
+      const upd = await pool.query(
         `UPDATE platform.tenants SET status = 'active', offline_message = NULL, updated_at = now() WHERE id = $1`, [id]
       ).catch(() =>
         pool.query(
           `UPDATE platform.tenants SET status = 'active', updated_at = now() WHERE id = $1`, [id]
         )
       )
+      if (upd.rowCount === 0) return reply.status(404).send({ error: 'Client introuvable' })
       invalidateOfflineStatusCache()
       auditLogPlatform(
         (request.user as { sub: string }).sub, 'tenant.reactivate', 'tenant', id,
@@ -1683,7 +1684,8 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
           `SELECT provider, model_id, display_name FROM platform.ai_models WHERE id = $1`,
           [id],
         )
-        await pool.query(`DELETE FROM platform.ai_models WHERE id = $1`, [id])
+        const del = await pool.query(`DELETE FROM platform.ai_models WHERE id = $1`, [id])
+        if (del.rowCount === 0) return reply.status(404).send({ error: 'Modèle introuvable' })
         invalidateConfigCache()
         auditLogPlatform(request.user.sub, 'sourcing.model_deleted', 'ai_model', id, {
           provider: snap.rows[0]?.provider ?? null,
@@ -1786,7 +1788,8 @@ const platformRoutes: FastifyPluginAsync = async (fastify) => {
           `SELECT name, country_code, url FROM platform.sourcing_platforms WHERE id = $1`,
           [id],
         )
-        await pool.query(`DELETE FROM platform.sourcing_platforms WHERE id = $1`, [id])
+        const del = await pool.query(`DELETE FROM platform.sourcing_platforms WHERE id = $1`, [id])
+        if (del.rowCount === 0) return reply.status(404).send({ error: 'Plateforme introuvable' })
         invalidateConfigCache()
         auditLogPlatform(request.user.sub, 'sourcing.platform_deleted', 'sourcing_platform', id, {
           name: snap.rows[0]?.name ?? null,

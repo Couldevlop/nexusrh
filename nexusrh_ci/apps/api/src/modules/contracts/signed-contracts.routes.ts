@@ -328,12 +328,14 @@ const signedContractsRoutes: FastifyPluginAsync = async (fastify) => {
         // ── Nouvelle version (l'historique est conservé) ─────────────────────
         const fileName = safePdfFileName(file.filename)
         const ins = await pool.query<{ id: string; version: number; created_at: string }>(
+          // Types explicites : sans eux PostgreSQL refuse la requête (« inconsistent
+          // types deduced for parameter $3 »), le même paramètre étant inséré puis comparé.
           `INSERT INTO "${schema}".employee_documents
              (employee_id, contract_id, category, title, file_name, mime, size_bytes, bytes,
               version, is_current, uploaded_by, uploaded_by_role)
-           VALUES ($1, $2, $3, $4, $5, 'application/pdf', $6, $7,
+           VALUES ($1::uuid, $2::uuid, $3::varchar, $4, $5, 'application/pdf', $6, $7,
              (SELECT COALESCE(MAX(version), 0) + 1 FROM "${schema}".employee_documents
-               WHERE employee_id = $1 AND category = $3 AND contract_id IS NOT DISTINCT FROM $2::uuid),
+               WHERE employee_id = $1::uuid AND category = $3::varchar AND contract_id IS NOT DISTINCT FROM $2::uuid),
              true, $8, $9)
            RETURNING id, version, created_at`,
           [employeeId, contractId, SIGNED_CONTRACT_CATEGORY, title, fileName, buf.byteLength, buf,

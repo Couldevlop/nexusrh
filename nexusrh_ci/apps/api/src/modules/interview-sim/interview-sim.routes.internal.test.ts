@@ -110,6 +110,26 @@ describe('GET /interview-sim/internal-jobs/:jobId/start', () => {
   })
 })
 
+describe('GET /interview-sim/internal-jobs/:jobId/start — aucune question disponible', () => {
+  it('503 avec un message clair plutôt qu’un entretien vide', async () => {
+    vi.mocked(genererQuestions).mockResolvedValueOnce({ questions: [], categories: [], sourceModel: null, fromBank: true })
+    queryMock.mockImplementation((sql: string) => {
+      const s = String(sql)
+      if (s.includes('FROM "tenant_sotra".employees')) return Promise.resolve({ rows: [{ id: 'emp-1', department_id: null, job_level: null, hire_date: null, legal_entity_id: null }] })
+      if (s.includes('FROM "tenant_sotra".recruitment_jobs')) return Promise.resolve({ rows: [{ title: 'Développeur', interview_focus: null, experience_level: null }] })
+      if (s.includes('interview_sim_consents')) return Promise.resolve({ rows: [{ id: 'consent-1' }] })
+      if (s.includes('interview_sim_config')) return Promise.resolve({ rows: [{ default_langue: 'fr', questions_count: 4, public_token_ttl_minutes: 60, consent_text: null }] })
+      return Promise.resolve({ rows: [] })
+    })
+    const res = await app.inject({
+      method: 'GET', url: `/interview-sim/internal-jobs/${JOB_ID}/start?sessionId=44444444-4444-4444-4444-444444444444`,
+      headers: { authorization: `Bearer ${tokenFor('emp-1')}` },
+    })
+    expect(res.statusCode).toBe(503)
+    expect(res.json().error).toMatch(/pas disponible/)
+  })
+})
+
 describe('GET /interview-sim/internal-jobs/:jobId/start — consentement RGPD requis', () => {
   it('403 sans sessionId (consentement non prouvé)', async () => {
     queryMock.mockImplementation((sql: string) => {

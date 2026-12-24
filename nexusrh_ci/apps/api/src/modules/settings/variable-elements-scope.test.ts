@@ -141,7 +141,7 @@ describe('DELETE /settings/variable-elements/:id — hors périmètre', () => {
 describe('POST /settings/variable-elements — salarié hors périmètre', () => {
   it('répond 404 et n\'insère rien', async () => {
     const res = await call('POST', '/settings/variable-elements', {
-      employee_id: EMP, rule_code: 'PRIME', amount: 50_000, month: '2026-11',
+      employee_id: EMP, rule_code: 'PRIME_RENDEMENT', amount: 50_000, month: '2026-11',
     })
     expect(res.statusCode).toBe(404)
     expect(writes()).toEqual([])
@@ -150,7 +150,7 @@ describe('POST /settings/variable-elements — salarié hors périmètre', () =>
   it('accepte un salarié de sa filiale', async () => {
     inScope = true
     const res = await call('POST', '/settings/variable-elements', {
-      employee_id: EMP, rule_code: 'PRIME', amount: 50_000, month: '2026-11',
+      employee_id: EMP, rule_code: 'PRIME_RENDEMENT', amount: 50_000, month: '2026-11',
     })
     expect(res.statusCode).toBe(201)
   })

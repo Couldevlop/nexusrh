@@ -358,7 +358,7 @@ export async function analyzeCV(
     : isModelAvailable('mistral', creds) ? 'mistral'
     : null
   if (!preferred) {
-    throw new Error('Aucun modèle IA configuré. Définissez ANTHROPIC_API_KEY ou MISTRAL_API_KEY.')
+    throw new Error('Aucun modèle IA configuré. Un administrateur peut enregistrer une clé dans les Paramètres.')
   }
   if (preferred === 'claude') {
     return analyzeWithClaude(job, cvText, decisionExamples, canUseDocumentMode ? pdfBuffer! : undefined, creds)
@@ -856,7 +856,7 @@ export async function sourceProfiles(
     : isModelAvailable('mistral', creds) ? 'mistral'
     : null
   if (!preferred) {
-    throw new Error('Aucun modèle IA configuré. Définissez ANTHROPIC_API_KEY ou MISTRAL_API_KEY.')
+    throw new Error('Aucun modèle IA configuré. Un administrateur peut enregistrer une clé dans les Paramètres.')
   }
   const capped = Math.max(1, Math.min(maxProfiles, 20))
   return sourceWithProvider(preferred, ctx, platforms, capped, countries, creds)

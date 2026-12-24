@@ -49,6 +49,7 @@ import { loadEmployeeTenantContext } from '../../services/employee-tenant-contex
 import { MIN_RESPONSES_CEIL, MIN_RESPONSES_FLOOR, resolveMinResponses } from '../climate/climate.service.js'
 import { activeSubordinates, checkNewEmployeeManager, describeSubordinates, findApex, planImportHierarchy } from '../../services/employee-hierarchy.guard.js'
 import { createsCycle } from '../../services/hierarchy.service.js'
+import { PAYROLL_VARIABLE_CODES } from '../../services/payroll-engine-ci.js'
 
 // OWASP A03 — patterns de validation stricts
 const UUID_RE        = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -1816,7 +1817,10 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
     preHandler: [fastify.authorize('admin','hr_manager')],
     handler: async (request, reply) => {
       const schema = request.user.schemaName
-      const body = request.body as { name: string; code?: string; manager_id?: string }
+      const body = (request.body ?? {}) as { name?: string; code?: string; manager_id?: string }
+      if (typeof body.name !== 'string' || !body.name.trim()) {
+        return reply.status(400).send({ error: 'Le nom du service est obligatoire.' })
+      }
       try {
         const res = await pool.query(`
           INSERT INTO "${schema}".departments (name, code, manager_id)
@@ -1869,7 +1873,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         if ((check.rows[0]?.cnt ?? 0) > 0) {
           return reply.status(409).send({ error: 'Ce departement contient des employes actifs' })
         }
-        await pool.query(`DELETE FROM "${schema}".departments WHERE id = $1`, [id])
+        const del = await pool.query(`DELETE FROM "${schema}".departments WHERE id = $1`, [id])
+        if (del.rowCount === 0) return reply.status(404).send({ error: 'Département introuvable' })
         return reply.send({ success: true })
       } catch (err) {
         fastify.log.error(err)
@@ -1884,9 +1889,12 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
     handler: async (request, reply) => {
       const schema = request.user.schemaName
       const body = request.body as {
-        code: string; label: string; color?: string
+        code?: string; label?: string; color?: string
         requires_approval?: boolean; max_days_per_year?: number
         is_paid?: boolean; calculation_mode?: string
+      }
+      if (typeof body?.code !== 'string' || !body.code.trim() || typeof body.label !== 'string' || !body.label.trim()) {
+        return reply.status(400).send({ error: 'Le code et le libellé du type d\'absence sont obligatoires.' })
       }
       try {
         const res = await pool.query(`
@@ -1944,7 +1952,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         if ((check.rows[0]?.cnt ?? 0) > 0) {
           return reply.status(409).send({ error: 'Ce type est utilise par des absences existantes' })
         }
-        await pool.query(`DELETE FROM "${schema}".absence_types WHERE id = $1`, [id])
+        const del = await pool.query(`DELETE FROM "${schema}".absence_types WHERE id = $1`, [id])
+        if (del.rowCount === 0) return reply.status(404).send({ error: 'Type d\'absence introuvable' })
         return reply.send({ success: true })
       } catch (err) {
         fastify.log.error(err)
@@ -2088,7 +2097,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       const schema = request.user.schemaName
       const { id } = request.params as { id: string }
       try {
-        await pool.query(`DELETE FROM "${schema}".payroll_rules WHERE id = $1`, [id])
+        const del = await pool.query(`DELETE FROM "${schema}".payroll_rules WHERE id = $1`, [id])
+        if (del.rowCount === 0) return reply.status(404).send({ error: 'Rubrique introuvable' })
         return reply.send({ success: true })
       } catch (err) {
         fastify.log.error(err)
@@ -2286,7 +2296,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         if ((check.rows[0]?.cnt ?? 0) > 0) {
           return reply.status(409).send({ error: 'Cette entité a des employés actifs' })
         }
-        await pool.query(`DELETE FROM "${schema}".legal_entities WHERE id = $1`, [id])
+        const del = await pool.query(`DELETE FROM "${schema}".legal_entities WHERE id = $1`, [id])
+        if (del.rowCount === 0) return reply.status(404).send({ error: 'Entité juridique introuvable' })
         return reply.send({ success: true })
       } catch (err) {
         // FK disa_records → legal_entities (ON DELETE RESTRICT) : une DISA est une
@@ -2514,6 +2525,12 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(400).send({ error: 'Élément variable invalide', issues: parsed.error.flatten() })
       }
       const body = parsed.data
+      // Un code que le moteur ne lit pas serait accepté puis jamais payé.
+      if (!PAYROLL_VARIABLE_CODES.has(body.rule_code)) {
+        return reply.status(400).send({
+          error: `Rubrique « ${body.rule_code} » inconnue du calcul de paie. Codes acceptés : ${[...PAYROLL_VARIABLE_CODES].join(', ')}.`,
+        })
+      }
       if (isSelfAction(request, body.employee_id)) return reply.status(403).send({ error: SELF_ACTION_ERROR })
       try {
         // Périmètre filiale : pas d'élément variable sur un salarié hors
@@ -2584,7 +2601,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       const { id } = request.params as { id: string }
       if (id === request.user.sub) return reply.status(400).send({ error: 'Impossible de supprimer votre propre compte' })
       try {
-        await pool.query(`DELETE FROM "${schema}".users WHERE id = $1`, [id])
+        const del = await pool.query(`DELETE FROM "${schema}".users WHERE id = $1`, [id])
+        if (del.rowCount === 0) return reply.status(404).send({ error: 'Utilisateur introuvable' })
         // OWASP A01 — un compte supprimé garderait sinon un accès valide via
         // son JWT (jusqu'à 7j) et pourrait même le renouveler via /auth/refresh
         // tant que le token n'a pas expiré. cf. plugins/auth.ts (token-epoch).

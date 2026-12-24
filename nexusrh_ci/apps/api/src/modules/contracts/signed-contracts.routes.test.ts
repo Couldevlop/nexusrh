@@ -253,6 +253,10 @@ describe('Dépôt du contrat signé', () => {
     expect(sqls.some((s) => s.includes('SET is_current = false, replaced_by = $1'))).toBe(true)
     expect(sqls.some((s) => s.includes("SET signature_status = 'signed'"))).toBe(true)
     expect(sqls.some((s) => s.includes('DELETE'))).toBe(false)
+    // Sans types explicites, PostgreSQL refuse la requête (paramètre inséré ET comparé).
+    const insert = sqls.find((s) => s.includes('INSERT INTO "tenant_sotra".employee_documents'))
+    expect(insert).toContain('$3::varchar')
+    expect(insert).not.toMatch(/\$3(?!::varchar)/)
     expect(auditActions()).toContain('contract.signed_document_uploaded')
     const notif = queryMock.mock.calls.find((c) => String(c[0]).includes('notifications'))
     expect(notif?.[1]?.[0]).toBe('user-awa')
