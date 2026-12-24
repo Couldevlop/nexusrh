@@ -19,8 +19,9 @@ import java.util.UUID;
 
 /**
  * Essai sur le serveur de test DGI : une facture puis son avoir, les deux pièces
- * que la DGI demande pour valider l'interfaçage. Le client est TOUJOURS fictif :
- * ce serveur n'est pas chiffré, aucune donnée réelle ne doit y passer.
+ * que la DGI demande pour valider l'interfaçage. Le client est TOUJOURS fictif
+ * (ce serveur n'est pas chiffré), sauf son compte contribuable, saisi à l'écran :
+ * la DGI peut refuser un numéro qui n'existe pas.
  */
 public final class RunSpecimens {
     private static final long AMOUNT = 100_000;
@@ -42,7 +43,8 @@ public final class RunSpecimens {
     public List<Specimen> run() {
         Platform test = platforms.find(Environment.TEST).filter(Platform::complete)
                 .orElseThrow(() -> ApplicationException.invalid("SETTINGS_INCOMPLETE"));
-        Customer customer = new Customer("CLIENT FICTIF SPECIMEN", BillingTemplate.B2B, "1234567A", "0700000000", "specimen@example.com");
+        if (test.testNcc() == null) throw ApplicationException.invalid("TEST_NCC_REQUIRED");
+        Customer customer = new Customer("CLIENT FICTIF SPECIMEN", BillingTemplate.B2B, test.testNcc(), "0700000000", "specimen@example.com");
         String suffix = String.valueOf(clock.instant().getEpochSecond());
         BillingDocument invoice = new BillingDocument(UUID.randomUUID(), DocumentKind.INVOICE, "SPECIMEN-F-" + suffix, null,
                 false, customer, "Abonnement NexusRH (spécimen)", AMOUNT);

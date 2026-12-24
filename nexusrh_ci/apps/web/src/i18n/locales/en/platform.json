@@ -1079,6 +1079,7 @@
         "apiKey": "API key received from the DGI",
         "pointOfSale": "Point of sale",
         "establishment": "Establishment",
+        "testNcc": "Taxpayer number (NCC) for test documents",
         "paymentMethod": "Declared payment method"
       },
       "payment": {
@@ -1097,7 +1098,7 @@
       },
       "specimens": {
         "title": "2. Test documents",
-        "note": "Sends fictitious invoices and a credit note to the test server, then gives you the PDFs to send to the DGI for approval.",
+        "note": "Sends a fictitious invoice and credit note to the test server. Then send the DGI the PDFs below together with the same documents downloaded from your FNE account.",
         "run": "Send test documents",
         "running": "Sending…",
         "slow": "The DGI is slow to respond. The results will appear below in about a minute.",

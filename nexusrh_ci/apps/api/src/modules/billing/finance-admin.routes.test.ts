@@ -48,7 +48,7 @@ describe('/platform/billing/finance', () => {
   })
 
   it('transmet la clé au service sans jamais l’écrire dans la piste d’audit', async () => {
-    const payload = { url: '', apiKey: 'CLE-SECRETE', pointOfSale: 'Siège', establishment: 'OpenLab', paymentMethod: 'TRANSFER', enabled: true }
+    const payload = { url: '', apiKey: 'CLE-SECRETE', pointOfSale: 'Siège', establishment: 'OpenLab', paymentMethod: 'TRANSFER', enabled: true, testNcc: '7654321B' }
     expect((await app.inject({ method: 'PUT', url: '/f/platforms/TEST', payload })).statusCode).toBe(200)
     expect(financeMock.json).toHaveBeenCalledWith('PUT', '/fne/platforms/TEST', payload)
     expect(JSON.stringify(auditMock.mock.calls)).not.toContain('CLE-SECRETE')
