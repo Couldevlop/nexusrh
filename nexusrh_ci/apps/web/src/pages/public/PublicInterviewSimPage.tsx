@@ -31,7 +31,8 @@ export default function PublicInterviewSimPage() {
     if (!token) return
     api.get(`/public/interview-sim/${token}`)
       .then((r) => setData(r.data.data as StartData))
-      .catch(() => setError(t('linkInvalid')))
+      .catch((e: { response?: { status?: number; data?: { error?: string } } }) =>
+        setError(e.response?.status === 503 && e.response.data?.error ? e.response.data.error : t('linkInvalid')))
   }, [token, t])
 
   // Consentement RGPD OBLIGATOIRE : trace enregistrée AVANT de passer aux

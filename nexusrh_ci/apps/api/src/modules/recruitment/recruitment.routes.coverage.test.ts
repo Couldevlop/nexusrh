@@ -429,7 +429,7 @@ describe('DELETE /recruitment/jobs/:id', () => {
   it('supprime une offre (success)', async () => {
     queryMock.mockResolvedValue({ rows: [] }) // audit_log
     queryMock.mockResolvedValueOnce({ rows: [{ active: 0, total: 0 }] }) // aucune candidature
-    clientQueryMock.mockResolvedValue({ rows: [], rowCount: 0 }) // transaction
+    clientQueryMock.mockResolvedValue({ rows: [], rowCount: 1 }) // transaction
     const token = tokenFor(app, 'admin')
     const res = await app.inject({
       method: 'DELETE',
@@ -438,6 +438,18 @@ describe('DELETE /recruitment/jobs/:id', () => {
     })
     expect(res.statusCode).toBe(200)
     expect(JSON.parse(res.body).success).toBe(true)
+  })
+
+  it('offre inexistante : 404, pas de faux succès', async () => {
+    queryMock.mockResolvedValue({ rows: [] })
+    queryMock.mockResolvedValueOnce({ rows: [{ active: 0, total: 0 }] })
+    clientQueryMock.mockResolvedValue({ rows: [], rowCount: 0 })
+    const res = await app.inject({
+      method: 'DELETE',
+      url: '/recruitment/jobs/job-1',
+      headers: { authorization: `Bearer ${tokenFor(app, 'admin')}` },
+    })
+    expect(res.statusCode).toBe(404)
   })
 
   it('retourne 500 sur erreur DB', async () => {
@@ -491,6 +503,27 @@ describe('GET /recruitment/internal-jobs — branches restantes', () => {
 })
 
 describe('POST /recruitment/internal-jobs/:id/apply — branches restantes', () => {
+  it('offre fermée, inexistante ou externe → 404 au lieu d\'une erreur serveur', async () => {
+    queryMock.mockImplementation(async (sql: string) => /\.employees\s+WHERE id = /.test(String(sql))
+      ? { rows: [{ id: 'emp-1', first_name: 'A', last_name: 'B', email: null, phone: null }] } : { rows: [] })
+    const res = await app.inject({
+      method: 'POST', url: '/recruitment/internal-jobs/00000000-0000-4000-8000-000000000000/apply',
+      headers: { authorization: `Bearer ${tokenFor(app, 'employee')}` }, payload: {},
+    })
+    queryMock.mockReset(); queryMock.mockResolvedValue({ rows: [] })
+    expect(res.statusCode).toBe(404)
+  })
+
+  it('envoi de CV sans fichier → 400', async () => {
+    queryMock.mockResolvedValue({ rows: [{ id: 'x' }] })
+    const res = await app.inject({
+      method: 'POST', url: '/recruitment/applications/00000000-0000-4000-8000-000000000000/upload-cv',
+      headers: { authorization: `Bearer ${tokenFor(app, 'hr_manager')}` }, payload: {},
+    })
+    queryMock.mockReset(); queryMock.mockResolvedValue({ rows: [] })
+    expect(res.statusCode).toBe(400)
+  })
+
   it('retourne 500 sur erreur DB', async () => {
     queryMock.mockRejectedValueOnce(new Error('boom'))
     const token = tokenFor(app, 'employee')

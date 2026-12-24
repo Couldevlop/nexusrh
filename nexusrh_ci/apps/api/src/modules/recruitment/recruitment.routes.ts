@@ -611,7 +611,11 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
         await client.query('BEGIN')
         const ids = await client.query<{ id: string }>(`SELECT id FROM "${schema}".applications WHERE job_id = $1`, [id])
         const deletedApplications = await deleteApplicationsCascade(client, schema, ids.rows.map((r) => r.id))
-        await client.query(`DELETE FROM "${schema}".recruitment_jobs WHERE id = $1`, [id])
+        const del = await client.query(`DELETE FROM "${schema}".recruitment_jobs WHERE id = $1`, [id])
+        if (del.rowCount === 0) {
+          await client.query('ROLLBACK')
+          return reply.status(404).send({ error: JOB_NOT_FOUND })
+        }
         await client.query('COMMIT')
         auditTenant(schema, {
           userId: request.user.sub, action: 'recruitment.job_deleted', entity: 'recruitment_job', entityId: id,
@@ -692,8 +696,8 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
         }>(
           `SELECT id, department_id, job_level, hire_date, legal_entity_id
              FROM "${schema}".employees
-             WHERE user_id = $1 OR email = $2
-             ORDER BY user_id IS NOT NULL DESC
+             WHERE id = (SELECT u.employee_id FROM "${schema}".users u WHERE u.id = $1) OR user_id = $1 OR email = $2
+             ORDER BY (id = (SELECT u.employee_id FROM "${schema}".users u WHERE u.id = $1)) DESC NULLS LAST, user_id IS NOT NULL DESC
              LIMIT 1`,
           [request.user.sub, request.user.email],
         )
@@ -740,7 +744,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
       const schema = request.user.schemaName
       await ensureRecruitmentSchemaMigrated(schema)
       const { id } = request.params as { id: string }
-      const body = request.body as { cover_letter?: string; phone?: string }
+      const body = (request.body ?? {}) as { cover_letter?: string; phone?: string }
       try {
         const empRes = await pool.query<{
           id: string; first_name: string; last_name: string
@@ -748,7 +752,8 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
         }>(
           `SELECT id, first_name, last_name, email, phone
              FROM "${schema}".employees
-             WHERE user_id = $1 OR email = $2
+             WHERE id = (SELECT u.employee_id FROM "${schema}".users u WHERE u.id = $1) OR user_id = $1 OR email = $2
+             ORDER BY (id = (SELECT u.employee_id FROM "${schema}".users u WHERE u.id = $1)) DESC NULLS LAST
              LIMIT 1`,
           [request.user.sub, request.user.email],
         )
@@ -769,7 +774,9 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
           INSERT INTO "${schema}".applications
             (job_id, first_name, last_name, email, phone, cover_letter,
              stage, source, internal_employee_id)
-          VALUES ($1,$2,$3,$4,$5,$6,'new','internal',$7)
+          SELECT rj.id, $2::varchar, $3::varchar, $4::varchar, $5::varchar, $6::text, 'new', 'internal', $7::uuid
+            FROM "${schema}".recruitment_jobs rj
+           WHERE rj.id = $1 AND rj.status = 'open' AND rj.visibility IN ('internal','both')
           RETURNING *
         `, '$8'), [
           id, emp.first_name, emp.last_name,
@@ -779,6 +786,8 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
           emp.id,
           actorUuid(request.user.sub),
         ])
+        // Offre inexistante, fermée ou réservée aux candidats externes : même réponse.
+        if (!res.rows[0]) return reply.status(404).send({ error: 'Cette offre n\'est pas ouverte aux candidatures internes.' })
         return reply.status(201).send({ data: res.rows[0] })
       } catch (err) {
         fastify.log.error(err)
@@ -1212,6 +1221,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.status(404).send({ error: 'Candidature introuvable' })
       }
       try {
+        if (!request.isMultipart()) return reply.status(400).send({ error: 'Aucun fichier reçu' })
         const file = await request.file()
         if (!file) return reply.status(400).send({ error: 'Aucun fichier reçu' })
 
@@ -1408,7 +1418,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
         // (clé manquante / CV trop court / modèle non configuré).
         const raw = err instanceof Error ? err.message : ''
         fastify.log.error({ err }, 'analyze-cv failed')
-        const isUserActionable = /CV trop court|configurée|inconnu|stub/i.test(raw)
+        const isUserActionable = /CV trop court|configuré|inconnu|stub/i.test(raw)
         return reply.status(500).send({
           error: isUserActionable ? raw : 'Erreur lors de l\'analyse IA. Réessayez plus tard.',
         })
@@ -2184,7 +2194,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
       } catch (err) {
         const raw = err instanceof Error ? err.message : ''
         fastify.log.error({ err }, 'recruitment.source failed')
-        const isUserActionable = /configurée|configuré|introuvable/i.test(raw)
+        const isUserActionable = /configuré|introuvable/i.test(raw)
         return reply.status(500).send({
           error: isUserActionable ? raw : 'Erreur lors du sourcing IA. Réessayez plus tard.',
         })
@@ -2508,7 +2518,7 @@ const recruitmentRoutes: FastifyPluginAsync = async (fastify) => {
       } catch (err) {
         const raw = err instanceof Error ? err.message : ''
         fastify.log.error({ err }, 'recruitment.source.compare failed')
-        const isUserActionable = /configurée|configuré|introuvable/i.test(raw)
+        const isUserActionable = /configuré|introuvable/i.test(raw)
         return reply.status(500).send({
           error: isUserActionable ? raw : 'Erreur lors de la comparaison IA. Réessayez plus tard.',
         })

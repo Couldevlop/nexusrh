@@ -782,6 +782,7 @@ const expensesRoutes: FastifyPluginAsync = async (fastify) => {
     preHandler: [fastify.authenticate],
     handler: async (request, reply) => {
       try {
+        if (!request.isMultipart()) return reply.status(400).send({ error: 'Aucun fichier reçu' })
         const file = await request.file()
         if (!file) return reply.status(400).send({ error: 'Aucun fichier reçu' })
 

@@ -419,6 +419,15 @@ const VARIABLE_EARNINGS: ReadonlyArray<{ code: string; label: string; varKey: st
   { code: '1600', label: 'Indemnité congés payés',           varKey: 'ICP'               },
 ]
 
+/**
+ * Codes d'éléments variables que le moteur lit réellement. Tout autre code
+ * serait enregistré mais jamais payé : la saisie doit le refuser.
+ */
+export const PAYROLL_VARIABLE_CODES: ReadonlySet<string> = new Set([
+  ...VARIABLE_EARNINGS.map((e) => e.varKey),
+  'MUTUELLE_SAL', 'MUTUELLE_PAT', 'AVANCE',
+])
+
 // 0 ou 1 décimale (virgule française) : 0,15 -> « 15% », 0,125 -> « 12,5% ».
 const pct = (rate: number): string => `${String(Math.round(rate * 1000) / 10).replace('.', ',')}%`
 

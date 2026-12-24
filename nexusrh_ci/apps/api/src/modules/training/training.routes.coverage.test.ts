@@ -169,6 +169,16 @@ describe('GET /training/enrollments/:id/attestation (FRM-007)', () => {
     expect(res.statusCode).toBe(400)
   })
 
+  it('demande à PostgreSQL des dates en texte (une date brute faisait échouer le PDF)', async () => {
+    queryMock.mockClear()
+    await app.inject({
+      method: 'GET', url: `/training/enrollments/${UUID_A}/attestation`,
+      headers: { authorization: `Bearer ${tokenFor(app, 'hr_manager')}` },
+    })
+    const sql = queryMock.mock.calls.map((c) => String(c[0])).find((s) => s.includes('training_enrollments te')) ?? ''
+    for (const col of ['te.completed_at', 'ts.start_date', 'ts.end_date']) expect(sql).toContain(`to_char(${col}, 'YYYY-MM-DD')`)
+  })
+
   it('formation non terminée → 409', async () => {
     queryMock.mockResolvedValueOnce({ rows: [{
       status: 'enrolled', completed_at: null, employee_id: UUID_A,

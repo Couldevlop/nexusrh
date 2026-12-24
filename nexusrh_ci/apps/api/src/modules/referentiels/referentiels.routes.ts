@@ -76,6 +76,7 @@ export async function referentielsRoutes(app: FastifyInstance): Promise<void> {
            FROM "${user.schemaName}".employees e
            LEFT JOIN "${user.schemaName}".legal_entities le ON le.id = e.legal_entity_id
           WHERE e.email = $1 OR e.user_id = $2
+             OR e.id = (SELECT u.employee_id FROM "${user.schemaName}".users u WHERE u.id = $2)
           LIMIT 1`,
         [user.email, user.sub],
       ).catch(() => ({ rows: [] as Array<{ country_code: string | null }> }))

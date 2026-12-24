@@ -565,10 +565,11 @@ const trainingRoutes: FastifyPluginAsync = async (fastify) => {
           training_title: string; duration: number | null; duration_unit: string | null
           session_start: string | null; session_end: string | null; location: string | null; trainer: string | null
         }>(`
-          SELECT te.status, te.completed_at, te.employee_id,
+          SELECT te.status, to_char(te.completed_at, 'YYYY-MM-DD') AS completed_at, te.employee_id,
                  e.first_name, e.last_name, e.email AS emp_email,
                  t.title AS training_title, t.duration, t.duration_unit,
-                 ts.start_date AS session_start, ts.end_date AS session_end, ts.location, ts.trainer
+                 to_char(ts.start_date, 'YYYY-MM-DD') AS session_start,
+                 to_char(ts.end_date, 'YYYY-MM-DD') AS session_end, ts.location, ts.trainer
             FROM "${schema}".training_enrollments te
             JOIN "${schema}".training_sessions ts ON ts.id = te.session_id
             JOIN "${schema}".trainings t ON t.id = ts.training_id
