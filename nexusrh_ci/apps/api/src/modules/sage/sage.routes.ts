@@ -202,7 +202,7 @@ const sageRoutes: FastifyPluginAsync = async (fastify) => {
       let where = `WHERE pp.month = $1 AND ${await requestHrScope(request, 'e')}`
       if (filter.legalEntityId) { params.push(filter.legalEntityId); where += ` AND ${entityExpr} = $${params.length}::uuid` }
       const res = await rawPool.query(
-        `SELECT ${matricule} AS matricule, pp.month, ve.rule_code, ve.label, ve.amount, ${ENTITY_FIELDS}
+        `SELECT ${matricule} AS matricule, pp.month, ve.rule_code, COALESCE(ve.label, ve.description) AS label, ve.amount, ${ENTITY_FIELDS}
          FROM "${schema}".variable_elements ve
          JOIN "${schema}".pay_periods pp ON pp.id = ve.period_id
          JOIN "${schema}".employees e ON e.id = ve.employee_id

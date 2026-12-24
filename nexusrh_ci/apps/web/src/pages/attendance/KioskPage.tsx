@@ -83,16 +83,24 @@ export default function KioskPage() {
   const lastCodeRef = useRef<{ code: string; at: number } | null>(null)
 
   // ── Appairage : fragment → localStorage, puis on efface le fragment ──────
+  // Lien ouvert dans l'onglet déjà sur `/borne` : le navigateur ne recharge pas
+  // la page (seul le fragment change), d'où l'écoute de `hashchange`.
   useEffect(() => {
-    const fromHash = pairingTokenFromHash(window.location.hash)
-    if (fromHash) {
-      storeKioskToken(fromHash)
-      clearSnapshot()
-      window.history.replaceState(null, '', window.location.pathname)
+    const adopt = () => {
+      const fromHash = pairingTokenFromHash(window.location.hash)
+      if (fromHash) {
+        storeKioskToken(fromHash)
+        clearSnapshot()
+        window.history.replaceState(null, '', window.location.pathname)
+        setScreenError(null)
+      }
+      const stored = readKioskToken()
+      if (!stored) setScreenError('unpaired')
+      setToken(stored)
     }
-    const stored = readKioskToken()
-    if (!stored) setScreenError('unpaired')
-    setToken(stored)
+    adopt()
+    window.addEventListener('hashchange', adopt)
+    return () => window.removeEventListener('hashchange', adopt)
   }, [])
 
   // Scans de plus de 24 h : effacés, et signalés sur l'écran. Jamais avec une

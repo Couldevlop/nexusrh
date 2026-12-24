@@ -65,6 +65,15 @@ describe('KioskPage — appairage', () => {
     expect(img.getAttribute('src')).toMatch(/^data:image\/svg\+xml/)
   })
 
+  it('lien d’appairage ouvert alors que la page est déjà affichée : la borne s’appaire sans rechargement', async () => {
+    render(<KioskPage />)
+    expect(await screen.findByText('kiosk.screen.unpaired.title')).toBeTruthy()
+    window.history.replaceState(null, '', `/borne#pair=${encodeURIComponent(TOKEN)}`)
+    window.dispatchEvent(new Event('hashchange'))
+    expect(await screen.findByText('SOTRA')).toBeTruthy()
+    expect(window.location.hash).toBe('')
+  })
+
   it('borne inconnue ou révoquée (401) : jeton oublié, retour à l’écran d’appairage', async () => {
     localStorage.setItem(KIOSK_TOKEN_KEY, TOKEN)
     getMock.mockImplementation(() => Promise.reject(httpError(401)))
