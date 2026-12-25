@@ -89,6 +89,18 @@ describe('renderInvoicePdf — mentions obligatoires (spec § 4)', () => {
 })
 
 describe('renderInvoicePdf', () => {
+  it('vendeur OpenLab Consulting → logo en en-tête, raison sociale gardée en pied de page ; autre vendeur → texte', async () => {
+    const images = (b: Buffer) => b.toString('latin1').split('/Subtype /Image').length - 1
+    const own = await renderInvoicePdf(SNAPSHOT, 'NX-2027-0004', 'invoice')
+    const other = await renderInvoicePdf({ ...SNAPSHOT, seller: { ...SNAPSHOT.seller, legalName: 'Autre SARL' } }, 'NX-2027-0004', 'invoice')
+    expect(images(own)).toBe(1)
+    expect(images(other)).toBe(0)
+    const lines = (await extract(own)).text.split('\n')
+    expect(lines).not.toContain('OpenLab Consulting')
+    expect(lines.join('\n')).toContain('OpenLab Consulting - document généré par NexusRH')
+    expect((await extract(other)).text.split('\n')).toContain('Autre SARL')
+  })
+
   it('facture → document PDF (commence par %PDF)', async () => {
     const buf = await renderInvoicePdf(SNAPSHOT, 'NX-2027-0004', 'invoice')
     expect(Buffer.isBuffer(buf)).toBe(true)
