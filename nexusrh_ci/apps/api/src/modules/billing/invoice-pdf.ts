@@ -11,6 +11,7 @@
  * police standard Helvetica (WinAnsi) ne sait pas encoder : on ne l'emploie pas.
  * Paiement par virement uniquement — aucun Mobile Money sur la facture.
  */
+import { readFileSync } from 'node:fs'
 import PDFDocument from 'pdfkit'
 import QRCode from 'qrcode'
 import type { FneCertificate } from '@nexusrhci/shared/finance-client'
@@ -21,6 +22,10 @@ const ACCENT = '#E85D04'
 const SLATE = '#475569'
 const LINE = '#CBD5E1'
 const LIGHT = '#F2F4F7'
+
+const LOGO_HEIGHT = 46
+/** Lu au démarrage : un fichier absent de l'image Docker se voit tout de suite. */
+const OPENLAB_LOGO_PNG = readFileSync(new URL('../../assets/openlab-logo.png', import.meta.url))
 
 const DEFAULT_TAX_MENTION = 'TVA non applicable'
 
@@ -115,8 +120,14 @@ export async function renderInvoicePdf(
       // ── En-tête : vendeur à gauche, titre du document à droite ────────────
       doc.rect(0, 0, doc.page.width, 6).fill(ACCENT)
       const top = 40
-      doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(16)
-        .text(text(seller.legalName ?? 'NexusRH'), left, top, { width: half - 10 })
+      // Le pied de page porte toujours la raison sociale en toutes lettres.
+      if (/^openlab consulting$/i.test(seller.legalName?.trim() ?? '')) {
+        doc.image(OPENLAB_LOGO_PNG, left, top, { height: LOGO_HEIGHT })
+        doc.y = top + LOGO_HEIGHT + 8
+      } else {
+        doc.fillColor(NAVY).font('Helvetica-Bold').fontSize(16)
+          .text(text(seller.legalName ?? 'NexusRH'), left, top, { width: half - 10 })
+      }
       doc.font('Helvetica').fontSize(9).fillColor(SLATE)
       const sellerLines = [
         seller.legalAddress,
