@@ -11,11 +11,11 @@
  * police standard Helvetica (WinAnsi) ne sait pas encoder : on ne l'emploie pas.
  * Paiement par virement uniquement — aucun Mobile Money sur la facture.
  */
+import { readFileSync } from 'node:fs'
 import PDFDocument from 'pdfkit'
 import QRCode from 'qrcode'
 import type { FneCertificate } from '@nexusrhci/shared/finance-client'
 import type { InvoiceSnapshot } from '@nexusrhci/shared/billing-store'
-import { OPENLAB_LOGO_PNG } from './openlab-logo.js'
 
 const NAVY = '#0F2A44'
 const ACCENT = '#E85D04'
@@ -24,6 +24,8 @@ const LINE = '#CBD5E1'
 const LIGHT = '#F2F4F7'
 
 const LOGO_HEIGHT = 46
+/** Lu au démarrage : un fichier absent de l'image Docker se voit tout de suite. */
+const OPENLAB_LOGO_PNG = readFileSync(new URL('../../assets/openlab-logo.png', import.meta.url))
 
 const DEFAULT_TAX_MENTION = 'TVA non applicable'
 
