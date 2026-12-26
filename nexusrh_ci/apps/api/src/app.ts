@@ -450,6 +450,56 @@ export async function buildApp() {
     }),
   })
 
+  // ── Error handler ─────────────────────────────────────────────────────────────
+  // OWASP A05 : pas de stack trace exposée en production.
+  // OWASP A09 : log complet côté serveur pour audit.
+  // Fastify 5 type le premier paramètre en `unknown` (le handler peut recevoir
+  // n'importe quel throw). On l'annote explicitement : la logique ci-dessous
+  // était déjà écrite pour une FastifyError et reste inchangée.
+  fastify.setErrorHandler((error: FastifyError, _request, reply) => {
+    const statusCode = error.statusCode ?? 500
+    fastify.log.error({ err: error, statusCode }, error.message)
+
+    // ZodError (validation body/params) → 400 avec issues exploitables
+    if (error.name === 'ZodError' && 'issues' in error) {
+      const issues = (error as unknown as { issues: Array<{ path: (string|number)[]; message: string }> }).issues
+      return reply.status(400).send({
+        error: 'Validation échouée',
+        issues: issues.map(i => ({ field: i.path.join('.'), message: i.message })),
+        statusCode: 400,
+      })
+    }
+
+    // Filet de sécurité GLOBAL : toute erreur technique reconnue (PostgreSQL,
+    // chiffrement indisponible) est traduite en message MÉTIER personnalisé en
+    // français — jamais de « Internal Server Error » brut ni de fuite de SQL.
+    // Le détail complet est déjà loggé ci-dessus (OWASP A05/A09).
+    const mapped = describeDbError(error)
+    if (mapped) {
+      return reply.status(mapped.statusCode).send({
+        error: mapped.error, code: mapped.code, statusCode: mapped.statusCode,
+      })
+    }
+
+    if (statusCode === 401) {
+      return reply.status(401).send({ error: 'Non authentifié', statusCode: 401 })
+    }
+    if (statusCode === 403) {
+      return reply.status(403).send({ error: 'Accès interdit', statusCode: 403 })
+    }
+    // Erreurs applicatives volontaires (messages déjà rédigés côté handler).
+    if (statusCode >= 400 && statusCode < 500) {
+      return reply.status(statusCode).send({ error: error.message, statusCode })
+    }
+
+    // Dernier recours : message neutre et personnalisé, jamais le détail brut.
+    return reply.status(500).send({
+      error: 'Une erreur inattendue est survenue. Nos équipes ont été notifiées.',
+      statusCode: 500,
+    })
+  })
+
+
   // ── Routes applicatives ───────────────────────────────────────────────────────
   await fastify.register(authRoutes,         { prefix: '/auth' })
   await fastify.register(authMfaRoutes,      { prefix: '/auth' })
@@ -541,55 +591,6 @@ export async function buildApp() {
   // ── 404 handler ───────────────────────────────────────────────────────────────
   fastify.setNotFoundHandler((_request, reply) => {
     reply.status(404).send({ error: 'Route introuvable', statusCode: 404 })
-  })
-
-  // ── Error handler ─────────────────────────────────────────────────────────────
-  // OWASP A05 : pas de stack trace exposée en production.
-  // OWASP A09 : log complet côté serveur pour audit.
-  // Fastify 5 type le premier paramètre en `unknown` (le handler peut recevoir
-  // n'importe quel throw). On l'annote explicitement : la logique ci-dessous
-  // était déjà écrite pour une FastifyError et reste inchangée.
-  fastify.setErrorHandler((error: FastifyError, _request, reply) => {
-    const statusCode = error.statusCode ?? 500
-    fastify.log.error({ err: error, statusCode }, error.message)
-
-    // ZodError (validation body/params) → 400 avec issues exploitables
-    if (error.name === 'ZodError' && 'issues' in error) {
-      const issues = (error as unknown as { issues: Array<{ path: (string|number)[]; message: string }> }).issues
-      return reply.status(400).send({
-        error: 'Validation échouée',
-        issues: issues.map(i => ({ field: i.path.join('.'), message: i.message })),
-        statusCode: 400,
-      })
-    }
-
-    // Filet de sécurité GLOBAL : toute erreur technique reconnue (PostgreSQL,
-    // chiffrement indisponible) est traduite en message MÉTIER personnalisé en
-    // français — jamais de « Internal Server Error » brut ni de fuite de SQL.
-    // Le détail complet est déjà loggé ci-dessus (OWASP A05/A09).
-    const mapped = describeDbError(error)
-    if (mapped) {
-      return reply.status(mapped.statusCode).send({
-        error: mapped.error, code: mapped.code, statusCode: mapped.statusCode,
-      })
-    }
-
-    if (statusCode === 401) {
-      return reply.status(401).send({ error: 'Non authentifié', statusCode: 401 })
-    }
-    if (statusCode === 403) {
-      return reply.status(403).send({ error: 'Accès interdit', statusCode: 403 })
-    }
-    // Erreurs applicatives volontaires (messages déjà rédigés côté handler).
-    if (statusCode >= 400 && statusCode < 500) {
-      return reply.status(statusCode).send({ error: error.message, statusCode })
-    }
-
-    // Dernier recours : message neutre et personnalisé, jamais le détail brut.
-    return reply.status(500).send({
-      error: 'Une erreur inattendue est survenue. Nos équipes ont été notifiées.',
-      statusCode: 500,
-    })
   })
 
   return fastify
