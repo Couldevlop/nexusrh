@@ -242,6 +242,10 @@ finance:
   # Coupé = aucun pod, aucune variable FINANCE_SERVICE_URL dans l'API et le worker.
   enabled: false
   port: 4091
+  # Isole le service finance : seuls l'API et le worker peuvent joindre son port
+  # (NetworkPolicy ingress, templates/networkpolicy-finance.yaml). Pur durcissement,
+  # sans effet sur son egress (PostgreSQL, DGI). Indépendant de networkPolicies.enabled.
+  restrictIngress: true
   # Hôtes DGI supplémentaires autorisés pour la production (virgules).
   fneAllowedHosts: ""
   resources:
