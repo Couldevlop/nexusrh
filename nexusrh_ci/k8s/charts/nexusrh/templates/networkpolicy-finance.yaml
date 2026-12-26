@@ -1,0 +1,35 @@
+{{- /*
+  Isolation réseau du service finance (FNE + écritures comptables).
+
+  Sans cette policy, n'importe quel pod du namespace peut joindre
+  nexusrh-finance:{{ .Values.finance.port }} en HTTP clair, le jeton interne pour
+  seule barrière (constaté en pentest le 26/12/2026). Ici, seuls l'API et le
+  worker peuvent l'atteindre.
+
+  Volontairement INDÉPENDANT de `networkPolicies.enabled` : le régime default-deny
+  global de networkpolicies.yaml n'autorise l'egress API que sur 443/587 et
+  casserait l'appel à l'IA interne (lucie-7b:8000, ollama:11434) tant que ces flux
+  n'y sont pas ajoutés. Cette policy est Ingress-only : l'egress de finance
+  (PostgreSQL, DGI 80/443) n'est pas touché.
+*/ -}}
+{{- if and .Values.finance.enabled .Values.finance.restrictIngress -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-app-to-finance-only
+  namespace: {{ include "nexusrh.namespace" . }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/component: finance
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/component
+                operator: In
+                values: [api, worker]
+      ports:
+        - port: {{ .Values.finance.port }}
+{{- end }}
