@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api } from '@/lib/api'
+import { apiErrorMessage } from '@/lib/signed-contracts'
 import { useAuthStore } from '@/stores/authStore'
 import {
   Receipt, Upload, RefreshCw, Save, CheckCircle2, GripVertical, Eye, Globe, Image as ImageIcon,
@@ -18,6 +19,9 @@ interface ScopeCfg {
 interface ApiResp {
   multiCountry: boolean; countries: string[]; defaultCountry: string
   defaultAccent: string; assetBase: string
+  // Mois d'effet du modèle courant, et premier mois autorisé pour un nouveau
+  // modèle (null = aucune paie clôturée : le modèle vaut pour tous les mois).
+  effectiveFrom: string | null; minEffectiveMonth: string | null
   config: Partial<ScopeCfg> & { byCountry?: Record<string, Partial<ScopeCfg>> }
 }
 
@@ -35,11 +39,11 @@ const DEFAULT_BLOCKS: Block[] = [
 
 function normalizeScope(s: Partial<ScopeCfg> | undefined, defaultAccent: string): ScopeCfg {
   const blocks = Array.isArray(s?.blocks) && s!.blocks!.length
-    ? (s!.blocks as Block[]).map(b => ({ ...b }))
+    ? (s!.blocks as Block[]).map(b => ({ ...b, enabled: BLOCKS[b.id]?.locked ? true : b.enabled }))
     : DEFAULT_BLOCKS.map(b => ({ ...b }))
   // Garantit la présence de tous les blocs du catalogue (les nouveaux en queue).
   for (const id of Object.keys(BLOCKS)) {
-    if (!blocks.some(b => b.id === id)) blocks.push({ id, enabled: false, text: BLOCKS[id]?.hasText ? '' : undefined })
+    if (!blocks.some(b => b.id === id)) blocks.push({ id, enabled: !!BLOCKS[id]?.locked, text: BLOCKS[id]?.hasText ? '' : undefined })
   }
   return {
     accentColor: s?.accentColor ?? defaultAccent,
@@ -68,6 +72,8 @@ export default function PayslipBuilder() {
   const [scope, setScope] = useState('group')
   const [uploading, setUploading] = useState(false)
   const [saved, setSaved] = useState(false)
+  // Mois d'effet choisi ; null = valeur proposée par défaut.
+  const [chosenMonth, setChosenMonth] = useState<string | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const dragIndex = useRef<number | null>(null)
@@ -82,6 +88,10 @@ export default function PayslipBuilder() {
   }, [resp, model])
 
   const meta = resp?.data
+  const minMonth = meta?.minEffectiveMonth ?? null
+  // Un mois d'effet déjà programmé est conservé, sinon premier mois non clôturé.
+  const effectiveMonth = chosenMonth
+    ?? (minMonth && meta?.effectiveFrom && meta.effectiveFrom > minMonth ? meta.effectiveFrom : minMonth)
   const active: ScopeCfg | undefined = !model ? undefined : scope === 'group' ? model.group : model.byCountry[scope]
 
   function patch(p: Partial<ScopeCfg>) {
@@ -115,6 +125,7 @@ export default function PayslipBuilder() {
           showBaseColumn: active.showBaseColumn, showCodeColumn: active.showCodeColumn,
           showEmployerCost: active.showEmployerCost, showAnnualCumuls: active.showAnnualCumuls,
           footerText: active.footerText, blocks: active.blocks,
+          ...(scope === 'group' ? {} : { country: scope }),
         }, { responseType: 'blob' })
         if (cancelled) return
         const url = URL.createObjectURL(res.data as Blob)
@@ -123,15 +134,18 @@ export default function PayslipBuilder() {
     }
     const handle = setTimeout(() => { void renderPreview() }, 600)
     return () => { cancelled = true; clearTimeout(handle) }
-  }, [active])
+  }, [active, scope])
 
   const saveMut = useMutation({
     mutationFn: async () => {
       if (!model) return
       const body: Record<string, unknown> = { ...model.group }
       if (meta?.multiCountry && Object.keys(model.byCountry).length) body.byCountry = model.byCountry
+      if (minMonth && effectiveMonth) body.effectiveMonth = effectiveMonth
       await api.put('/settings/payslip-template', body)
     },
+    // Même en échec : le mois autorisé a pu changer (paie clôturée entre-temps).
+    onError: () => { void qc.invalidateQueries({ queryKey: ['settings-payslip-template'] }) },
     onSuccess: () => { setSaved(true); setTimeout(() => setSaved(false), 2500); void qc.invalidateQueries({ queryKey: ['settings-payslip-template'] }) },
   })
 
@@ -266,18 +280,32 @@ export default function PayslipBuilder() {
               <label className="mb-1 block text-sm font-medium">{t('payslipTemplate.footerText', 'Mention de pied de page')}</label>
               <textarea disabled={!canEdit} rows={2} maxLength={400} value={active.footerText ?? ''}
                 onChange={e => patch({ footerText: e.target.value || null })}
-                placeholder={t('payslipTemplate.footerPlaceholder', 'Vide = mention légale CI par défaut.')}
+                placeholder={t('payslipTemplate.footerPlaceholder', 'Vide = mention légale par défaut du pays.')}
                 className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring" />
             </div>
           </div>
 
+          {canEdit && minMonth && (
+            <div className="rounded-xl border border-border bg-card p-4">
+              <label className="flex items-center justify-between gap-3 text-sm font-medium">
+                {t('payslipTemplate.effectiveMonth', 'Appliquer à partir de la paie de')}
+                <input type="month" min={minMonth} value={effectiveMonth ?? ''}
+                  onChange={e => setChosenMonth(e.target.value || null)}
+                  className="rounded-lg border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring" />
+              </label>
+              <p className="mt-1 text-xs text-muted-foreground">{t('payslipTemplate.effectiveMonthHint', 'Les bulletins des mois précédents gardent leur modèle.')}</p>
+            </div>
+          )}
+          {saveMut.isError && (
+            <p role="alert" className="text-sm text-destructive">{apiErrorMessage(saveMut.error, t('payslipTemplate.saveError', 'Enregistrement impossible. Réessayez.'))}</p>
+          )}
           {canEdit && (
             <div className="flex items-center gap-3">
               <button onClick={() => saveMut.mutate()} disabled={saveMut.isPending}
                 className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
-                <Save className="h-4 w-4" /> {t('save', 'Enregistrer')}
+                <Save className="h-4 w-4" /> {t('payslipTemplate.save', 'Enregistrer')}
               </button>
-              {saved && <span className="flex items-center gap-1 text-sm text-emerald-600"><CheckCircle2 className="h-4 w-4" /> {t('saved', 'Enregistré')}</span>}
+              {saved && <span className="flex items-center gap-1 text-sm text-emerald-600"><CheckCircle2 className="h-4 w-4" /> {t('payslipTemplate.saved', 'Enregistré')}</span>}
             </div>
           )}
         </div>
