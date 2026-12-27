@@ -16,7 +16,10 @@ import { maskKey, isEncryptionAvailable } from '../../services/ai-credentials.se
 import { loadAiModels } from '../../services/sourcing-config.service.js'
 import { buildLegislationConfig } from '../../services/legislation-config.service.js'
 import { renderPayslipPdf } from '../payroll/payslip-pdf.js'
-import { isSupportedCountry, getLegislationPack, getPackByCountry, DEFAULT_LEGISLATION_PACK } from '../../services/legislation-packs.js'
+import {
+  nextMonth, splitPayslipConfig, withMandatoryBlocks, withNewPayslipModel,
+} from '../payroll/payslip-template.service.js'
+import { COUNTRY_LABELS, isSupportedCountry, getLegislationPack, getPackByCountry, DEFAULT_LEGISLATION_PACK } from '../../services/legislation-packs.js'
 import { isSafeOutboundUrl, assertSafeOutboundHost, SsrfBlockedError } from '@nexusrhci/shared/ssrf-guard'
 import { describeDbError } from '../../utils/db-error.js'
 import { imageBytesMatchMime } from '../../utils/image-sniff.js'
@@ -1107,6 +1110,22 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
   const PAYSLIP_CONFIG = PAYSLIP_SCOPE.extend({
     byCountry: z.record(z.string().min(2).max(3), PAYSLIP_SCOPE).optional(),
   }).strict()
+  const PAYSLIP_PUT = PAYSLIP_CONFIG.extend({
+    effectiveMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mois AAAA-MM attendu').optional(),
+  }).strict()
+
+  /**
+   * Premier mois où un nouveau modèle peut s'appliquer : celui qui suit la
+   * dernière paie clôturée (les bulletins clôturés sont remis aux salariés, ils
+   * gardent leur modèle). null = aucune paie clôturée, aucun bulletin à protéger.
+   */
+  async function minPayslipModelMonth(schema: string): Promise<string | null> {
+    const r = await pool.query<{ month: string | null }>(
+      `SELECT MAX(month) AS month FROM "${schema}".pay_periods WHERE status = 'closed'`,
+    )
+    const last = r.rows[0]?.month
+    return last ? nextMonth(last) : null
+  }
 
   // ── GET /settings/payslip-template — modèle + détection auto mono/multi-pays ─
   fastify.get('/payslip-template', {
@@ -1123,7 +1142,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       )
       const t = r.rows[0]
       if (!t) return reply.status(404).send({ error: 'Tenant introuvable' })
-      const cfg = (t.payslip_config && typeof t.payslip_config === 'object' ? t.payslip_config as Record<string, unknown> : {})
+      const { current: cfg, effectiveFrom } = splitPayslipConfig(t.payslip_config)
+      const minEffectiveMonth = await minPayslipModelMonth(request.user.schemaName)
       // Détection automatique : pays distincts des filiales actives. Le système
       // décide seul mono- vs multi-pays (pas de saisie manuelle).
       let countries: string[] = []
@@ -1141,6 +1161,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
           defaultCountry: t.default_country_code ?? 'CIV',
           defaultAccent: t.primary_color ?? '#E85D04',
           assetBase: `${config.apiUrl}/public/brand/`,
+          effectiveFrom, minEffectiveMonth,
           config: cfg,
         },
       })
@@ -1148,22 +1169,54 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
   })
 
   // ── PUT /settings/payslip-template — enregistre le modèle complet (admin) ────
-  // Remplace payslip_config par la config postée (groupe + byCountry + blocs).
+  // La config postée (groupe + byCountry + blocs) devient le modèle courant à
+  // partir de `effectiveMonth` ; l'ancien est archivé pour les mois précédents.
   fastify.put('/payslip-template', {
     preHandler: [fastify.authorize('admin')],
     config: SETTINGS_WRITE_RATE_LIMIT,
     handler: async (request, reply) => {
       const tenantId = request.user.tenantId
       if (!tenantId) return reply.status(403).send({ error: 'Accès interdit' })
-      const parsed = PAYSLIP_CONFIG.safeParse(request.body)
+      const parsed = PAYSLIP_PUT.safeParse(request.body)
       if (!parsed.success) return reply.status(400).send({ error: 'Validation', issues: parsed.error.flatten() })
-      await pool.query(
-        `UPDATE platform.tenants SET payslip_config = $1::jsonb, updated_at = now() WHERE id = $2`,
-        [JSON.stringify(parsed.data), tenantId],
+      const { effectiveMonth, byCountry, ...group } = parsed.data
+
+      const cur = await pool.query<{ payslip_config: unknown }>(
+        `SELECT payslip_config FROM platform.tenants WHERE id = $1 LIMIT 1`, [tenantId],
       )
+      if (!cur.rows[0]) return reply.status(404).send({ error: 'Tenant introuvable' })
+      const stored = cur.rows[0].payslip_config ?? {}
+
+      const min = await minPayslipModelMonth(request.user.schemaName)
+      if (min && effectiveMonth && effectiveMonth < min) {
+        return reply.status(400).send({
+          error: `Les bulletins déjà clôturés gardent leur modèle : choisissez un mois d'effet à partir de ${min}.`,
+        })
+      }
+      // Mois non précisé : on garde un mois d'effet déjà programmé, sinon le
+      // premier mois non clôturé. Jamais « tous les mois » s'il existe des clôtures.
+      const { effectiveFrom } = splitPayslipConfig(stored)
+      const from = effectiveMonth ?? (min && effectiveFrom && effectiveFrom > min ? effectiveFrom : min)
+
+      const withBlocks = <T extends { blocks?: Array<{ id: string; enabled?: boolean; text?: string }> }>(s: T): T =>
+        s.blocks?.length ? { ...s, blocks: withMandatoryBlocks(s.blocks) } : s
+      const next: Record<string, unknown> = withBlocks(group)
+      if (byCountry) {
+        next.byCountry = Object.fromEntries(Object.entries(byCountry).map(([c, s]) => [c, withBlocks(s)]))
+      }
+      // Écriture conditionnée à la config lue : deux enregistrements simultanés
+      // ne peuvent pas effacer une version archivée.
+      const upd = await pool.query(
+        `UPDATE platform.tenants SET payslip_config = $1::jsonb, updated_at = now()
+          WHERE id = $2 AND payslip_config = $3::jsonb`,
+        [JSON.stringify(withNewPayslipModel(stored, next, from)), tenantId, JSON.stringify(stored)],
+      )
+      if (!upd.rowCount) {
+        return reply.status(409).send({ error: 'Le modèle vient d\'être modifié par quelqu\'un d\'autre. Rechargez la page.' })
+      }
       auditLogSettings(request.user.schemaName, request.user.sub, 'settings.payslip_template_updated',
-        tenantId, { byCountry: Object.keys(parsed.data.byCountry ?? {}) }, request.ip)
-      return reply.send({ data: { ok: true } })
+        tenantId, { byCountry: Object.keys(byCountry ?? {}), effectiveFrom: from }, request.ip)
+      return reply.send({ data: { ok: true, effectiveFrom: from } })
     },
   })
 
@@ -1174,13 +1227,16 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
     handler: async (request, reply) => {
       const tenantId = request.user.tenantId
       if (!tenantId) return reply.status(403).send({ error: 'Accès interdit' })
-      const parsed = PAYSLIP_SCOPE.safeParse(request.body)
+      // `country` : pays affiché dans le constructeur (mention légale par défaut).
+      const parsed = PAYSLIP_SCOPE.extend({ country: z.string().min(2).max(3).optional() }).strict().safeParse(request.body)
       if (!parsed.success) return reply.status(400).send({ error: 'Validation', issues: parsed.error.flatten() })
       const b = parsed.data
-      const tRes = await pool.query<{ name: string; cnps_number: string | null; city: string | null; rccm?: string | null; dgi_number?: string | null }>(
-        `SELECT name, cnps_number, city, rccm, dgi_number FROM platform.tenants WHERE id = $1 LIMIT 1`, [tenantId],
+      const tRes = await pool.query<{ name: string; cnps_number: string | null; city: string | null; rccm?: string | null; dgi_number?: string | null; default_country_code?: string | null }>(
+        `SELECT name, cnps_number, city, rccm, dgi_number, default_country_code FROM platform.tenants WHERE id = $1 LIMIT 1`, [tenantId],
       )
       const t = tRes.rows[0]
+      const country = b.country ?? t?.default_country_code ?? 'CIV'
+      const pack = getPackByCountry(country)
       let logo: { bytes: Uint8Array; mime: string } | null = null
       if (b.logoAssetId) {
         const a = await pool.query<{ bytes: Buffer; mime: string }>(
@@ -1216,6 +1272,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         netPayable: 261050, employerCost: 312000, currency: 'XOF',
         paymentMethod: 'Wave', paymentReference: 'APERCU-0001', generatedAt: '2025-05-31',
         annualCumuls: { grossSalary: 1400000, totalCnpsSal: 78750, its: 16000, netPayable: 1305250 },
+        caisseLabel: pack?.labelCaisseSociale ?? null, impotLabel: pack?.labelImpotSalaire ?? null,
+        country, countryLabel: COUNTRY_LABELS[country] ?? null,
         template: {
           accentColor: b.accentColor ?? null, logo,
           showBaseColumn: b.showBaseColumn !== false,

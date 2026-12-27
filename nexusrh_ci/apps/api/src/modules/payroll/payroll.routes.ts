@@ -12,9 +12,10 @@ import {
 } from '../../services/final-payslip.service.js'
 import { resolvePayrollContext } from '../../services/payroll-context-resolver.js'
 import { VARIABLE_ELEMENTS_SQL, customItemsFromRows, treatmentFromRows, type VariableElementRow } from '../../services/payroll-variable-elements.js'
-import { paymentMethodLabel, renderPayslipPdf, resolvePayslipTemplateConfig, type PayslipPdfLine } from './payslip-pdf.js'
+import { paymentMethodLabel, renderPayslipPdf, type PayslipPdfLine } from './payslip-pdf.js'
+import { resolvePayslipTemplateConfig, type PayslipBlock } from './payslip-template.service.js'
 import { scalarText } from '../../utils/scalar-text.js'
-import { getPackByCountry } from '../../services/legislation-packs.js'
+import { COUNTRY_LABELS, getPackByCountry } from '../../services/legislation-packs.js'
 import { createPayslipLabelResolver, loadPayslipCountryLabels } from '../../services/payslip-labels.service.js'
 import { encodeField } from '../sage/sage.service.js'
 import { ensureTenantSchemaHook } from '../../utils/tenant-schema-hook.js'
@@ -1278,7 +1279,8 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
       const tenantName = tenant?.name ?? 'Employeur'
 
       // Portée auto : multi-filiale → pays de la filiale du bulletin ; sinon pays
-      // par défaut du tenant. resolvePayslipTemplateConfig applique la surcharge pays.
+      // par défaut du tenant. resolvePayslipTemplateConfig retient la version du
+      // modèle en vigueur pour le mois du bulletin, puis la surcharge pays.
       let country = tenant?.default_country_code ?? 'CIV'
       if (tenant?.has_subsidiaries) {
         const le = await rawPool.query<{ country_code: string | null }>(
@@ -1288,7 +1290,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         ).catch(() => ({ rows: [] as Array<{ country_code: string | null }> }))
         country = le.rows[0]?.country_code || country
       }
-      const tpl = resolvePayslipTemplateConfig(tenant?.payslip_config, country)
+      const tpl = resolvePayslipTemplateConfig(tenant?.payslip_config, country, slip.month)
 
       // Logo raster (PNG/JPG) du modèle, depuis le store d'images de la plateforme.
       let logo: { bytes: Uint8Array; mime: string } | null = null
@@ -1345,6 +1347,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         },
         caisseLabel: getPackByCountry(country)?.labelCaisseSociale ?? null,
         impotLabel: getPackByCountry(country)?.labelImpotSalaire ?? null,
+        country, countryLabel: COUNTRY_LABELS[country] ?? null,
         template: {
           accentColor: typeof tpl.accentColor === 'string' ? tpl.accentColor : null,
           logo,
@@ -1353,8 +1356,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
           showEmployerCost: tpl.showEmployerCost !== false,
           showAnnualCumuls: tpl.showAnnualCumuls !== false,
           footerText: typeof tpl.footerText === 'string' ? tpl.footerText : null,
-          blocks: Array.isArray(tpl.blocks)
-            ? (tpl.blocks as Array<{ id: string; enabled?: boolean; text?: string }>) : undefined,
+          blocks: Array.isArray(tpl.blocks) ? (tpl.blocks as PayslipBlock[]) : undefined,
         },
       })
 

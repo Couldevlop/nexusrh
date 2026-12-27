@@ -9,6 +9,7 @@
  */
 import { PDFDocument, StandardFonts, rgb, type PDFPage, type PDFFont } from 'pdf-lib'
 import { shortCaisseLabel, shortImpotLabel } from '../../services/payslip-labels.service.js'
+import { withMandatoryBlocks, type PayslipBlock } from './payslip-template.service.js'
 
 export interface PayslipPdfLine {
   code?:  string | null
@@ -53,6 +54,10 @@ export interface PayslipPdfData {
   // Libellés locaux (multi-pays) : caisse sociale + impôt. Défaut CNPS / ITS (CI).
   caisseLabel?:      string | null   // ex: 'CNPS', 'IPRES + CSS', 'CNSS'
   impotLabel?:       string | null   // ex: 'ITS', 'IR — Impôt sur le Revenu', 'IRPP'
+  // Pays du bulletin (ISO-3 + nom français) : mention légale par défaut du pied
+  // de page. Absent = Côte d'Ivoire.
+  country?:          string | null
+  countryLabel?:     string | null
   // PAY-025 — cumuls annuels (YTD) : somme des bulletins de l'année jusqu'au mois courant
   annualCumuls?:     { grossSalary: number; totalCnpsSal: number; its: number; netPayable: number } | null
   // Bulletin personnalisable à la convenance du tenant (logo, colonnes, sections, couleur)
@@ -74,24 +79,11 @@ export interface PayslipTemplateConfig {
   // Sections optionnelles
   showEmployerCost?: boolean   // ligne « Coût total employeur » (défaut true)
   showAnnualCumuls?: boolean   // bloc cumuls annuels YTD (défaut true)
-  // Mention légale de pied de page personnalisée (sinon mention CI par défaut)
+  // Mention légale de pied de page personnalisée (sinon mention par défaut du pays)
   footerText?:  string | null
   // Constructeur par blocs : ordre + activation. `text` porte le contenu d'un bloc
   // freeText. Si absent, ordre par défaut (identité→tableau→récap→net→…).
-  blocks?:      Array<{ id: string; enabled?: boolean; text?: string }>
-}
-
-/**
- * Résout le modèle effectif pour un pays donné : config « Groupe » (champs de
- * premier niveau) fusionnée avec la surcharge `byCountry[country]` si elle existe.
- * En mono-pays, `byCountry` est généralement vide → on obtient la config Groupe.
- */
-export function resolvePayslipTemplateConfig(payslipConfig: unknown, country: string): Record<string, unknown> {
-  const cfg = (payslipConfig && typeof payslipConfig === 'object') ? payslipConfig as Record<string, unknown> : {}
-  const byCountry = (cfg.byCountry && typeof cfg.byCountry === 'object') ? cfg.byCountry as Record<string, unknown> : {}
-  const override = (byCountry[country] && typeof byCountry[country] === 'object') ? byCountry[country] as Record<string, unknown> : {}
-  const { byCountry: _omit, ...group } = cfg
-  return { ...group, ...override }
+  blocks?:      PayslipBlock[]
 }
 
 function hexToRgb(hex: string | null | undefined, fallback: ReturnType<typeof rgb>): ReturnType<typeof rgb> {
@@ -177,10 +169,44 @@ function formatMoney(n: number, currency: string): string {
   return `${sign}${grouped} ${currency}`
 }
 
+/**
+ * Mention légale par défaut. Hors Côte d'Ivoire : phrase neutre construite avec
+ * les libellés du pack, sans citer un texte de loi que le pack ne porte pas.
+ */
+function defaultFooter(data: PayslipPdfData, caisseShort: string): string {
+  const legal = !data.country || data.country === 'CIV'
+    ? 'Bulletin établi conformément au Code du travail ivoirien et à la réglementation CNPS. '
+    : `Bulletin établi conformément à la réglementation du travail et de sécurité sociale (${caisseShort})`
+      + ` en vigueur${data.countryLabel ? ` : ${data.countryLabel}` : ''}. `
+  return `${legal}À conserver sans limitation de durée.`
+}
+
+/** Découpe un texte (déjà passé par pdfSafe) en lignes tenant dans `maxW`. */
+function wrapText(s: string, font: PDFFont, size: number, maxW: number): string[] {
+  const fits = (t: string) => font.widthOfTextAtSize(t, size) <= maxW
+  const lines: string[] = []
+  let line = ''
+  for (let word of s.trim().split(/\s+/)) {
+    if (line && fits(`${line} ${word}`)) { line = `${line} ${word}`; continue }
+    if (line) lines.push(line)
+    // Mot plus large que la feuille : coupé.
+    while (word.length > 1 && !fits(word)) {
+      let n = word.length - 1
+      while (n > 1 && !fits(word.slice(0, n))) n--
+      lines.push(word.slice(0, n))
+      word = word.slice(n)
+    }
+    line = word
+  }
+  if (line) lines.push(line)
+  return lines
+}
+
 export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array> {
   const W = 595.28, H = 841.89 // A4 portrait
   const doc = await PDFDocument.create()
-  const page: PDFPage = doc.addPage([W, H])
+  // Page courante : les fonctions de dessin écrivent dessus, `newPage` en change.
+  let page: PDFPage = doc.addPage([W, H])
   const font: PDFFont = await doc.embedFont(StandardFonts.Helvetica)
   const fontBold: PDFFont = await doc.embedFont(StandardFonts.HelveticaBold)
 
@@ -216,6 +242,29 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
     page.drawText(pdfSafe(s), { x: xRight - w, y: toY(yTop), size, font: f, color: opts?.color ?? NAVY })
   }
 
+  // ── Pied de page et saut de page ──────────────────────────────────────────
+  const empName = `${data.employee.firstName ?? ''} ${data.employee.lastName ?? ''}`.trim()
+  const footY = 40
+  const footLineH = 9
+  const footLines = wrapText(pdfSafe(cfg.footerText?.trim() || defaultFooter(data, caisseShort)), font, 7, contentW)
+  const footRuleY = footY + 16 + (footLines.length - 1) * footLineH
+  // Limite basse du contenu (repère haut-gauche), juste au-dessus du filet.
+  const bottom = H - footRuleY - 4
+
+  /** Page de suite : rappelle l'employeur, le salarié et le mois. Renvoie le y de départ. */
+  function newPage(): number {
+    page = doc.addPage([W, H])
+    const right = `Bulletin de paie (suite) · ${formatMonthFr(data.month)}`
+    const leftW = contentW - fontBold.widthOfTextAtSize(pdfSafe(right), 9) - 12
+    text(wrapText(pdfSafe(data.tenantName || 'Employeur'), fontBold, 9, leftW)[0] ?? '', ML, 30, 9, { bold: true })
+    textRight(right, W - MR, 30, 9, { bold: true })
+    text(empName || '-', ML, 43, 9, { color: SLATE })
+    page.drawLine({ start: { x: ML, y: toY(51) }, end: { x: W - MR, y: toY(51) }, thickness: 0.6, color: accent })
+    return 64
+  }
+  /** Passe à la page suivante si un élément de hauteur `h` ne tient plus. */
+  const fit = (y0: number, h: number): number => (y0 + h > bottom ? newPage() : y0)
+
   // ── En-tête ───────────────────────────────────────────────────────────────
   page.drawRectangle({ x: 0, y: H - 70, width: W, height: 70, color: NAVY })
   page.drawRectangle({ x: 0, y: H - 70, width: 6, height: 70, color: accent })
@@ -244,7 +293,8 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
   // Bloc identité : employeur + salarié
   // Mentions obligatoires (Code du travail CI) : elles vivent dans ce bloc
   // légal, toujours rendu même si la config tenant l'omet (cf. plus bas).
-  function drawIdentity(y0: number): number {
+  function drawIdentity(start: number): number {
+    const y0 = fit(start, 140)
     const colW = contentW / 2
     const boxH = 110
     const lineH = 12
@@ -261,7 +311,6 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
     er.slice(0, 6).forEach((l, i) => text(l, ML + 10, y0 + 46 + i * lineH, 8, { color: SLATE }))
 
     const x2 = ML + colW + 16
-    const empName = `${data.employee.firstName ?? ''} ${data.employee.lastName ?? ''}`.trim()
     text('SALARIÉ', x2, y0 + 16, 8, { bold: true, color: accent })
     text(empName || '-', x2, y0 + 32, 9, { bold: true })
     const ee: string[] = []
@@ -288,17 +337,26 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
     return yy + 14
   }
   // Bloc tableau des rubriques
-  function drawTable(y0: number): number {
-    let yy = y0
+  function drawTableHead(yy: number): number {
     page.drawRectangle({ x: ML, y: toY(yy + rowH), width: contentW, height: rowH, color: NAVY })
     text('Rubrique', cLabel, yy + 11.5, 8.5, { bold: true, color: WHITE })
     if (showBase) textRight('Base', cBase, yy + 11.5, 8.5, { bold: true, color: WHITE })
     textRight('Gain', cGain, yy + 11.5, 8.5, { bold: true, color: WHITE })
     textRight('Retenue', cRet, yy + 11.5, 8.5, { bold: true, color: WHITE })
-    yy += rowH
+    return yy + rowH
+  }
+  const drawTableEnd = (yy: number) =>
+    page.drawLine({ start: { x: ML, y: toY(yy) }, end: { x: W - MR, y: toY(yy) }, thickness: 0.6, color: LINE })
+  function drawTable(y0: number): number {
+    // Jamais un en-tête seul en bas de page.
+    let yy = drawTableHead(fit(y0, rowH * 2))
     let zebra = false
     for (const l of data.lines) {
       if (l.type === 'employer_contribution') continue // patronales : récap en pied
+      if (yy + rowH > bottom) {
+        drawTableEnd(yy)
+        yy = drawTableHead(newPage())
+      }
       if (zebra) page.drawRectangle({ x: ML, y: toY(yy + rowH), width: contentW, height: rowH, color: rgb(0xfa / 255, 0xfb / 255, 0xfc / 255) })
       zebra = !zebra
       const labelTxt = showCode && l.code ? `${l.code}  ${l.label}` : l.label
@@ -308,12 +366,11 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
       else textRight(formatMoney(l.amount, data.currency), cGain, yy + 11, 8, { color: NAVY })
       yy += rowH
     }
-    page.drawLine({ start: { x: ML, y: toY(yy) }, end: { x: W - MR, y: toY(yy) }, thickness: 0.6, color: LINE })
+    drawTableEnd(yy)
     return yy + 14
   }
-  // Bloc récapitulatif
-  function drawRecap(y0: number): number {
-    let yy = y0
+  // Bloc récapitulatif. `keepWith` : hauteur du bloc suivant à garder sur la même page.
+  function drawRecap(y0: number, keepWith: number): number {
     const recap: Array<[string, number]> = [
       ['Salaire brut', data.grossSalary],
       [`Total cotisations salariales (${caisseShort})`, -data.totalCnpsSal],
@@ -323,6 +380,7 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
     // Notes de frais : hors brut, ajoutées au net à payer
     const reimbursed = data.lines.filter((l) => l.type === 'reimbursement').reduce((t, l) => t + l.amount, 0)
     if (reimbursed > 0) recap.push(['Remboursement de frais (hors brut)', reimbursed])
+    let yy = fit(y0, recap.length * rowH + keepWith)
     for (const [label, val] of recap) {
       text(label, cLabel, yy + 11, 9, { color: SLATE })
       textRight(formatMoney(val, data.currency), cRet, yy + 11, 9, { color: val < 0 ? rgb(0x91 / 255, 0x20 / 255, 0x18 / 255) : NAVY })
@@ -331,19 +389,22 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
     return yy + 6
   }
   // Bloc net à payer
-  function drawNet(y0: number): number {
-    const netH = 28
+  const netH = 28
+  function drawNet(start: number): number {
+    const y0 = fit(start, netH)
     page.drawRectangle({ x: ML, y: toY(y0 + netH), width: contentW, height: netH, color: rgb(0xd1 / 255, 0xfa / 255, 0xdf / 255) })
     text('NET À PAYER', cLabel, y0 + 18.5, 11, { bold: true, color: GREEN })
     textRight(formatMoney(data.netPayable, data.currency), cRet, y0 + 18.5, 13, { bold: true, color: GREEN })
     return y0 + netH + 14
   }
-  function drawEmployerCost(y0: number): number {
+  function drawEmployerCost(start: number): number {
+    const y0 = fit(start, 12)
     text(`Coût total employeur : ${formatMoney(data.employerCost, data.currency)}`, cLabel, y0 + 10, 8.5, { color: SLATE })
     return y0 + 16
   }
-  function drawPayment(y0: number): number {
-    if (!data.paymentMethod) return y0
+  function drawPayment(start: number): number {
+    if (!data.paymentMethod) return start
+    const y0 = fit(start, 12)
     const ref = data.paymentReference ? ` · réf. ${data.paymentReference}` : ''
     text(`Mode de paiement : ${paymentMethodLabel(data.paymentMethod)}${ref}`, cLabel, y0 + 10, 8.5, { color: SLATE })
     return y0 + 16
@@ -351,7 +412,7 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
   // Bloc cumuls annuels (YTD) — PAY-025
   function drawCumuls(y0: number): number {
     if (!data.annualCumuls) return y0
-    let yy = y0 + 4
+    let yy = fit(y0, 4 + 16 + 4 * 14) + 4
     const cum = data.annualCumuls
     page.drawRectangle({ x: ML, y: toY(yy + 16), width: contentW, height: 16, color: LIGHT })
     text(`Cumuls annuels ${data.month.slice(0, 4)} (à fin ${formatMonthFr(data.month)})`, cLabel, yy + 11.5, 8, { bold: true, color: NAVY })
@@ -374,22 +435,27 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
     const clean = (content ?? '').trim()
     if (!clean) return y0
     let yy = y0
+    const put = (line: string) => {
+      yy = fit(yy, 12)
+      text(line, cLabel, yy + 10, 8, { color: SLATE })
+      yy += 12
+    }
     for (const para of clean.split('\n')) {
       const words = para.split(/\s+/)
       let line = ''
       for (const w of words) {
-        if ((line + ' ' + w).trim().length > 95) { text(line, cLabel, yy + 10, 8, { color: SLATE }); yy += 12; line = w }
+        if ((line + ' ' + w).trim().length > 95) { put(line); line = w }
         else line = line ? `${line} ${w}` : w
       }
-      if (line) { text(line, cLabel, yy + 10, 8, { color: SLATE }); yy += 12 }
+      if (line) put(line)
     }
     return yy + 6
   }
 
   // Ordre des blocs : config tenant si fournie, sinon ordre par défaut. Les blocs
   // légaux obligatoires (identité, tableau, récap, net) restent présents même si
-  // omis de la config. `text` sur un bloc freeText = mention personnalisée.
-  const DEFAULT_BLOCKS: Array<{ id: string; enabled?: boolean; text?: string }> = [
+  // omis ou désactivés dans la config. `text` sur un bloc freeText = mention personnalisée.
+  const DEFAULT_BLOCKS: PayslipBlock[] = [
     { id: 'identity', enabled: true },
     { id: 'table', enabled: true },
     { id: 'recap', enabled: true },
@@ -398,8 +464,8 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
     { id: 'payment', enabled: true },
     { id: 'cumuls', enabled: cfg.showAnnualCumuls !== false },
   ]
-  const blocks: Array<{ id: string; enabled?: boolean; text?: string }> =
-    Array.isArray(cfg.blocks) && cfg.blocks.length ? cfg.blocks : DEFAULT_BLOCKS
+  const blocks = withMandatoryBlocks(Array.isArray(cfg.blocks) && cfg.blocks.length ? cfg.blocks : DEFAULT_BLOCKS)
+    .filter((b) => b.enabled !== false)
 
   let y = 96
   // Aperçu RH : mentions obligatoires manquantes signalées en rouge, au-dessus
@@ -410,15 +476,11 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
       ML + 6, y + 12.5, 7.5, { bold: true, color: rgb(0x91 / 255, 0x20 / 255, 0x18 / 255) })
     y += 26
   }
-  // Le bloc identité porte les mentions légales : présent même si la config l'omet.
-  const legalBlocks = blocks.some(b => b.id === 'identity' && b.enabled !== false)
-    ? blocks : [{ id: 'identity', enabled: true }, ...blocks.filter(b => b.id !== 'identity')]
-  for (const blk of legalBlocks) {
-    if (blk.enabled === false) continue
+  for (const [i, blk] of blocks.entries()) {
     switch (blk.id) {
       case 'identity':     y = drawIdentity(y); break
       case 'table':        y = drawTable(y); break
-      case 'recap':        y = drawRecap(y); break
+      case 'recap':        y = drawRecap(y, blocks[i + 1]?.id === 'net' ? 6 + netH : 0); break
       case 'net':          y = drawNet(y); break
       case 'employerCost': y = drawEmployerCost(y); break
       case 'payment':      y = drawPayment(y); break
@@ -429,15 +491,19 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
   }
 
   // ── Pied de page (mentions légales) ─ origine pdf-lib = bas-gauche : y bas ────
-  const footY = 40
-  page.drawLine({ start: { x: ML, y: footY + 16 }, end: { x: W - MR, y: footY + 16 }, thickness: 0.5, color: LINE })
   const gen = data.generatedAt ? new Date(data.generatedAt).toLocaleDateString('fr-FR') : ''
-  page.drawText(pdfSafe(cfg.footerText ||
-    'Bulletin établi conformément au Code du travail ivoirien et à la réglementation CNPS. ' +
-    'À conserver sans limitation de durée.'),
-    { x: ML, y: footY, size: 7, font, color: SLATE })
-  page.drawText(pdfSafe(`Document généré le ${gen} — NexusRH · OpenLab Consulting`),
-    { x: ML, y: footY - 11, size: 7, font, color: SLATE })
+  const pages = doc.getPages()
+  for (const [i, p] of pages.entries()) {
+    p.drawLine({ start: { x: ML, y: footRuleY }, end: { x: W - MR, y: footRuleY }, thickness: 0.5, color: LINE })
+    footLines.forEach((l, k) =>
+      p.drawText(l, { x: ML, y: footY + (footLines.length - 1 - k) * footLineH, size: 7, font, color: SLATE }))
+    p.drawText(pdfSafe(`Document généré le ${gen} — NexusRH · OpenLab Consulting`),
+      { x: ML, y: footY - 11, size: 7, font, color: SLATE })
+    if (pages.length > 1) {
+      const num = `Page ${i + 1}/${pages.length}`
+      p.drawText(num, { x: W - MR - font.widthOfTextAtSize(num, 7), y: footY - 11, size: 7, font, color: SLATE })
+    }
+  }
 
   return doc.save()
 }
