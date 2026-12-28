@@ -192,6 +192,12 @@ export interface PayrollLine {
   type:   'earning' | 'deduction' | 'employee_contribution' | 'employer_contribution' | 'reimbursement'
   base:   number
   amount: number // FCFA entier
+  /** Affichage seul : taux appliqué à `base` (0.063 = 6,3 %), si `amount` en découle. */
+  rate?:  number
+  /** Affichage seul : jours ou minutes portés par la ligne. */
+  quantity?: { value: number; unit: 'day' | 'minute' }
+  /** Affichage seul, ligne d'impôt : situation familiale retenue pour ce calcul. */
+  family?: { maritalStatus: string; children: number; parts?: number }
 }
 
 export interface BordereauCnps {
@@ -768,10 +774,10 @@ export function calculatePayrollCI(ctx: PayrollContext): PayrollResult {
     type: 'earning', base: baseSalary, amount: salaireJours,
   })
   if (retenueAbsences > 0 && att) {
-    lines.push({ code: '1010', label: `Retenue absences injustifiées (${att.absenceDays} j)`, type: 'earning', base: baseSalary, amount: -retenueAbsences })
+    lines.push({ code: '1010', label: `Retenue absences injustifiées (${att.absenceDays} j)`, type: 'earning', base: baseSalary, amount: -retenueAbsences, quantity: { value: att.absenceDays, unit: 'day' } })
   }
   if (retenueRetards > 0 && att) {
-    lines.push({ code: '1020', label: `Retenue retards (${att.lateMinutes} min)`, type: 'earning', base: baseSalary, amount: -retenueRetards })
+    lines.push({ code: '1020', label: `Retenue retards (${att.lateMinutes} min)`, type: 'earning', base: baseSalary, amount: -retenueRetards, quantity: { value: att.lateMinutes, unit: 'minute' } })
   }
 
   const otLabels = overtimeLabels(pack)
@@ -787,9 +793,9 @@ export function calculatePayrollCI(ctx: PayrollContext): PayrollResult {
   // Ligne indemnité absence (si applicable)
   if (indemniteAbsence > 0 && absence) {
     if (absence.type === 'maternite') {
-      lines.push({ code: '1700', label: 'Indemnités de congé maternité', type: 'earning', base: baseSalary, amount: indemniteAbsence })
+      lines.push({ code: '1700', label: 'Indemnités de congé maternité', type: 'earning', base: baseSalary, amount: indemniteAbsence, quantity: { value: absence.absenceDays, unit: 'day' } })
     } else if (absence.type === 'maladie_sans_at') {
-      lines.push({ code: '1800', label: 'Indemnité de maladie',           type: 'earning', base: baseSalary, amount: indemniteAbsence })
+      lines.push({ code: '1800', label: 'Indemnité de maladie',           type: 'earning', base: baseSalary, amount: indemniteAbsence, quantity: { value: absence.absenceDays, unit: 'day' } })
     } else if (absence.type === 'accident_travail') {
       lines.push({ code: '1900', label: 'Indemnité journalière AT (CNPS)', type: 'earning', base: baseSalary, amount: indemniteAbsence })
     }
@@ -807,8 +813,9 @@ export function calculatePayrollCI(ctx: PayrollContext): PayrollResult {
   const tauxMatPatPct  = (pack.tauxCotisationMaternitePatronal * 100).toFixed(2)
   const caisse = pack.labelCaisseSociale
 
-  lines.push({ code: '2000', label: `${caisse} Retraite salarié (${tauxRetSalPct}%)`, type: 'employee_contribution', base: baseRetraite, amount: cnpsRetraiteSal })
-  lines.push({ code: '2100', label: pack.labelImpotSalaire,                          type: 'employee_contribution', base: baseImposable, amount: its })
+  lines.push({ code: '2000', label: `${caisse} Retraite salarié (${tauxRetSalPct}%)`, type: 'employee_contribution', base: baseRetraite, amount: cnpsRetraiteSal, rate: pack.tauxCotisationRetraiteSalarie })
+  lines.push({ code: '2100', label: pack.labelImpotSalaire,                          type: 'employee_contribution', base: baseImposable, amount: its,
+    family: { maritalStatus, children: Math.max(0, Math.floor(childrenCount)), ...(partsFiscales !== undefined ? { parts: partsFiscales } : {}) } })
 
   // Mutuelle santé complémentaire (optionnelle, négociée tenant). Montant fixe
   // mensuel via variableElements (MUTUELLE_SAL / MUTUELLE_PAT). N'entre PAS
@@ -831,12 +838,12 @@ export function calculatePayrollCI(ctx: PayrollContext): PayrollResult {
   const avantageNature = Math.max(0, variableElements['AVANTAGE_NATURE'] ?? 0)
   if (avantageNature > 0) lines.push({ code: '5200', label: 'Avantage en nature (fourni en nature)', type: 'deduction', base: 0, amount: avantageNature })
 
-  lines.push({ code: '3000', label: `${caisse} Retraite patronal (${tauxRetPatPct}%)`, type: 'employer_contribution', base: baseRetraite, amount: cnpsRetraitePat })
-  lines.push({ code: '3100', label: `${caisse} Prestations familiales (${tauxPfPatPct}%)`, type: 'employer_contribution', base: baseAtPf, amount: Math.floor(baseAtPf * pack.tauxCotisationPfPatronal) })
+  lines.push({ code: '3000', label: `${caisse} Retraite patronal (${tauxRetPatPct}%)`, type: 'employer_contribution', base: baseRetraite, amount: cnpsRetraitePat, rate: pack.tauxCotisationRetraitePatronal })
+  lines.push({ code: '3100', label: `${caisse} Prestations familiales (${tauxPfPatPct}%)`, type: 'employer_contribution', base: baseAtPf, amount: Math.floor(baseAtPf * pack.tauxCotisationPfPatronal), rate: pack.tauxCotisationPfPatronal })
   if (pack.tauxCotisationMaternitePatronal > 0) {
-    lines.push({ code: '3200', label: `${caisse} Assurance maternité (${tauxMatPatPct}%)`, type: 'employer_contribution', base: baseAtPf, amount: Math.floor(baseAtPf * pack.tauxCotisationMaternitePatronal) })
+    lines.push({ code: '3200', label: `${caisse} Assurance maternité (${tauxMatPatPct}%)`, type: 'employer_contribution', base: baseAtPf, amount: Math.floor(baseAtPf * pack.tauxCotisationMaternitePatronal), rate: pack.tauxCotisationMaternitePatronal })
   }
-  lines.push({ code: '3300', label: `${caisse} Accidents du travail (${(atRate * 100).toFixed(2)}%)`, type: 'employer_contribution', base: baseAtPf, amount: cnpsAtPat })
+  lines.push({ code: '3300', label: `${caisse} Accidents du travail (${(atRate * 100).toFixed(2)}%)`, type: 'employer_contribution', base: baseAtPf, amount: cnpsAtPat, rate: atRate })
   if (cmuPat > 0) lines.push({ code: '3400', label: 'CMU — part employeur', type: 'employer_contribution', base: 0, amount: cmuPat })
 
   const mutuellePat = variableElements['MUTUELLE_PAT'] ?? 0

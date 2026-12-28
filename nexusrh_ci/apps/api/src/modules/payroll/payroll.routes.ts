@@ -12,9 +12,10 @@ import {
 } from '../../services/final-payslip.service.js'
 import { resolvePayrollContext } from '../../services/payroll-context-resolver.js'
 import { VARIABLE_ELEMENTS_SQL, customItemsFromRows, treatmentFromRows, type VariableElementRow } from '../../services/payroll-variable-elements.js'
-import { paymentMethodLabel, renderPayslipPdf, resolvePayslipTemplateConfig, type PayslipPdfLine } from './payslip-pdf.js'
+import { paymentMethodLabel, renderPayslipPdf, type PayslipPdfLine } from './payslip-pdf.js'
+import { resolvePayslipTemplateConfig, toPayslipTemplate } from './payslip-template.service.js'
 import { scalarText } from '../../utils/scalar-text.js'
-import { getPackByCountry } from '../../services/legislation-packs.js'
+import { COUNTRY_LABELS, getPackByCountry } from '../../services/legislation-packs.js'
 import { createPayslipLabelResolver, loadPayslipCountryLabels } from '../../services/payslip-labels.service.js'
 import { encodeField } from '../sage/sage.service.js'
 import { ensureTenantSchemaHook } from '../../utils/tenant-schema-hook.js'
@@ -23,7 +24,7 @@ import {
   requestHrScope, requestHrScopeUnlessSelf, employeeInHrScope, legalEntityInHrScope, countEmployeesOutOfScope, periodHasOutOfScopeSlips, requestPeriodVisibility, SHARED_PERIOD_ERROR,
 } from '../../utils/hr-scope.js'
 import { isSelfAction, SELF_ACTION_ERROR } from '../../services/habilitation.service.js'
-import { loadPayslipMentions } from '../../services/payslip-mentions.service.js'
+import { loadLineCumuls, loadPayslipDepartment, loadPayslipMentions } from '../../services/payslip-mentions.service.js'
 import {
   employeesWithoutLegalEntity, payslipWithoutLegalEntityError, PAYSLIP_LEGAL_ENTITY_WRITE_ERROR,
 } from '../../db/payslip-legal-entity.js'
@@ -1278,7 +1279,8 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
       const tenantName = tenant?.name ?? 'Employeur'
 
       // Portée auto : multi-filiale → pays de la filiale du bulletin ; sinon pays
-      // par défaut du tenant. resolvePayslipTemplateConfig applique la surcharge pays.
+      // par défaut du tenant. resolvePayslipTemplateConfig retient la version du
+      // modèle en vigueur pour le mois du bulletin, puis la surcharge pays.
       let country = tenant?.default_country_code ?? 'CIV'
       if (tenant?.has_subsidiaries) {
         const le = await rawPool.query<{ country_code: string | null }>(
@@ -1288,7 +1290,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         ).catch(() => ({ rows: [] as Array<{ country_code: string | null }> }))
         country = le.rows[0]?.country_code || country
       }
-      const tpl = resolvePayslipTemplateConfig(tenant?.payslip_config, country)
+      const tpl = resolvePayslipTemplateConfig(tenant?.payslip_config, country, slip.month)
 
       // Logo raster (PNG/JPG) du modèle, depuis le store d'images de la plateforme.
       let logo: { bytes: Uint8Array; mime: string } | null = null
@@ -1317,13 +1319,17 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
       // Mentions obligatoires (embauche/ancienneté, catégorie, temps de travail,
       // congés, RCCM/DGI) — lecture seule, sans impact sur les montants.
       const mentions = await loadPayslipMentions(rawPool, schema, employeeId, slip.month)
+      const template = toPayslipTemplate(tpl, logo)
+      const department = template.showEmployeeDetails ? await loadPayslipDepartment(rawPool, schema, employeeId) : null
+      const lineCumuls = template.columns?.includes('cumul')
+        ? await loadLineCumuls(rawPool, schema, employeeId, slip.month, EMPLOYEE_VISIBLE_PERIOD_STATUS) : null
 
       const pdf = await renderPayslipPdf({
         tenantName,
         employer: { cnpsNumber: tenant?.cnps_number ?? null, city: tenant?.city ?? null, ...mentions.employer },
         employee: {
           firstName: slip.first_name, lastName: slip.last_name, jobTitle: slip.job_title,
-          cnpsNumber: slip.cnps_number, nni: decryptStoredValue(slip.nni), ...mentions.employee,
+          cnpsNumber: slip.cnps_number, nni: decryptStoredValue(slip.nni), ...mentions.employee, department,
         },
         worked: mentions.worked,
         leaveBalance: mentions.leaveBalance,
@@ -1345,17 +1351,8 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         },
         caisseLabel: getPackByCountry(country)?.labelCaisseSociale ?? null,
         impotLabel: getPackByCountry(country)?.labelImpotSalaire ?? null,
-        template: {
-          accentColor: typeof tpl.accentColor === 'string' ? tpl.accentColor : null,
-          logo,
-          showBaseColumn: tpl.showBaseColumn !== false,
-          showCodeColumn: tpl.showCodeColumn !== false,
-          showEmployerCost: tpl.showEmployerCost !== false,
-          showAnnualCumuls: tpl.showAnnualCumuls !== false,
-          footerText: typeof tpl.footerText === 'string' ? tpl.footerText : null,
-          blocks: Array.isArray(tpl.blocks)
-            ? (tpl.blocks as Array<{ id: string; enabled?: boolean; text?: string }>) : undefined,
-        },
+        country, countryLabel: COUNTRY_LABELS[country] ?? null,
+        lineCumuls, template,
       })
 
       return reply
