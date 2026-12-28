@@ -116,6 +116,13 @@ async function fakeDb(sqlIn: unknown, paramsIn?: unknown) {
       employer_cost: '1', total_deductions: '0', lines: [], currency: 'XOF', payment_method: null, payment_reference: null,
       generated_at: null, first_name: 'A', last_name: 'B', job_title: null, cnps_number: null, nni: null }] }
   }
+  if (sql.includes('SELECT ps.lines FROM')) {
+    // Seuls les bulletins publiés de l'année, jusqu'au mois affiché.
+    expect(sql).toContain('pp.status = $4')
+    expect(params).toEqual([EMP, `${slipMonth.slice(0, 4)}-%`, slipMonth, 'closed'])
+    return { rows: [{ lines: [{ code: '1000', amount: 100 }] }, { lines: JSON.stringify([{ code: '1000', amount: 50 }]) }] }
+  }
+  if (sql.includes('.departments d')) return { rows: [{ name: 'Comptabilité' }] }
   if (sql.includes('SUM(ps.gross_salary)')) return { rows: [{ g: '0', c: '0', i: '0', n: '0' }] }
   return { rows: [] }
 }
@@ -218,6 +225,21 @@ describe('PUT /settings/payslip-template', () => {
     expect((renderMock.mock.lastCall![0] as { template: Record<string, unknown> }).template).toMatchObject({ columns: null, tableStyle: undefined })
   })
 
+  it('service et cumul par rubrique : lus seulement si le modèle les affiche', async () => {
+    const seen = () => queryMock.mock.calls.map((c) => String(c[0])).filter((q) => /ps\.lines FROM|\.departments d/.test(q))
+    await pdfColor('2026-11')
+    expect(seen()).toEqual([])
+    expect((await put({ columns: ['label', 'employerRate', 'cumul'], showEmployeeDetails: true, showSubtotals: true })).statusCode).toBe(200)
+    expect(stored.columns).toEqual(['label', 'employerRate', 'employer', 'cumul', 'gain', 'deduction'])
+    await pdfColor('2026-11')
+    const data = renderMock.mock.lastCall![0] as {
+      employee: Record<string, unknown>; lineCumuls: Map<string, number>; template: Record<string, unknown>
+    }
+    expect(data.employee.department).toBe('Comptabilité')
+    expect([...data.lineCumuls]).toEqual([['1000', 150]])
+    expect(data.template).toMatchObject({ showEmployeeDetails: true, showSubtotals: true })
+  })
+
   it('refuse un réglage inconnu ou un intitulé vide, trop long ou au code invalide', async () => {
     for (const bad of [
       { columns: ['salaire'] }, { tableStyle: 'x' }, { textSize: 12 }, { lineLabels: { 1000: '  ' } },
@@ -250,5 +272,15 @@ describe('GET et aperçu', () => {
     }
     expect(await preview({ country: 'SEN' })).toMatchObject({ country: 'SEN', countryLabel: 'Sénégal', caisseLabel: 'IPRES + CSS' })
     expect(await preview({})).toMatchObject({ country: 'CIV', caisseLabel: 'CNPS' })
+    // Corps complet envoyé par l'écran : aucune clé refusée.
+    const body = {
+      accentColor: '#E85D04', logoAssetId: null, showBaseColumn: true, showCodeColumn: true, showEmployerCost: true,
+      showAnnualCumuls: true, footerText: null, blocks: [{ id: 'identity', enabled: true }, { id: 'freeText', enabled: false, text: '' }],
+      columns: ['label', 'base', 'employerRate', 'employer', 'rate', 'deduction', 'gain', 'cumul'], tableStyle: 'grid',
+      headerStyle: 'light', logoPosition: 'left', textSize: 'normal', cumulsLayout: 'columns', lineLabels: {},
+      showEmployeeDetails: true, showSubtotals: true,
+    }
+    expect(await preview(body)).toMatchObject({ template: { columns: body.columns, showSubtotals: true } })
+    expect((await put(body)).statusCode).toBe(200)
   })
 })

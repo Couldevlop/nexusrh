@@ -1119,6 +1119,8 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
     // Intitulé affiché par code de rubrique (même forme de code que les rubriques).
     lineLabels:       z.record(z.string().regex(/^[A-Za-z0-9-][A-Za-z0-9_-]{0,9}$/), z.string().trim().min(1).max(60))
       .refine((r) => Object.keys(r).length <= 100, 'Au plus 100 intitulés').optional(),
+    showEmployeeDetails: z.boolean().optional(),
+    showSubtotals:       z.boolean().optional(),
   }).strict()
   const PAYSLIP_CONFIG = PAYSLIP_SCOPE.extend({
     byCountry: z.record(z.string().min(2).max(3), PAYSLIP_SCOPE).optional(),
@@ -1277,7 +1279,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         },
         employee: {
           firstName: 'Awa', lastName: 'Koné', jobTitle: 'Exemple', cnpsNumber: 'CI-1234567', nni: 'CI000000001',
-          hireDate: '2019-03-01', category: '5ème catégorie',
+          hireDate: '2019-03-01', category: '5ème catégorie', department: 'Service exemple',
         },
         worked: { days: 30, hours: 173.33 },
         leaveBalance: { year: 2025, acquired: 11, taken: 3, remaining: 8 },
@@ -1287,13 +1289,15 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
           { code: '1000', label: 'Salaire de base', type: 'earning', base: 250000, amount: 250000 },
           { code: '1300', label: 'Prime de transport', type: 'earning', base: null, amount: 30000 },
           { code: '2000', label: 'CNPS Retraite (6,3%)', type: 'employee_contribution', base: 250000, amount: 15750, rate: 0.063 },
-          { code: '2100', label: 'ITS', type: 'employee_contribution', base: null, amount: 3200 },
+          { code: '2100', label: 'ITS', type: 'employee_contribution', base: null, amount: 3200, family: { maritalStatus: 'married', children: 2, parts: 3 } },
+          { code: '3000', label: 'CNPS Retraite patronal (7,7%)', type: 'employer_contribution', base: 250000, amount: 19250, rate: 0.077 },
           { code: '3300', label: 'CNPS Accidents du travail', type: 'employer_contribution', base: 75000, amount: 2250, rate: 0.03 },
         ],
         grossSalary: 280000, totalCnpsSal: 15750, its: 3200, totalDeductions: 18950,
-        netPayable: 261050, employerCost: 312000, currency: 'XOF',
+        netPayable: 261050, employerCost: 301500, currency: 'XOF',
         paymentMethod: 'Wave', paymentReference: 'APERCU-0001', generatedAt: '2025-05-31',
         annualCumuls: { grossSalary: 1400000, totalCnpsSal: 78750, its: 16000, netPayable: 1305250 },
+        lineCumuls: new Map([['1000', 1250000], ['1300', 150000], ['2000', 78750], ['2100', 16000], ['3000', 96250], ['3300', 11250]]),
         caisseLabel: pack?.labelCaisseSociale ?? null, impotLabel: pack?.labelImpotSalaire ?? null,
         country, countryLabel: COUNTRY_LABELS[country] ?? null,
         template: toPayslipTemplate(b, logo),

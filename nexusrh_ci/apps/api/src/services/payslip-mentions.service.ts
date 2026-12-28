@@ -138,3 +138,46 @@ export async function loadPayslipMentions(
 
   return out
 }
+
+/** Service (département) du salarié ; null si absent ou indisponible. */
+export async function loadPayslipDepartment(db: Queryable, schema: string, employeeId: string): Promise<string | null> {
+  assertValidSchemaName(schema)
+  try {
+    const r = await db.query<{ name: unknown }>(
+      `SELECT d.name FROM "${schema}".employees e
+         JOIN "${schema}".departments d ON d.id = e.department_id
+        WHERE e.id = $1 LIMIT 1`, [employeeId],
+    )
+    return str(r.rows[0]?.name)
+  } catch { return null }
+}
+
+/**
+ * Cumul de l'année par code de rubrique, jusqu'au mois du bulletin, sur les
+ * seuls bulletins publiés. null si l'un d'eux n'a pas de détail (bulletin
+ * importé) : un cumul partiel serait faux.
+ */
+export async function loadLineCumuls(
+  db: Queryable, schema: string, employeeId: string, month: string, publishedStatus: string,
+): Promise<Map<string, number> | null> {
+  assertValidSchemaName(schema)
+  try {
+    const r = await db.query<{ lines: unknown }>(
+      `SELECT ps.lines FROM "${schema}".pay_slips ps
+         JOIN "${schema}".pay_periods pp ON pp.id = ps.period_id AND pp.status = $4
+        WHERE ps.employee_id = $1 AND ps.month LIKE $2 AND ps.month <= $3`,
+      [employeeId, `${month.slice(0, 4)}-%`, month, publishedStatus],
+    )
+    const out = new Map<string, number>()
+    for (const row of r.rows) {
+      // Certains bulletins anciens portent leurs lignes en texte JSON.
+      const lines: unknown = typeof row.lines === 'string' ? JSON.parse(row.lines) : row.lines
+      if (!Array.isArray(lines) || lines.length === 0) return null
+      for (const l of lines as Array<{ code?: unknown; amount?: unknown } | null>) {
+        const code = str(l?.code), amount = num(l?.amount)
+        if (code !== null && amount !== null) out.set(code, (out.get(code) ?? 0) + amount)
+      }
+    }
+    return out
+  } catch { return null }
+}

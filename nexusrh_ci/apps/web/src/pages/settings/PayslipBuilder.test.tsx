@@ -68,7 +68,7 @@ describe('PayslipBuilder — mois d’effet', () => {
     await waitFor(() => expect(putMock).toHaveBeenCalled())
     expect(body()).toMatchObject({
       columns: null, tableStyle: 'standard', headerStyle: 'solid', logoPosition: 'left', textSize: 'normal',
-      cumulsLayout: 'rows', lineLabels: {},
+      cumulsLayout: 'rows', lineLabels: {}, showEmployeeDetails: false, showSubtotals: false,
     })
     for (const id of ['leave', 'signature']) expect(body().blocks.find((b) => b.id === id)?.enabled, id).toBe(false)
   })
@@ -93,6 +93,36 @@ describe('PayslipBuilder — mois d’effet', () => {
     fireEvent.click(screen.getByText('payslipTemplate.columnsReset'))
     save()
     await waitFor(() => expect(body().columns).toBeNull())
+  })
+
+  it('modèle prêt à l’emploi : change la présentation, garde les choix du client ; retour au standard', async () => {
+    show({ config: {
+      accentColor: '#123456', footerText: 'Ma mention', lineLabels: { 1000: 'Appointements' },
+      blocks: [{ id: 'net', enabled: true }, { id: 'freeText', enabled: true, text: 'Bonjour' }],
+    } as unknown as typeof RESP.config })
+    const kept = { accentColor: '#123456', footerText: 'Ma mention', lineLabels: { 1000: 'Appointements' } }
+    fireEvent.click(await screen.findByText('payslipTemplate.preset.detailed.title'))
+    save()
+    await waitFor(() => expect(putMock).toHaveBeenCalledTimes(1))
+    expect(body()).toMatchObject({ ...kept, showSubtotals: true, showEmployeeDetails: true, tableStyle: 'grid' })
+    expect(body().columns).toContain('cumul')
+    expect(body().blocks.slice(0, 2)).toEqual([{ id: 'net', enabled: true }, { id: 'freeText', enabled: true, text: 'Bonjour' }])
+    expect(body().blocks.find((b) => b.id === 'signature')?.enabled).toBe(true)
+    fireEvent.click(screen.getByText('payslipTemplate.preset.standard.title'))
+    save()
+    await waitFor(() => expect(putMock).toHaveBeenCalledTimes(2))
+    expect(body()).toMatchObject({ ...kept, columns: null, tableStyle: 'standard', headerStyle: 'solid', showSubtotals: false })
+    expect(body().blocks.find((b) => b.id === 'signature')?.enabled).toBe(false)
+  })
+
+  it('le taux patronal amène la part patronale, et part avec elle', async () => {
+    show()
+    const rate = await screen.findByLabelText<HTMLInputElement>('payslipTemplate.column.employerRate')
+    const share = () => screen.getByLabelText<HTMLInputElement>('payslipTemplate.column.employer')
+    fireEvent.click(rate)
+    expect(share().checked).toBe(true)
+    fireEvent.click(share())
+    expect(screen.getByLabelText<HTMLInputElement>('payslipTemplate.column.employerRate').checked).toBe(false)
   })
 
   it('affiche le refus du serveur', async () => {
