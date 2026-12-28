@@ -24,6 +24,8 @@ export interface PayslipPdfLine {
   // Affichage seul, posés par le moteur ; absents des bulletins plus anciens.
   rate?:     number | null
   quantity?: { value: number; unit: string } | null
+  // Ligne d'impôt : situation familiale retenue lors du calcul.
+  family?:   { maritalStatus: string; children: number; parts?: number | null } | null
 }
 
 export interface PayslipPdfData {
@@ -38,6 +40,7 @@ export interface PayslipPdfData {
     cnpsNumber?: string | null; nni?: string | null; matricule?: string | null
     // Mentions obligatoires : date d'embauche (→ ancienneté) + catégorie / classification
     hireDate?: string | null; category?: string | null
+    department?: string | null
   }
   // Temps de travail de la période (jours / heures) — mention obligatoire
   worked?:          { days: number; hours: number } | null
@@ -67,6 +70,8 @@ export interface PayslipPdfData {
   countryLabel?:     string | null
   // PAY-025 — cumuls annuels (YTD) : somme des bulletins de l'année jusqu'au mois courant
   annualCumuls?:     { grossSalary: number; totalCnpsSal: number; its: number; netPayable: number } | null
+  // Cumul annuel par code de rubrique. Absent = inconnu : colonne vide.
+  lineCumuls?:       ReadonlyMap<string, number> | null
   // Bulletin personnalisable à la convenance du tenant (logo, colonnes, sections, couleur)
   template?:         PayslipTemplateConfig | null
 }
@@ -100,13 +105,15 @@ export interface PayslipTemplateConfig {
   cumulsLayout?: typeof PAYSLIP_CUMULS_LAYOUTS[number]
   // Intitulé affiché par code de rubrique ; le code et les montants ne changent pas.
   lineLabels?:   ReadonlyMap<string, string>
+  showEmployeeDetails?: boolean   // service et situation familiale (défaut false)
+  showSubtotals?:       boolean   // total brut et total des retenues dans le tableau (défaut false)
 }
 
 const TEXT_SCALE = { small: 0.9, normal: 1, large: 1.15 } as const
 
 const COLUMN_HEADERS: Record<PayslipColumn, string> = {
   code: 'Code', label: 'Rubrique', quantity: 'Nombre', base: 'Base', rate: 'Taux',
-  gain: 'Gain', deduction: 'Retenue', employer: 'Part patronale',
+  gain: 'Gain', deduction: 'Retenue', employer: 'Part patronale', employerRate: 'Taux patronal', cumul: 'Cumul annuel',
 }
 
 const isDeduction = (t: string) => t === 'deduction' || t === 'employee_contribution'
@@ -208,21 +215,62 @@ function formatRate(rate: number): string {
 
 const UNIT_LABELS: Record<string, string> = { day: 'j', minute: 'min' }
 
+const MARITAL_LABELS: Record<string, string> = {
+  single: 'Célibataire', married: 'Marié(e)', divorced: 'Divorcé(e)', widowed: 'Veuf / veuve', cohabiting: 'Concubinage',
+}
+
+/** « Marié(e) · 2 enfants · 3 parts », telle que retenue pour l'impôt du bulletin ; null si non enregistrée. */
+function familyText(lines: readonly PayslipPdfLine[]): string | null {
+  const f = lines.find((l) => l.family)?.family
+  if (!f) return null
+  const out = [MARITAL_LABELS[f.maritalStatus] ?? f.maritalStatus]
+  if (f.children > 0) out.push(`${f.children} enfant${f.children > 1 ? 's' : ''}`)
+  if (f.parts != null) out.push(`${formatNumber(f.parts)} part${f.parts >= 2 ? 's' : ''}`)
+  return out.join(' · ')
+}
+
+/** Cotisation salariale → part patronale de la même cotisation (codes du moteur). */
+const EMPLOYER_SHARE: Record<string, string> = { '2000': '3000', '2200': '3400', '4000': '4100' }
+const PERCENT = /\s*\([\d.,]+\s*%\)\s*$/
+
+interface TableRow { line: PayslipPdfLine; employer?: PayslipPdfLine }
+
+/**
+ * Une ligne de tableau par rubrique. `twoSided` réunit les parts salariale et
+ * patronale d'une même cotisation, seulement si l'assiette est la même et si
+ * aucun taux inscrit dans le seul libellé patronal (anciens bulletins) n'est perdu.
+ */
+function tableRows(lines: readonly PayslipPdfLine[], twoSided: boolean): TableRow[] {
+  if (!twoSided) return lines.map((line) => ({ line }))
+  const merged = new Set<PayslipPdfLine>()
+  const rows = lines.map((line): TableRow => {
+    const code = line.type === 'employee_contribution' && line.code ? EMPLOYER_SHARE[line.code] : undefined
+    const employer = code && lines.find((l) => l.code === code && l.type === 'employer_contribution' && !merged.has(l)
+      && (l.base ?? 0) === (line.base ?? 0) && (l.rate != null || !PERCENT.test(l.label)))
+    if (!employer) return { line }
+    merged.add(employer)
+    return { line, employer }
+  })
+  return rows.filter((r) => !merged.has(r.line))
+}
+
 /** Contenu d'une cellule du tableau à colonnes choisies ('' = vide). */
-function cellText(col: PayslipColumn, l: PayslipPdfLine, workedDays: number | null): string {
+function cellText(col: PayslipColumn, { line: l, employer: other }: TableRow, workedDays: number | null, twoSided: boolean): string {
   const employer = l.type === 'employer_contribution'
+  const share = employer ? l : other
   switch (col) {
     case 'code': return l.code ?? ''
-    case 'label': return l.label
+    case 'label': case 'cumul': return ''   // calculés par le tableau
     case 'quantity':
       if (l.quantity) return `${formatNumber(l.quantity.value)} ${UNIT_LABELS[l.quantity.unit] ?? ''}`.trim()
       // Salaire de base : même nombre de jours que la mention « Temps de travail ».
       return l.code === '1000' && workedDays != null ? `${formatNumber(workedDays)} j` : ''
     case 'base': return l.base != null && l.base > 0 ? formatAmount(l.base) : ''
-    case 'rate': return l.rate != null && l.rate > 0 ? formatRate(l.rate) : ''
+    case 'employerRate': return share?.rate != null && share.rate > 0 ? formatRate(share.rate) : ''
+    case 'rate': return !(twoSided && employer) && l.rate != null && l.rate > 0 ? formatRate(l.rate) : ''
     case 'gain': return !employer && !isDeduction(l.type) ? formatAmount(l.amount) : ''
     case 'deduction': return !employer && isDeduction(l.type) ? formatAmount(Math.abs(l.amount)) : ''
-    case 'employer': return employer ? formatAmount(l.amount) : ''
+    case 'employer': return share ? formatAmount(share.amount) : ''
   }
 }
 
@@ -236,6 +284,14 @@ function lineLabel(l: PayslipPdfLine, labels: ReadonlyMap<string, string> | unde
   const detail = /\([^()]*\d[^()]*\)\s*$/.exec(l.label)?.[0].trim()
   const shown = (l.quantity && columns.includes('quantity')) || (l.rate && columns.includes('rate'))
   return detail && !shown ? `${custom} ${detail}` : custom
+}
+
+/** Libellé d'une cotisation à deux parts : « CNPS Retraite salarié (6.3%) » → « CNPS Retraite ». */
+function twoSidedLabel(l: PayslipPdfLine, labels: ReadonlyMap<string, string> | undefined, columns: readonly PayslipColumn[]): string {
+  const label = lineLabel(l, labels, columns)
+  if (label !== l.label) return label
+  const name = label.replace(/\s+(?:—\s*part\s+)?salarié(?=\s|$)/, '')
+  return l.rate && columns.includes('rate') ? name.replace(PERCENT, '') : name
 }
 
 /**
@@ -370,31 +426,19 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
   const rowH = 16 * ts
 
   // ── Blocs (chaque fonction dessine à partir de `y` et renvoie le nouveau y) ──
-  // Bloc identité : employeur + salarié
-  // Mentions obligatoires (Code du travail CI) : elles vivent dans ce bloc
-  // légal, toujours rendu même si la config tenant l'omet (cf. plus bas).
-  function drawIdentity(start: number): number {
-    const y0 = fit(start, 140)
-    const colW = contentW / 2
-    const boxH = 110
-    const lineH = 12
-    page.drawRectangle({ x: ML, y: toY(y0 + boxH), width: colW - 6, height: boxH, color: LIGHT })
-    page.drawRectangle({ x: ML + colW + 6, y: toY(y0 + boxH), width: colW - 6, height: boxH, color: LIGHT })
-    text('EMPLOYEUR', ML + 10, y0 + 16, 8, { bold: true, color: accent })
-    text(data.tenantName || '-', ML + 10, y0 + 32, 9, { bold: true })
+  function employerLines(): string[] {
     const er: string[] = []
     const addr = [data.employer?.address, data.employer?.city].filter(Boolean).join(' · ')
     if (addr) er.push(addr)
     if (data.employer?.cnpsNumber) er.push(`N° ${caisseShort} employeur : ${data.employer.cnpsNumber}`)
     if (data.employer?.rccm) er.push(`RCCM : ${data.employer.rccm}`)
     if (data.employer?.dgiNumber) er.push(`N° compte contribuable (DGI) : ${data.employer.dgiNumber}`)
-    er.slice(0, 6).forEach((l, i) => text(l, ML + 10, y0 + 46 + i * lineH, 8, { color: SLATE }))
-
-    const x2 = ML + colW + 16
-    text('SALARIÉ', x2, y0 + 16, 8, { bold: true, color: accent })
-    text(empName || '-', x2, y0 + 32, 9, { bold: true })
+    return er
+  }
+  function employeeLines(): string[] {
     const ee: string[] = []
     if (data.employee.jobTitle) ee.push(data.employee.jobTitle)
+    if (cfg.showEmployeeDetails && data.employee.department) ee.push(`Service : ${data.employee.department}`)
     if (data.employee.category) ee.push(`Catégorie : ${data.employee.category}`)
     if (data.employee.cnpsNumber) ee.push(`N° ${caisseShort} : ${data.employee.cnpsNumber}`)
     if (data.employee.nni) ee.push(`NNI : ${data.employee.nni}`)
@@ -402,7 +446,33 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
       const anc = seniorityAt(data.employee.hireDate, data.month)
       ee.push(`Embauche : ${formatDateFr(data.employee.hireDate)}${anc ? ` · ancienneté ${anc}` : ''}`)
     }
-    ee.slice(0, 6).forEach((l, i) => text(l, x2, y0 + 46 + i * lineH, 8, { color: SLATE }))
+    const family = cfg.showEmployeeDetails ? familyText(data.lines) : null
+    if (family) ee.push(`Situation : ${family}`)
+    return ee
+  }
+  // Bloc identité : employeur + salarié
+  // Mentions obligatoires (Code du travail CI) : elles vivent dans ce bloc
+  // légal, toujours rendu même si la config tenant l'omet (cf. plus bas).
+  function drawIdentity(start: number): number {
+    const colW = contentW / 2
+    const lineH = 12
+    // Avec les détails du salarié, le cadre grandit : aucune mention n'est coupée.
+    const fitBox = (ls: string[]) => (cfg.showEmployeeDetails
+      ? ls.flatMap((l) => wrapText(pdfSafe(l), font, 8, colW - 26)) : ls.slice(0, 6))
+    const er = fitBox(employerLines())
+    const ee = fitBox(employeeLines())
+    const boxH = Math.max(110, 44 + Math.max(er.length, ee.length) * lineH)
+    const y0 = fit(start, boxH + 30)
+    page.drawRectangle({ x: ML, y: toY(y0 + boxH), width: colW - 6, height: boxH, color: LIGHT })
+    page.drawRectangle({ x: ML + colW + 6, y: toY(y0 + boxH), width: colW - 6, height: boxH, color: LIGHT })
+    text('EMPLOYEUR', ML + 10, y0 + 16, 8, { bold: true, color: accent })
+    text(data.tenantName || '-', ML + 10, y0 + 32, 9, { bold: true })
+    er.forEach((l, i) => text(l, ML + 10, y0 + 46 + i * lineH, 8, { color: SLATE }))
+
+    const x2 = ML + colW + 16
+    text('SALARIÉ', x2, y0 + 16, 8, { bold: true, color: accent })
+    text(empName || '-', x2, y0 + 32, 9, { bold: true })
+    ee.forEach((l, i) => text(l, x2, y0 + 46 + i * lineH, 8, { color: SLATE }))
 
     let yy = y0 + boxH + 6
     const period: string[] = []
@@ -471,16 +541,50 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
   // Tableau à colonnes choisies : largeurs mesurées sur le contenu, libellé sur le reste.
   function drawColumnsTable(y0: number, columns: PayslipColumn[]): number {
     const PAD = 4
-    const lines = data.lines.filter((l) => l.type !== 'employer_contribution' || columns.includes('employer'))
-    const cells = lines.map((l) => columns.map((c) =>
-      c === 'label' ? lineLabel(l, cfg.lineLabels, columns) : cellText(c, l, data.worked?.days ?? null)))
+    const twoSided = columns.includes('employerRate')
+    const seen = new Set<string>()
+    // Cumul par code : une seule fois si la rubrique occupe plusieurs lignes.
+    const cumulText = (l: PayslipPdfLine): string => {
+      const total = l.code && !seen.has(l.code) ? data.lineCumuls?.get(l.code) : undefined
+      if (l.code) seen.add(l.code)
+      return total === undefined ? '' : formatAmount(isDeduction(l.type) ? Math.abs(total) : total)
+    }
+    const toCells = (row: TableRow): string[] => columns.map((c) => {
+      if (c === 'label') return (row.employer ? twoSidedLabel : lineLabel)(row.line, cfg.lineLabels, columns)
+      return c === 'cumul' ? cumulText(row.line) : cellText(c, row, data.worked?.days ?? null, twoSided)
+    })
+    const rows = tableRows(data.lines.filter((l) => l.type !== 'employer_contribution' || columns.includes('employer')), twoSided)
+    const body: Array<{ cells: string[]; total?: boolean }> = []
+    if (cfg.showSubtotals) {
+      const isGain = (l: PayslipPdfLine) => !isDeduction(l.type) && l.type !== 'employer_contribution' && l.type !== 'reimbursement'
+      const sum = (ls: PayslipPdfLine[]) => ls.reduce((s, l) => s + Math.abs(l.amount), 0)
+      const subtotal = (label: string, amounts: Partial<Record<PayslipColumn, number>>) => body.push({
+        total: true, cells: columns.map((c) => (c === 'label' ? label : amounts[c] === undefined ? '' : formatAmount(amounts[c]))),
+      })
+      const gains = rows.filter((r) => isGain(r.line))
+      const withheld = rows.filter((r) => !isGain(r.line) && r.line.type !== 'reimbursement')
+      const employerShares = data.lines.filter((l) => l.type === 'employer_contribution')
+      // Un total qui ne serait pas celui des lignes au-dessus (ancien bulletin importé) n'est pas imprimé.
+      body.push(...gains.map((r) => ({ cells: toCells(r) })))
+      if (gains.length && gains.reduce((s, r) => s + r.line.amount, 0) === data.grossSalary) {
+        subtotal('Total brut', { gain: data.grossSalary })
+      }
+      body.push(...withheld.map((r) => ({ cells: toCells(r) })))
+      if (withheld.length && sum(data.lines.filter((l) => isDeduction(l.type))) === data.totalDeductions) {
+        subtotal('Total des retenues', { deduction: data.totalDeductions, ...(employerShares.length ? { employer: sum(employerShares) } : {}) })
+      }
+      // Frais remboursés : hors brut, donc sous les totaux.
+      body.push(...rows.filter((r) => r.line.type === 'reimbursement').map((r) => ({ cells: toCells(r) })))
+    } else {
+      body.push(...rows.map((r) => ({ cells: toCells(r) })))
+    }
     const li = columns.indexOf('label')
     // Trop de colonnes pour la feuille : on réduit le texte plutôt que de déborder.
     let size = 8 * ts
     let widths: number[] = []
     for (;;) {
       widths = columns.map((c, i) => (c === 'label' ? 0
-        : Math.max(widthOf(COLUMN_HEADERS[c], size, true), ...cells.map((r) => widthOf(r[i]!, size))) + 2 * PAD))
+        : Math.max(widthOf(COLUMN_HEADERS[c], size, true), ...body.map((r) => widthOf(r.cells[i]!, size, r.total))) + 2 * PAD))
       widths[li] = contentW - widths.reduce((s, w) => s + w, 0)
       if (widths[li] >= 130 || size <= 5.5) break
       size -= 0.5
@@ -509,17 +613,18 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
       return yy + rowH
     }
     let yy = head(fit(y0, rowH * 2 + lineH))
-    cells.forEach((r, n) => {
-      const labelLines = wrapText(pdfSafe(r[li]!), font, size, widths[li]! - 2 * PAD)
+    body.forEach(({ cells: r, total: bold = false }, n) => {
+      const labelLines = wrapText(pdfSafe(r[li]!), bold ? fontBold : font, size, widths[li]! - 2 * PAD)
       const h = rowH + Math.max(0, labelLines.length - 1) * lineH
       if (yy + h > bottom) {
         drawTableEnd(yy)
         yy = head(newPage())
       }
-      drawRowBand(yy, h, n % 2 === 1)
+      if (bold) page.drawRectangle({ x: ML, y: toY(yy + h), width: contentW, height: h, color: LIGHT })
+      else drawRowBand(yy, h, n % 2 === 1)
       columns.forEach((c, i) => {
-        if (c === 'label') labelLines.forEach((s, k) => put(s, i, yy + base + k * lineH, { color: SLATE }))
-        else if (r[i]) put(r[i]!, i, yy + base, { color: c === 'deduction' ? RED : c === 'gain' ? NAVY : SLATE })
+        if (c === 'label') labelLines.forEach((s, k) => put(s, i, yy + base + k * lineH, { bold, color: bold ? NAVY : SLATE }))
+        else if (r[i]) put(r[i]!, i, yy + base, { bold, color: c === 'deduction' ? RED : c === 'gain' ? NAVY : SLATE })
       })
       gridLines(yy, h)
       yy += h
@@ -529,8 +634,8 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
   }
   function drawTable(y0: number): number {
     if (cfg.columns?.length) return drawColumnsTable(y0, withMandatoryColumns(cfg.columns))
-    // Texte agrandi ou quadrillage : les positions fixes du tableau historique ne conviennent plus.
-    if (ts > 1 || tableStyle === 'grid') {
+    // Texte agrandi, quadrillage ou sous-totaux : le tableau historique à positions fixes ne convient plus.
+    if (ts > 1 || tableStyle === 'grid' || cfg.showSubtotals) {
       return drawColumnsTable(y0, [...(showCode ? ['code'] as const : []), 'label', ...(showBase ? ['base'] as const : []), 'gain', 'deduction'])
     }
     return drawClassicTable(y0)

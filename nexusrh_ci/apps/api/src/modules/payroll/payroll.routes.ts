@@ -24,7 +24,7 @@ import {
   requestHrScope, requestHrScopeUnlessSelf, employeeInHrScope, legalEntityInHrScope, countEmployeesOutOfScope, periodHasOutOfScopeSlips, requestPeriodVisibility, SHARED_PERIOD_ERROR,
 } from '../../utils/hr-scope.js'
 import { isSelfAction, SELF_ACTION_ERROR } from '../../services/habilitation.service.js'
-import { loadPayslipMentions } from '../../services/payslip-mentions.service.js'
+import { loadLineCumuls, loadPayslipDepartment, loadPayslipMentions } from '../../services/payslip-mentions.service.js'
 import {
   employeesWithoutLegalEntity, payslipWithoutLegalEntityError, PAYSLIP_LEGAL_ENTITY_WRITE_ERROR,
 } from '../../db/payslip-legal-entity.js'
@@ -1319,13 +1319,17 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
       // Mentions obligatoires (embauche/ancienneté, catégorie, temps de travail,
       // congés, RCCM/DGI) — lecture seule, sans impact sur les montants.
       const mentions = await loadPayslipMentions(rawPool, schema, employeeId, slip.month)
+      const template = toPayslipTemplate(tpl, logo)
+      const department = template.showEmployeeDetails ? await loadPayslipDepartment(rawPool, schema, employeeId) : null
+      const lineCumuls = template.columns?.includes('cumul')
+        ? await loadLineCumuls(rawPool, schema, employeeId, slip.month, EMPLOYEE_VISIBLE_PERIOD_STATUS) : null
 
       const pdf = await renderPayslipPdf({
         tenantName,
         employer: { cnpsNumber: tenant?.cnps_number ?? null, city: tenant?.city ?? null, ...mentions.employer },
         employee: {
           firstName: slip.first_name, lastName: slip.last_name, jobTitle: slip.job_title,
-          cnpsNumber: slip.cnps_number, nni: decryptStoredValue(slip.nni), ...mentions.employee,
+          cnpsNumber: slip.cnps_number, nni: decryptStoredValue(slip.nni), ...mentions.employee, department,
         },
         worked: mentions.worked,
         leaveBalance: mentions.leaveBalance,
@@ -1348,7 +1352,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         caisseLabel: getPackByCountry(country)?.labelCaisseSociale ?? null,
         impotLabel: getPackByCountry(country)?.labelImpotSalaire ?? null,
         country, countryLabel: COUNTRY_LABELS[country] ?? null,
-        template: toPayslipTemplate(tpl, logo),
+        lineCumuls, template,
       })
 
       return reply

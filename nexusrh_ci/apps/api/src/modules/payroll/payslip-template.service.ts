@@ -95,7 +95,9 @@ export function withMandatoryBlocks(blocks: PayslipBlock[]): PayslipBlock[] {
 }
 
 /** Colonnes du tableau des rubriques, dans l'ordre proposé par défaut. */
-export const PAYSLIP_COLUMNS = ['code', 'label', 'quantity', 'base', 'rate', 'gain', 'deduction', 'employer'] as const
+export const PAYSLIP_COLUMNS = [
+  'code', 'label', 'quantity', 'base', 'rate', 'gain', 'deduction', 'employerRate', 'employer', 'cumul',
+] as const
 export type PayslipColumn = typeof PAYSLIP_COLUMNS[number]
 
 export const PAYSLIP_TABLE_STYLES = ['standard', 'striped', 'grid', 'plain'] as const
@@ -104,12 +106,16 @@ export const PAYSLIP_LOGO_POSITIONS = ['left', 'right'] as const
 export const PAYSLIP_TEXT_SIZES = ['small', 'normal', 'large'] as const
 export const PAYSLIP_CUMULS_LAYOUTS = ['rows', 'columns'] as const
 
-/** Garantit libellé, gain et retenue, sans lesquels le bulletin est illisible. Sans doublon. */
+/**
+ * Garantit libellé, gain et retenue, sans lesquels le bulletin est illisible,
+ * et le montant patronal à côté de son taux. Sans doublon.
+ */
 export function withMandatoryColumns(columns: readonly PayslipColumn[]): PayslipColumn[] {
   const out = [...new Set(columns)]
   if (!out.includes('label')) out.splice(out[0] === 'code' ? 1 : 0, 0, 'label')
   if (!out.includes('gain')) out.splice(out.includes('deduction') ? out.indexOf('deduction') : out.length, 0, 'gain')
   if (!out.includes('deduction')) out.splice(out.indexOf('gain') + 1, 0, 'deduction')
+  if (out.includes('employerRate') && !out.includes('employer')) out.splice(out.indexOf('employerRate') + 1, 0, 'employer')
   return out
 }
 
@@ -144,5 +150,7 @@ export function toPayslipTemplate(
     textSize: oneOf(PAYSLIP_TEXT_SIZES, raw.textSize),
     cumulsLayout: oneOf(PAYSLIP_CUMULS_LAYOUTS, raw.cumulsLayout),
     lineLabels: new Map(labels),
+    showEmployeeDetails: raw.showEmployeeDetails === true,
+    showSubtotals: raw.showSubtotals === true,
   }
 }

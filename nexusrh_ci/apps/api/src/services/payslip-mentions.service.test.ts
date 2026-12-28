@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { loadPayslipMentions } from './payslip-mentions.service.js'
+import { loadLineCumuls, loadPayslipDepartment, loadPayslipMentions } from './payslip-mentions.service.js'
 
 type Db = Parameters<typeof loadPayslipMentions>[0]
 
@@ -58,5 +58,28 @@ describe('loadPayslipMentions — catégorie de la grille', () => {
     })
     const m = await loadPayslipMentions(db, 'tenant_sotra', 'emp-1', '2026-10')
     expect(m.employee.category).toBe('5e catégorie')
+  })
+})
+
+describe('loadLineCumuls et loadPayslipDepartment', () => {
+  const cumuls = (rows: unknown[] | Error) => loadLineCumuls(dbWith(() => rows), 'tenant_sotra', 'emp-1', '2026-10', 'closed')
+  it('additionne par code, y compris montants en texte, lignes en texte JSON et rubrique répétée', async () => {
+    const m = await cumuls([
+      { lines: [{ code: '1000', amount: 100 }, { code: '2000', amount: '6' }, { code: 'P', amount: 1 }, { code: 'P', amount: 2 }, { label: 'sans code', amount: 9 }] },
+      { lines: JSON.stringify([{ code: '1000', amount: 50 }]) },
+    ])
+    expect([...m!]).toEqual([['1000', 150], ['2000', 6], ['P', 3]])
+  })
+  it('un bulletin sans détail, illisible ou une base en échec : pas de cumul plutôt qu’un cumul faux', async () => {
+    const ok = { lines: [{ code: '1000', amount: 100 }] }
+    for (const bad of [[ok, { lines: [] }], [ok, { lines: null }], [ok, { lines: '{' }], new Error('panne')]) {
+      expect(await cumuls(bad)).toBeNull()
+    }
+  })
+  it('service : nom du département, sinon null', async () => {
+    const dep = (rows: unknown[] | Error) => loadPayslipDepartment(dbWith(() => rows), 'tenant_sotra', 'emp-1')
+    expect(await dep([{ name: ' Comptabilité ' }])).toBe('Comptabilité')
+    expect(await dep([])).toBeNull()
+    expect(await dep(new Error('panne'))).toBeNull()
   })
 })

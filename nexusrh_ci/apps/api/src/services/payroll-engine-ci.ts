@@ -196,6 +196,8 @@ export interface PayrollLine {
   rate?:  number
   /** Affichage seul : jours ou minutes portés par la ligne. */
   quantity?: { value: number; unit: 'day' | 'minute' }
+  /** Affichage seul, ligne d'impôt : situation familiale retenue pour ce calcul. */
+  family?: { maritalStatus: string; children: number; parts?: number }
 }
 
 export interface BordereauCnps {
@@ -812,7 +814,8 @@ export function calculatePayrollCI(ctx: PayrollContext): PayrollResult {
   const caisse = pack.labelCaisseSociale
 
   lines.push({ code: '2000', label: `${caisse} Retraite salarié (${tauxRetSalPct}%)`, type: 'employee_contribution', base: baseRetraite, amount: cnpsRetraiteSal, rate: pack.tauxCotisationRetraiteSalarie })
-  lines.push({ code: '2100', label: pack.labelImpotSalaire,                          type: 'employee_contribution', base: baseImposable, amount: its })
+  lines.push({ code: '2100', label: pack.labelImpotSalaire,                          type: 'employee_contribution', base: baseImposable, amount: its,
+    family: { maritalStatus, children: Math.max(0, Math.floor(childrenCount)), ...(partsFiscales !== undefined ? { parts: partsFiscales } : {}) } })
 
   // Mutuelle santé complémentaire (optionnelle, négociée tenant). Montant fixe
   // mensuel via variableElements (MUTUELLE_SAL / MUTUELLE_PAT). N'entre PAS

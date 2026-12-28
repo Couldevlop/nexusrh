@@ -19,6 +19,7 @@ interface ScopeCfg {
   columns: Column[] | null
   tableStyle: string; headerStyle: string; logoPosition: string; textSize: string; cumulsLayout: string
   lineLabels: Record<string, string>
+  showEmployeeDetails: boolean; showSubtotals: boolean
 }
 interface Rubric { code: string; label: string }
 interface ApiResp {
@@ -37,7 +38,9 @@ const BLOCKS: Record<string, { locked?: boolean; hasText?: boolean }> = {
   employerCost: {}, payment: {}, cumuls: {}, freeText: { hasText: true }, leave: {}, signature: {},
 }
 // Mêmes valeurs que l'API (payslip-template.service.ts), la première est le défaut.
-const COLUMNS = ['code', 'label', 'quantity', 'base', 'rate', 'gain', 'deduction', 'employer'] as const
+const COLUMNS = [
+  'code', 'label', 'quantity', 'base', 'rate', 'gain', 'deduction', 'employerRate', 'employer', 'cumul',
+] as const
 type Column = typeof COLUMNS[number]
 const LOCKED_COLUMNS: readonly Column[] = ['label', 'gain', 'deduction']
 const STYLE_OPTIONS = {
@@ -54,6 +57,45 @@ function shownColumns(s: ScopeCfg): Column[] {
   return s.columns ?? COLUMNS.filter(c => LOCKED_COLUMNS.includes(c)
     || (c === 'code' && s.showCodeColumn) || (c === 'base' && s.showBaseColumn))
 }
+const TOGGLES = ['showEmployeeDetails', 'showSubtotals'] as const
+
+/**
+ * Modèles prêts à l'emploi : présentation seulement. Logo, couleur, mentions,
+ * intitulés et ordre des blocs du client ne sont jamais touchés.
+ */
+interface Preset {
+  scope: Pick<ScopeCfg, 'columns' | 'tableStyle' | 'headerStyle' | 'textSize' | 'cumulsLayout' | typeof TOGGLES[number]>
+  blocks: Record<string, boolean>
+}
+const PRESETS: Record<'standard' | 'detailed' | 'coded' | 'twoSided', Preset> = {
+  standard: {
+    scope: { columns: null, tableStyle: 'standard', headerStyle: 'solid', textSize: 'normal', cumulsLayout: 'rows', showEmployeeDetails: false, showSubtotals: false },
+    blocks: { leave: false, signature: false },
+  },
+  detailed: {
+    scope: {
+      columns: ['label', 'base', 'rate', 'gain', 'deduction', 'cumul'],
+      tableStyle: 'grid', headerStyle: 'light', textSize: 'normal', cumulsLayout: 'columns', showEmployeeDetails: true, showSubtotals: true,
+    },
+    blocks: { leave: false, signature: true },
+  },
+  coded: {
+    scope: {
+      columns: ['code', 'label', 'quantity', 'base', 'rate', 'deduction', 'gain'],
+      tableStyle: 'plain', headerStyle: 'light', textSize: 'normal', cumulsLayout: 'columns', showEmployeeDetails: true, showSubtotals: true,
+    },
+    blocks: { leave: true, signature: false },
+  },
+  twoSided: {
+    scope: {
+      columns: ['label', 'base', 'employerRate', 'employer', 'rate', 'deduction', 'gain'],
+      tableStyle: 'grid', headerStyle: 'light', textSize: 'normal', cumulsLayout: 'rows', showEmployeeDetails: false, showSubtotals: true,
+    },
+    blocks: { leave: false, signature: false },
+  },
+}
+const PRESET_KEYS = Object.keys(PRESETS) as Array<keyof typeof PRESETS>
+
 const DEFAULT_BLOCKS: Block[] = [
   { id: 'identity', enabled: true }, { id: 'table', enabled: true },
   { id: 'recap', enabled: true }, { id: 'net', enabled: true },
@@ -86,6 +128,8 @@ function normalizeScope(s: Partial<ScopeCfg> | undefined, defaultAccent: string)
     textSize: s?.textSize ?? STYLE_OPTIONS.textSize[0],
     cumulsLayout: s?.cumulsLayout ?? STYLE_OPTIONS.cumulsLayout[0],
     lineLabels: s?.lineLabels ?? {},
+    showEmployeeDetails: s?.showEmployeeDetails === true,
+    showSubtotals: s?.showSubtotals === true,
   }
 }
 
@@ -216,7 +260,13 @@ export default function PayslipBuilder() {
 
   function setColumn(c: Column, on: boolean) {
     const cur = shownColumns(active!)
-    patch({ columns: on ? [...cur, c] : cur.filter(x => x !== c) })
+    // Le taux patronal va toujours avec le montant patronal.
+    if (on) patch({ columns: [...cur, c, ...(c === 'employerRate' && !cur.includes('employer') ? ['employer' as const] : [])] })
+    else patch({ columns: cur.filter(x => x !== c && !(c === 'employer' && x === 'employerRate')) })
+  }
+  function applyPreset(k: keyof typeof PRESETS) {
+    const { scope: look, blocks } = PRESETS[k]
+    patch({ ...look, blocks: active!.blocks.map(b => ({ ...b, enabled: blocks[b.id] ?? b.enabled })) })
   }
   function moveColumn(c: Column, delta: -1 | 1) {
     const cols = [...shownColumns(active!)]
@@ -266,6 +316,23 @@ export default function PayslipBuilder() {
       <div className="grid gap-4 lg:grid-cols-2">
         {/* Colonne édition */}
         <div className="space-y-4">
+          {/* Modèles prêts à l'emploi */}
+          {canEdit && (
+            <div className="rounded-xl border border-border bg-card p-4">
+              <h3 className="text-sm font-semibold">{t('payslipTemplate.presets', 'Partir d\'un modèle prêt à l\'emploi')}</h3>
+              <p className="mb-2 text-xs text-muted-foreground">{t('payslipTemplate.presetsHint', '')}</p>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {PRESET_KEYS.map(k => (
+                  <button key={k} type="button" onClick={() => applyPreset(k)}
+                    className="rounded-lg border border-border bg-background px-3 py-2 text-left hover:bg-accent">
+                    <span className="block text-sm font-medium">{t(`payslipTemplate.preset.${k}.title`)}</span>
+                    <span className="block text-xs text-muted-foreground">{t(`payslipTemplate.preset.${k}.desc`)}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Blocs */}
           <div className="rounded-xl border border-border bg-card p-4">
             <h3 className="mb-2 text-sm font-semibold">{t('payslipTemplate.blocks', 'Blocs du bulletin (glisser pour réordonner)')}</h3>
@@ -326,6 +393,12 @@ export default function PayslipBuilder() {
                   className="rounded-lg border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-2 focus:ring-ring">
                   {STYLE_OPTIONS[k].map(v => <option key={v} value={v}>{t(`payslipTemplate.${k}.${v}`)}</option>)}
                 </select>
+              </label>
+            ))}
+            {TOGGLES.map(k => (
+              <label key={k} className="flex items-center justify-between gap-3 text-sm">
+                {t(`payslipTemplate.${k}`)}
+                <input type="checkbox" disabled={!canEdit} checked={active[k]} onChange={e => patch({ [k]: e.target.checked })} className="h-4 w-4 accent-primary" />
               </label>
             ))}
             <div>

@@ -112,7 +112,12 @@ describe('mise en page', () => {
           for (const n of [8, 25, 60]) {
             const pages = await render({
               columns, textSize, tableStyle, headerStyle: 'light', cumulsLayout: 'columns', blocks: EXTRA_BLOCKS,
-            }, { lines: linesOf(n) })
+              showEmployeeDetails: n > 8, showSubtotals: n > 8,
+            }, {
+              lines: linesOf(n), lineCumuls: new Map(LINES.map((l) => [l.code!, 48000000])),
+              grossSalary: linesOf(n).filter((l) => l.type === 'earning').reduce((s, l) => s + l.amount, 0),
+              totalDeductions: linesOf(n).filter((l) => l.type === 'employee_contribution').reduce((s, l) => s + l.amount, 0),
+            })
             for (const { boxes } of pages) expect(layoutDefects(boxes)).toEqual([])
             const all = texts(pages)
             for (const once of ['NET À PAYER', 'Signature du salarié', 'Cumul net payé']) {
@@ -176,6 +181,71 @@ describe('intitulés', () => {
   })
 })
 
+describe('détails du salarié, totaux, deux parts et cumul', () => {
+  const FAMILY = { maritalStatus: 'married', children: 2, parts: 3 }
+  const withFamily = LINES.map((l) => (l.code === '2100' ? { ...l, family: FAMILY } : l))
+
+  it('service et situation familiale : seulement si demandés, aucune mention perdue ni coupée', async () => {
+    const employee = { ...base.employee, jobTitle: 'Responsable '.repeat(8).trim(), category: 'Cadre supérieur', cnpsNumber: '123', nni: 'CI1',
+      department: 'Direction générale adjointe chargée des opérations et de la logistique internationale' }
+    const off = texts(await render({}, { lines: withFamily, employee })).join('|')
+    expect(off).not.toMatch(/Service :|Situation :/)
+    const pages = await render({ showEmployeeDetails: true }, { lines: withFamily, employee })
+    const on = texts(pages).join('|')
+    for (const m of ['Service : ', 'Situation : Marié(e) · 2 enfants · 3 parts', 'NNI : CI1', 'Embauche : 15/03/2019', 'Catégorie : Cadre supérieur']) expect(on).toContain(m)
+    for (const { boxes } of pages) expect(layoutDefects(boxes)).toEqual([])
+    // Ancien bulletin : situation non enregistrée, donc non affichée.
+    expect(texts(await render({ showEmployeeDetails: true })).join('|')).not.toContain('Situation :')
+  })
+
+  it('totaux : sous leurs lignes, frais remboursés après ; jamais un total différent des lignes', async () => {
+    const lines: PayslipPdfLine[] = [...LINES, { code: '6000', label: 'Remboursement de frais', type: 'reimbursement', amount: 5000 }]
+    const t: PayslipTemplateConfig = { columns: ['label', 'gain', 'deduction', 'employer'], showSubtotals: true }
+    const pages = await render(t, { lines })
+    expect(row(pages, 'Total brut')).toEqual(['Total brut', '4 942 308'])
+    expect(row(pages, 'Total des retenues')).toEqual(['Total des retenues', '1 224 471', '260 937'])
+    const order = texts(pages)
+    expect(order.indexOf('Remboursement de frais')).toBeGreaterThan(order.indexOf('Total des retenues'))
+    const wrong = await render(t, { lines, grossSalary: 1, totalDeductions: 1 })
+    expect(texts(wrong)).not.toContain('Total brut')
+    // Reste celui du récapitulatif, avec la devise.
+    expect(row(wrong, 'Total des retenues')).toEqual(['Total des retenues', '-1 XOF'])
+  })
+
+  const TWO: PayslipTemplateConfig = { columns: ['label', 'base', 'rate', 'gain', 'deduction', 'employerRate', 'employer'] }
+  it('réunit les deux parts d’une cotisation ; la part patronale seule garde sa ligne', async () => {
+    const pages = await render(TWO)
+    expect(row(pages, 'CNPS Retraite')).toEqual(['CNPS Retraite', '3 375 000', '6,3 %', '212 625', '7,7 %', '259 875'])
+    expect(row(pages, 'CNPS Assurance maternité (0.75%)')).toEqual(['CNPS Assurance maternité (0.75%)', '75 000', '0,75 %', '562'])
+    expect(texts(pages).join()).not.toContain('Retraite patronal')
+    // Sans colonne « Taux », celui du salarié reste dans le libellé ; un intitulé choisi est respecté.
+    const noRate: PayslipTemplateConfig = { columns: ['label', 'gain', 'deduction', 'employerRate', 'employer'] }
+    expect(texts(await render(noRate))).toContain('CNPS Retraite (6.3%)')
+    expect(texts(await render({ ...TWO, lineLabels: new Map([['2000', 'Vieillesse']]) }))).toContain('Vieillesse')
+  })
+  it('assiettes différentes ou ancien bulletin sans taux : deux lignes, aucun taux perdu', async () => {
+    for (const lines of [
+      LINES.map((l) => (l.code === '3000' ? { ...l, base: 1 } : l)),
+      LINES.map(({ rate: _r, ...l }) => l),
+    ]) {
+      const all = texts(await render(TWO, { lines }))
+      expect(all).toEqual(expect.arrayContaining(['CNPS Retraite salarié (6.3%)', 'CNPS Retraite patronal (7.7%)']))
+    }
+  })
+
+  it('cumul annuel : par code, une seule fois, vide s’il est inconnu', async () => {
+    const t: PayslipTemplateConfig = { columns: ['label', 'gain', 'deduction', 'cumul'] }
+    const lineCumuls = new Map([['1000', 40000000], ['2000', 2126250]])
+    const lines = [LINES[0]!, { ...LINES[0]!, label: 'Rappel' }, LINES[3]!, LINES[4]!]
+    const pages = await render(t, { lines, lineCumuls })
+    expect(row(pages, 'Salaire de base')).toEqual(['Salaire de base', '4 000 000', '40 000 000'])
+    expect(row(pages, 'Rappel')).toEqual(['Rappel', '4 000 000'])
+    expect(row(pages, 'CNPS Retraite salarié (6.3%)').slice(1)).toEqual(['212 625', '2 126 250'])
+    expect(row(pages, 'ITS').slice(1)).toEqual(['1 011 846'])
+    expect(row(await render(t, { lines }), 'Salaire de base')).toEqual(['Salaire de base', '4 000 000'])
+  })
+})
+
 describe('congés et signature', () => {
   const mention = (p: Array<{ boxes: Box[] }>) => texts(p).filter((t) => t.startsWith('Congés payés'))
   it('la mention des congés reste dans le bloc identité tant que le bloc séparé n’est pas affiché', async () => {
@@ -218,6 +288,25 @@ describe('données du moteur', () => {
         expect(rated.length).toBeGreaterThanOrEqual(4)
         for (const l of rated) expect(l.amount, `${legislationPack.code} ${l.code}`).toBe(Math.floor(l.base * l.rate!))
       }
+    }
+  })
+
+  it('les totaux du tableau sont ceux du moteur, et la situation retenue est posée sur la ligne d’impôt', () => {
+    for (const legislationPack of Object.values(LEGISLATION_PACKS)) {
+      const r = calculatePayrollCI({
+        baseSalary: 450000, workedDays: 20, workingDaysMonth: 22, atRate: 0.02, maritalStatus: 'married', childrenCount: 2,
+        variableElements: { PRIME_TRANSPORT: 30000, PRIME_RENDEMENT: 50000, AVANTAGE_NATURE: 20000, HEURES_SUPP_NORM: 15000, AVANCE: 10000 },
+        absence: { type: 'maladie_sans_at', absenceDays: 2 },
+        attendanceDeductions: { absenceDays: 1, absenceAmount: 15000, lateMinutes: 30, latenessAmount: 2000, suspendAttendanceBonus: false },
+        expenseReimbursement: 12000, legislationPack,
+      })
+      const total = (...types: string[]) => r.lines.filter((l) => types.includes(l.type)).reduce((s, l) => s + l.amount, 0)
+      expect(total('earning'), legislationPack.code).toBe(r.grossSalary)
+      expect(total('deduction', 'employee_contribution'), legislationPack.code).toBe(r.totalDeductions)
+      const family = r.lines.filter((l) => l.family)
+      expect(family.map((l) => l.code)).toEqual(['2100'])
+      expect(family[0]!.family).toMatchObject({ maritalStatus: 'married', children: 2 })
+      expect(family[0]!.family!.parts).toBe(r.partsFiscales)
     }
   })
 
