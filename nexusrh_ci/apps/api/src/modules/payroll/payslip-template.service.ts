@@ -9,6 +9,7 @@
  * `effectiveFrom` absent = modèle valable pour tous les mois. Une entrée de
  * `history` vaut de `from` (null = depuis toujours) jusqu'à la version suivante.
  */
+import type { PayslipTemplateConfig } from './payslip-pdf.js'
 
 export interface PayslipBlock { id: string; enabled?: boolean; text?: string }
 
@@ -91,4 +92,57 @@ export function withMandatoryBlocks(blocks: PayslipBlock[]): PayslipBlock[] {
     out.splice(at, 0, { id, enabled: true })
   })
   return out
+}
+
+/** Colonnes du tableau des rubriques, dans l'ordre proposé par défaut. */
+export const PAYSLIP_COLUMNS = ['code', 'label', 'quantity', 'base', 'rate', 'gain', 'deduction', 'employer'] as const
+export type PayslipColumn = typeof PAYSLIP_COLUMNS[number]
+
+export const PAYSLIP_TABLE_STYLES = ['standard', 'striped', 'grid', 'plain'] as const
+export const PAYSLIP_HEADER_STYLES = ['solid', 'light'] as const
+export const PAYSLIP_LOGO_POSITIONS = ['left', 'right'] as const
+export const PAYSLIP_TEXT_SIZES = ['small', 'normal', 'large'] as const
+export const PAYSLIP_CUMULS_LAYOUTS = ['rows', 'columns'] as const
+
+/** Garantit libellé, gain et retenue, sans lesquels le bulletin est illisible. Sans doublon. */
+export function withMandatoryColumns(columns: readonly PayslipColumn[]): PayslipColumn[] {
+  const out = [...new Set(columns)]
+  if (!out.includes('label')) out.splice(out[0] === 'code' ? 1 : 0, 0, 'label')
+  if (!out.includes('gain')) out.splice(out.includes('deduction') ? out.indexOf('deduction') : out.length, 0, 'gain')
+  if (!out.includes('deduction')) out.splice(out.indexOf('gain') + 1, 0, 'deduction')
+  return out
+}
+
+function oneOf<T extends string>(allowed: readonly T[], v: unknown): T | undefined {
+  return allowed.find((a) => a === v)
+}
+
+/**
+ * Config stockée ou postée → options de rendu. Une valeur inconnue est ignorée :
+ * le bulletin garde alors la présentation par défaut.
+ */
+export function toPayslipTemplate(
+  raw: Record<string, unknown>, logo: { bytes: Uint8Array; mime: string } | null,
+): PayslipTemplateConfig {
+  const columns = (Array.isArray(raw.columns) ? raw.columns as unknown[] : [])
+    .flatMap((c) => oneOf(PAYSLIP_COLUMNS, c) ?? [])
+  const labels = Object.entries(asRecord(raw.lineLabels))
+    .flatMap(([code, label]) => (typeof label === 'string' && label.trim() ? [[code, label.trim()] as const] : []))
+  return {
+    accentColor: typeof raw.accentColor === 'string' ? raw.accentColor : null,
+    logo,
+    showBaseColumn: raw.showBaseColumn !== false,
+    showCodeColumn: raw.showCodeColumn !== false,
+    showEmployerCost: raw.showEmployerCost !== false,
+    showAnnualCumuls: raw.showAnnualCumuls !== false,
+    footerText: typeof raw.footerText === 'string' ? raw.footerText : null,
+    blocks: Array.isArray(raw.blocks) ? (raw.blocks as PayslipBlock[]) : undefined,
+    columns: columns.length ? withMandatoryColumns(columns) : null,
+    tableStyle: oneOf(PAYSLIP_TABLE_STYLES, raw.tableStyle),
+    headerStyle: oneOf(PAYSLIP_HEADER_STYLES, raw.headerStyle),
+    logoPosition: oneOf(PAYSLIP_LOGO_POSITIONS, raw.logoPosition),
+    textSize: oneOf(PAYSLIP_TEXT_SIZES, raw.textSize),
+    cumulsLayout: oneOf(PAYSLIP_CUMULS_LAYOUTS, raw.cumulsLayout),
+    lineLabels: new Map(labels),
+  }
 }

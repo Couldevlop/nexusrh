@@ -17,8 +17,11 @@ import { loadAiModels } from '../../services/sourcing-config.service.js'
 import { buildLegislationConfig } from '../../services/legislation-config.service.js'
 import { renderPayslipPdf } from '../payroll/payslip-pdf.js'
 import {
-  nextMonth, splitPayslipConfig, withMandatoryBlocks, withNewPayslipModel,
+  nextMonth, splitPayslipConfig, toPayslipTemplate, withMandatoryBlocks, withMandatoryColumns, withNewPayslipModel,
+  PAYSLIP_COLUMNS, PAYSLIP_CUMULS_LAYOUTS, PAYSLIP_HEADER_STYLES, PAYSLIP_LOGO_POSITIONS,
+  PAYSLIP_TABLE_STYLES, PAYSLIP_TEXT_SIZES, type PayslipBlock, type PayslipColumn,
 } from '../payroll/payslip-template.service.js'
+import { payslipLineCatalog } from '../payroll/payslip-line-catalog.js'
 import { COUNTRY_LABELS, isSupportedCountry, getLegislationPack, getPackByCountry, DEFAULT_LEGISLATION_PACK } from '../../services/legislation-packs.js'
 import { isSafeOutboundUrl, assertSafeOutboundHost, SsrfBlockedError } from '@nexusrhci/shared/ssrf-guard'
 import { describeDbError } from '../../utils/db-error.js'
@@ -1106,6 +1109,16 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
     showAnnualCumuls: z.boolean().optional(),
     footerText:       z.string().max(400).nullable().optional(),
     blocks:           z.array(PAYSLIP_BLOCK).max(20).optional(),
+    // null = tableau standard (colonnes Base et Code ci-dessus).
+    columns:          z.array(z.enum(PAYSLIP_COLUMNS)).max(20).nullable().optional(),
+    tableStyle:       z.enum(PAYSLIP_TABLE_STYLES).optional(),
+    headerStyle:      z.enum(PAYSLIP_HEADER_STYLES).optional(),
+    logoPosition:     z.enum(PAYSLIP_LOGO_POSITIONS).optional(),
+    textSize:         z.enum(PAYSLIP_TEXT_SIZES).optional(),
+    cumulsLayout:     z.enum(PAYSLIP_CUMULS_LAYOUTS).optional(),
+    // Intitulé affiché par code de rubrique (même forme de code que les rubriques).
+    lineLabels:       z.record(z.string().regex(/^[A-Za-z0-9-][A-Za-z0-9_-]{0,9}$/), z.string().trim().min(1).max(60))
+      .refine((r) => Object.keys(r).length <= 100, 'Au plus 100 intitulés').optional(),
   }).strict()
   const PAYSLIP_CONFIG = PAYSLIP_SCOPE.extend({
     byCountry: z.record(z.string().min(2).max(3), PAYSLIP_SCOPE).optional(),
@@ -1144,6 +1157,11 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       if (!t) return reply.status(404).send({ error: 'Tenant introuvable' })
       const { current: cfg, effectiveFrom } = splitPayslipConfig(t.payslip_config)
       const minEffectiveMonth = await minPayslipModelMonth(request.user.schemaName)
+      // Rubriques dont l'intitulé peut être changé : celles du moteur + celles du client.
+      const customRules = await pool.query<{ code: string; label: string }>(
+        `SELECT code, label FROM "${request.user.schemaName}".payroll_rules
+          WHERE is_active = true AND formula LIKE 'VAR:%' ORDER BY "order", code`,
+      ).then((res) => res.rows, () => [])
       // Détection automatique : pays distincts des filiales actives. Le système
       // décide seul mono- vs multi-pays (pas de saisie manuelle).
       let countries: string[] = []
@@ -1162,6 +1180,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
           defaultAccent: t.primary_color ?? '#E85D04',
           assetBase: `${config.apiUrl}/public/brand/`,
           effectiveFrom, minEffectiveMonth,
+          rubrics: payslipLineCatalog(getPackByCountry(t.default_country_code ?? 'CIV'), customRules),
           config: cfg,
         },
       })
@@ -1198,11 +1217,14 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
       const { effectiveFrom } = splitPayslipConfig(stored)
       const from = effectiveMonth ?? (min && effectiveFrom && effectiveFrom > min ? effectiveFrom : min)
 
-      const withBlocks = <T extends { blocks?: Array<{ id: string; enabled?: boolean; text?: string }> }>(s: T): T =>
-        s.blocks?.length ? { ...s, blocks: withMandatoryBlocks(s.blocks) } : s
-      const next: Record<string, unknown> = withBlocks(group)
+      const withMandatory = <T extends { blocks?: PayslipBlock[]; columns?: PayslipColumn[] | null }>(s: T): T => ({
+        ...s,
+        ...(s.blocks?.length ? { blocks: withMandatoryBlocks(s.blocks) } : {}),
+        ...(s.columns?.length ? { columns: withMandatoryColumns(s.columns) } : {}),
+      })
+      const next: Record<string, unknown> = withMandatory(group)
       if (byCountry) {
-        next.byCountry = Object.fromEntries(Object.entries(byCountry).map(([c, s]) => [c, withBlocks(s)]))
+        next.byCountry = Object.fromEntries(Object.entries(byCountry).map(([c, s]) => [c, withMandatory(s)]))
       }
       // Écriture conditionnée à la config lue : deux enregistrements simultanés
       // ne peuvent pas effacer une version archivée.
@@ -1264,9 +1286,9 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         lines: [
           { code: '1000', label: 'Salaire de base', type: 'earning', base: 250000, amount: 250000 },
           { code: '1300', label: 'Prime de transport', type: 'earning', base: null, amount: 30000 },
-          { code: '2000', label: 'CNPS Retraite (6,3%)', type: 'employee_contribution', base: 250000, amount: 15750 },
+          { code: '2000', label: 'CNPS Retraite (6,3%)', type: 'employee_contribution', base: 250000, amount: 15750, rate: 0.063 },
           { code: '2100', label: 'ITS', type: 'employee_contribution', base: null, amount: 3200 },
-          { code: '3300', label: 'CNPS Accidents du travail', type: 'employer_contribution', base: 75000, amount: 2250 },
+          { code: '3300', label: 'CNPS Accidents du travail', type: 'employer_contribution', base: 75000, amount: 2250, rate: 0.03 },
         ],
         grossSalary: 280000, totalCnpsSal: 15750, its: 3200, totalDeductions: 18950,
         netPayable: 261050, employerCost: 312000, currency: 'XOF',
@@ -1274,15 +1296,7 @@ const settingsRoutes: FastifyPluginAsync = async (fastify) => {
         annualCumuls: { grossSalary: 1400000, totalCnpsSal: 78750, its: 16000, netPayable: 1305250 },
         caisseLabel: pack?.labelCaisseSociale ?? null, impotLabel: pack?.labelImpotSalaire ?? null,
         country, countryLabel: COUNTRY_LABELS[country] ?? null,
-        template: {
-          accentColor: b.accentColor ?? null, logo,
-          showBaseColumn: b.showBaseColumn !== false,
-          showCodeColumn: b.showCodeColumn !== false,
-          showEmployerCost: b.showEmployerCost !== false,
-          showAnnualCumuls: b.showAnnualCumuls !== false,
-          footerText: b.footerText ?? null,
-          blocks: b.blocks,
-        },
+        template: toPayslipTemplate(b, logo),
       })
       return reply
         .header('Content-Type', 'application/pdf')

@@ -9,7 +9,11 @@
  */
 import { PDFDocument, StandardFonts, rgb, type PDFPage, type PDFFont } from 'pdf-lib'
 import { shortCaisseLabel, shortImpotLabel } from '../../services/payslip-labels.service.js'
-import { withMandatoryBlocks, type PayslipBlock } from './payslip-template.service.js'
+import {
+  withMandatoryBlocks, withMandatoryColumns, type PayslipBlock, type PayslipColumn,
+  type PAYSLIP_CUMULS_LAYOUTS, type PAYSLIP_HEADER_STYLES, type PAYSLIP_LOGO_POSITIONS,
+  type PAYSLIP_TABLE_STYLES, type PAYSLIP_TEXT_SIZES,
+} from './payslip-template.service.js'
 
 export interface PayslipPdfLine {
   code?:  string | null
@@ -17,6 +21,9 @@ export interface PayslipPdfLine {
   type:   'earning' | 'deduction' | 'employee_contribution' | 'employer_contribution' | 'reimbursement' | (string & {})
   base?:  number | null
   amount: number
+  // Affichage seul, posés par le moteur ; absents des bulletins plus anciens.
+  rate?:     number | null
+  quantity?: { value: number; unit: string } | null
 }
 
 export interface PayslipPdfData {
@@ -84,7 +91,25 @@ export interface PayslipTemplateConfig {
   // Constructeur par blocs : ordre + activation. `text` porte le contenu d'un bloc
   // freeText. Si absent, ordre par défaut (identité→tableau→récap→net→…).
   blocks?:      PayslipBlock[]
+  // Colonnes choisies, dans l'ordre. Absent = tableau historique (showBase/showCode).
+  columns?:      PayslipColumn[] | null
+  tableStyle?:   typeof PAYSLIP_TABLE_STYLES[number]
+  headerStyle?:  typeof PAYSLIP_HEADER_STYLES[number]
+  logoPosition?: typeof PAYSLIP_LOGO_POSITIONS[number]
+  textSize?:     typeof PAYSLIP_TEXT_SIZES[number]      // tableau, totaux et mentions
+  cumulsLayout?: typeof PAYSLIP_CUMULS_LAYOUTS[number]
+  // Intitulé affiché par code de rubrique ; le code et les montants ne changent pas.
+  lineLabels?:   ReadonlyMap<string, string>
 }
+
+const TEXT_SCALE = { small: 0.9, normal: 1, large: 1.15 } as const
+
+const COLUMN_HEADERS: Record<PayslipColumn, string> = {
+  code: 'Code', label: 'Rubrique', quantity: 'Nombre', base: 'Base', rate: 'Taux',
+  gain: 'Gain', deduction: 'Retenue', employer: 'Part patronale',
+}
+
+const isDeduction = (t: string) => t === 'deduction' || t === 'employee_contribution'
 
 function hexToRgb(hex: string | null | undefined, fallback: ReturnType<typeof rgb>): ReturnType<typeof rgb> {
   if (!hex) return fallback
@@ -162,11 +187,55 @@ function formatDays(n: number): string {
   return (Math.round(n * 10) / 10).toFixed(1).replace('.', ',')
 }
 
-function formatMoney(n: number, currency: string): string {
+function formatAmount(n: number): string {
   const sign = n < 0 ? '-' : ''
   const abs = Math.abs(Math.round(n))
-  const grouped = abs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
-  return `${sign}${grouped} ${currency}`
+  return `${sign}${abs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ')}`
+}
+
+function formatMoney(n: number, currency: string): string {
+  return `${formatAmount(n)} ${currency}`
+}
+
+function formatNumber(n: number): string {
+  return String(Math.round(n * 100) / 100).replace('.', ',')
+}
+
+/** 0.063 → « 6,3 % », 0.0075 → « 0,75 % ». */
+function formatRate(rate: number): string {
+  return `${String(Math.round(rate * 1e5) / 1e3).replace('.', ',')} %`
+}
+
+const UNIT_LABELS: Record<string, string> = { day: 'j', minute: 'min' }
+
+/** Contenu d'une cellule du tableau à colonnes choisies ('' = vide). */
+function cellText(col: PayslipColumn, l: PayslipPdfLine, workedDays: number | null): string {
+  const employer = l.type === 'employer_contribution'
+  switch (col) {
+    case 'code': return l.code ?? ''
+    case 'label': return l.label
+    case 'quantity':
+      if (l.quantity) return `${formatNumber(l.quantity.value)} ${UNIT_LABELS[l.quantity.unit] ?? ''}`.trim()
+      // Salaire de base : même nombre de jours que la mention « Temps de travail ».
+      return l.code === '1000' && workedDays != null ? `${formatNumber(workedDays)} j` : ''
+    case 'base': return l.base != null && l.base > 0 ? formatAmount(l.base) : ''
+    case 'rate': return l.rate != null && l.rate > 0 ? formatRate(l.rate) : ''
+    case 'gain': return !employer && !isDeduction(l.type) ? formatAmount(l.amount) : ''
+    case 'deduction': return !employer && isDeduction(l.type) ? formatAmount(Math.abs(l.amount)) : ''
+    case 'employer': return employer ? formatAmount(l.amount) : ''
+  }
+}
+
+/**
+ * Intitulé affiché. Un intitulé renommé garde la précision chiffrée d'origine
+ * (« (2 j) », « (6.3%) ») si aucune colonne affichée ne la porte.
+ */
+function lineLabel(l: PayslipPdfLine, labels: ReadonlyMap<string, string> | undefined, columns: readonly PayslipColumn[]): string {
+  const custom = l.code ? labels?.get(l.code) : undefined
+  if (!custom) return l.label
+  const detail = /\([^()]*\d[^()]*\)\s*$/.exec(l.label)?.[0].trim()
+  const shown = (l.quantity && columns.includes('quantity')) || (l.rate && columns.includes('rate'))
+  return detail && !shown ? `${custom} ${detail}` : custom
 }
 
 /**
@@ -219,6 +288,9 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
   const accent = hexToRgb(cfg.accentColor, ACCENT)
   const showBase = cfg.showBaseColumn !== false
   const showCode = cfg.showCodeColumn !== false
+  const ts = TEXT_SCALE[cfg.textSize ?? 'normal']
+  const tableStyle = cfg.tableStyle ?? 'standard'
+  const lightHeader = cfg.headerStyle === 'light'
   // Libellés locaux (multi-pays) ; version courte pour les champs compacts.
   const caisse = data.caisseLabel || 'CNPS'
   const caisseShort = shortCaisseLabel(caisse)
@@ -266,28 +338,36 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
   const fit = (y0: number, h: number): number => (y0 + h > bottom ? newPage() : y0)
 
   // ── En-tête ───────────────────────────────────────────────────────────────
-  page.drawRectangle({ x: 0, y: H - 70, width: W, height: 70, color: NAVY })
-  page.drawRectangle({ x: 0, y: H - 70, width: 6, height: 70, color: accent })
+  if (lightHeader) {
+    page.drawRectangle({ x: ML, y: H - 70, width: contentW, height: 2, color: accent })
+  } else {
+    page.drawRectangle({ x: 0, y: H - 70, width: W, height: 70, color: NAVY })
+    page.drawRectangle({ x: 0, y: H - 70, width: 6, height: 70, color: accent })
+  }
+  const headColor = lightHeader ? NAVY : WHITE
+  const headSubColor = lightHeader ? SLATE : rgb(0xc7 / 255, 0xd2 / 255, 0xdd / 255)
   // Logo tenant (raster) à gauche, sinon le nom occupe la place.
   let nameX = ML
+  let periodRight = W - MR
   if (logoImg) {
     const lh = 42
     const lw = Math.min(120, (logoImg.width / logoImg.height) * lh)
-    page.drawImage(logoImg, { x: ML, y: H - 14 - lh, width: lw, height: lh })
-    nameX = ML + lw + 12
+    const right = cfg.logoPosition === 'right'
+    page.drawImage(logoImg, { x: right ? W - MR - lw : ML, y: H - 14 - lh, width: lw, height: lh })
+    if (right) periodRight -= lw + 12
+    else nameX = ML + lw + 12
   }
-  text(data.tenantName || 'Employeur', nameX, 30, 16, { bold: true, color: WHITE })
-  text('Bulletin de paie', nameX, 50, 10, { color: rgb(0xc7 / 255, 0xd2 / 255, 0xdd / 255) })
-  textRight(formatMonthFr(data.month), W - MR, 34, 13, { bold: true, color: WHITE })
-  textRight('Période', W - MR, 50, 9, { color: rgb(0xc7 / 255, 0xd2 / 255, 0xdd / 255) })
+  text(data.tenantName || 'Employeur', nameX, 30, 16, { bold: true, color: headColor })
+  text('Bulletin de paie', nameX, 50, 10, { color: headSubColor })
+  textRight(formatMonthFr(data.month), periodRight, 34, 13, { bold: true, color: headColor })
+  textRight('Période', periodRight, 50, 9, { color: headSubColor })
 
   // Colonnes du tableau des rubriques (constantes, indépendantes de y).
   const cLabel = ML + 6
   const cBase = ML + contentW * 0.55
   const cGain = ML + contentW * 0.78
   const cRet = W - MR - 6
-  const rowH = 16
-  const isDeduction = (t: string) => t === 'deduction' || t === 'employee_contribution'
+  const rowH = 16 * ts
 
   // ── Blocs (chaque fonction dessine à partir de `y` et renvoie le nouveau y) ──
   // Bloc identité : employeur + salarié
@@ -329,7 +409,8 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
     if (data.worked) {
       period.push(`Temps de travail de la période : ${formatDays(data.worked.days)} jours · ${formatDays(data.worked.hours)} heures`)
     }
-    if (data.leaveBalance) {
+    // Le bloc « Congés » séparé remplace cette mention ; elle ne disparaît jamais.
+    if (data.leaveBalance && !blocks.some((b) => b.id === 'leave')) {
       const lb = data.leaveBalance
       period.push(`Congés payés ${lb.year} : acquis ${formatDays(lb.acquired)} j · pris ${formatDays(lb.taken)} j · restant ${formatDays(lb.remaining)} j`)
     }
@@ -337,37 +418,122 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
     return yy + 14
   }
   // Bloc tableau des rubriques
-  function drawTableHead(yy: number): number {
-    page.drawRectangle({ x: ML, y: toY(yy + rowH), width: contentW, height: rowH, color: NAVY })
-    text('Rubrique', cLabel, yy + 11.5, 8.5, { bold: true, color: WHITE })
-    if (showBase) textRight('Base', cBase, yy + 11.5, 8.5, { bold: true, color: WHITE })
-    textRight('Gain', cGain, yy + 11.5, 8.5, { bold: true, color: WHITE })
-    textRight('Retenue', cRet, yy + 11.5, 8.5, { bold: true, color: WHITE })
-    return yy + rowH
-  }
+  const RED = rgb(0x91 / 255, 0x20 / 255, 0x18 / 255)
+  const widthOf = (s: string, size: number, bold = false) => (bold ? fontBold : font).widthOfTextAtSize(pdfSafe(s), size)
   const drawTableEnd = (yy: number) =>
     page.drawLine({ start: { x: ML, y: toY(yy) }, end: { x: W - MR, y: toY(yy) }, thickness: 0.6, color: LINE })
-  function drawTable(y0: number): number {
+  function drawHeadBand(yy: number, h: number) {
+    page.drawRectangle({ x: ML, y: toY(yy + h), width: contentW, height: h, color: lightHeader ? LIGHT : NAVY })
+  }
+  function drawRowBand(yy: number, h: number, odd: boolean) {
+    if (!odd || tableStyle === 'plain' || tableStyle === 'grid') return
+    page.drawRectangle({
+      x: ML, y: toY(yy + h), width: contentW, height: h,
+      color: tableStyle === 'striped' ? rgb(0xe8 / 255, 0xed / 255, 0xf3 / 255) : rgb(0xfa / 255, 0xfb / 255, 0xfc / 255),
+    })
+  }
+
+  // Tableau historique : quatre colonnes fixes, devise répétée dans chaque cellule.
+  function drawClassicHead(yy: number): number {
+    drawHeadBand(yy, rowH)
+    const o = { bold: true, color: headColor }
+    text('Rubrique', cLabel, yy + 11.5 * ts, 8.5 * ts, o)
+    if (showBase) textRight('Base', cBase, yy + 11.5 * ts, 8.5 * ts, o)
+    textRight('Gain', cGain, yy + 11.5 * ts, 8.5 * ts, o)
+    textRight('Retenue', cRet, yy + 11.5 * ts, 8.5 * ts, o)
+    return yy + rowH
+  }
+  function drawClassicTable(y0: number): number {
     // Jamais un en-tête seul en bas de page.
-    let yy = drawTableHead(fit(y0, rowH * 2))
-    let zebra = false
+    let yy = drawClassicHead(fit(y0, rowH * 2))
+    let odd = false
+    const size = 8 * ts, off = 11 * ts
     for (const l of data.lines) {
       if (l.type === 'employer_contribution') continue // patronales : récap en pied
       if (yy + rowH > bottom) {
         drawTableEnd(yy)
-        yy = drawTableHead(newPage())
+        yy = drawClassicHead(newPage())
       }
-      if (zebra) page.drawRectangle({ x: ML, y: toY(yy + rowH), width: contentW, height: rowH, color: rgb(0xfa / 255, 0xfb / 255, 0xfc / 255) })
-      zebra = !zebra
-      const labelTxt = showCode && l.code ? `${l.code}  ${l.label}` : l.label
-      text(labelTxt.length > 52 ? labelTxt.slice(0, 51) + '…' : labelTxt, cLabel, yy + 11, 8, { color: SLATE })
-      if (showBase && l.base != null && l.base > 0) textRight(formatMoney(l.base, data.currency), cBase, yy + 11, 8, { color: SLATE })
-      if (isDeduction(l.type)) textRight(formatMoney(Math.abs(l.amount), data.currency), cRet, yy + 11, 8, { color: rgb(0x91 / 255, 0x20 / 255, 0x18 / 255) })
-      else textRight(formatMoney(l.amount, data.currency), cGain, yy + 11, 8, { color: NAVY })
+      drawRowBand(yy, rowH, odd)
+      odd = !odd
+      const label = lineLabel(l, cfg.lineLabels, [])
+      const labelTxt = showCode && l.code ? `${l.code}  ${label}` : label
+      text(labelTxt.length > 52 ? labelTxt.slice(0, 51) + '…' : labelTxt, cLabel, yy + off, size, { color: SLATE })
+      if (showBase && l.base != null && l.base > 0) textRight(formatMoney(l.base, data.currency), cBase, yy + off, size, { color: SLATE })
+      if (isDeduction(l.type)) textRight(formatMoney(Math.abs(l.amount), data.currency), cRet, yy + off, size, { color: RED })
+      else textRight(formatMoney(l.amount, data.currency), cGain, yy + off, size, { color: NAVY })
       yy += rowH
     }
     drawTableEnd(yy)
     return yy + 14
+  }
+
+  // Tableau à colonnes choisies : largeurs mesurées sur le contenu, libellé sur le reste.
+  function drawColumnsTable(y0: number, columns: PayslipColumn[]): number {
+    const PAD = 4
+    const lines = data.lines.filter((l) => l.type !== 'employer_contribution' || columns.includes('employer'))
+    const cells = lines.map((l) => columns.map((c) =>
+      c === 'label' ? lineLabel(l, cfg.lineLabels, columns) : cellText(c, l, data.worked?.days ?? null)))
+    const li = columns.indexOf('label')
+    // Trop de colonnes pour la feuille : on réduit le texte plutôt que de déborder.
+    let size = 8 * ts
+    let widths: number[] = []
+    for (;;) {
+      widths = columns.map((c, i) => (c === 'label' ? 0
+        : Math.max(widthOf(COLUMN_HEADERS[c], size, true), ...cells.map((r) => widthOf(r[i]!, size))) + 2 * PAD))
+      widths[li] = contentW - widths.reduce((s, w) => s + w, 0)
+      if (widths[li] >= 130 || size <= 5.5) break
+      size -= 0.5
+    }
+    const lefts = widths.map((_, i) => ML + widths.slice(0, i).reduce((s, w) => s + w, 0))
+    const lineH = size * 1.25
+    const pad = (rowH - size) / 2
+    const put = (s: string, i: number, yTop: number, o: { bold?: boolean; color: ReturnType<typeof rgb> }) => {
+      if (columns[i] === 'label' || columns[i] === 'code') text(s, lefts[i]! + PAD, yTop, size, o)
+      else textRight(s, lefts[i]! + widths[i]! - PAD, yTop, size, o)
+    }
+    const base = pad + size * 0.8
+    const gridLines = (yy: number, h: number) => {
+      if (tableStyle !== 'grid') return
+      for (const x of [...lefts, W - MR]) {
+        page.drawLine({ start: { x, y: toY(yy) }, end: { x, y: toY(yy + h) }, thickness: 0.5, color: LINE })
+      }
+      drawTableEnd(yy + h)
+    }
+    const withUnit = `Rubrique (montants en ${data.currency})`
+    const labelHead = widthOf(withUnit, size, true) + 2 * PAD <= widths[li]! ? withUnit : COLUMN_HEADERS.label
+    const head = (yy: number): number => {
+      drawHeadBand(yy, rowH)
+      columns.forEach((c, i) => put(c === 'label' ? labelHead : COLUMN_HEADERS[c], i, yy + base, { bold: true, color: headColor }))
+      gridLines(yy, rowH)
+      return yy + rowH
+    }
+    let yy = head(fit(y0, rowH * 2 + lineH))
+    cells.forEach((r, n) => {
+      const labelLines = wrapText(pdfSafe(r[li]!), font, size, widths[li]! - 2 * PAD)
+      const h = rowH + Math.max(0, labelLines.length - 1) * lineH
+      if (yy + h > bottom) {
+        drawTableEnd(yy)
+        yy = head(newPage())
+      }
+      drawRowBand(yy, h, n % 2 === 1)
+      columns.forEach((c, i) => {
+        if (c === 'label') labelLines.forEach((s, k) => put(s, i, yy + base + k * lineH, { color: SLATE }))
+        else if (r[i]) put(r[i]!, i, yy + base, { color: c === 'deduction' ? RED : c === 'gain' ? NAVY : SLATE })
+      })
+      gridLines(yy, h)
+      yy += h
+    })
+    drawTableEnd(yy)
+    return yy + 14
+  }
+  function drawTable(y0: number): number {
+    if (cfg.columns?.length) return drawColumnsTable(y0, withMandatoryColumns(cfg.columns))
+    // Texte agrandi ou quadrillage : les positions fixes du tableau historique ne conviennent plus.
+    if (ts > 1 || tableStyle === 'grid') {
+      return drawColumnsTable(y0, [...(showCode ? ['code'] as const : []), 'label', ...(showBase ? ['base'] as const : []), 'gain', 'deduction'])
+    }
+    return drawClassicTable(y0)
   }
   // Bloc récapitulatif. `keepWith` : hauteur du bloc suivant à garder sur la même page.
   function drawRecap(y0: number, keepWith: number): number {
@@ -382,8 +548,8 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
     if (reimbursed > 0) recap.push(['Remboursement de frais (hors brut)', reimbursed])
     let yy = fit(y0, recap.length * rowH + keepWith)
     for (const [label, val] of recap) {
-      text(label, cLabel, yy + 11, 9, { color: SLATE })
-      textRight(formatMoney(val, data.currency), cRet, yy + 11, 9, { color: val < 0 ? rgb(0x91 / 255, 0x20 / 255, 0x18 / 255) : NAVY })
+      text(label, cLabel, yy + 11 * ts, 9 * ts, { color: SLATE })
+      textRight(formatMoney(val, data.currency), cRet, yy + 11 * ts, 9 * ts, { color: val < 0 ? RED : NAVY })
       yy += rowH
     }
     return yy + 6
@@ -398,35 +564,76 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
     return y0 + netH + 14
   }
   function drawEmployerCost(start: number): number {
-    const y0 = fit(start, 12)
-    text(`Coût total employeur : ${formatMoney(data.employerCost, data.currency)}`, cLabel, y0 + 10, 8.5, { color: SLATE })
-    return y0 + 16
+    const y0 = fit(start, 12 * ts)
+    text(`Coût total employeur : ${formatMoney(data.employerCost, data.currency)}`, cLabel, y0 + 10 * ts, 8.5 * ts, { color: SLATE })
+    return y0 + 16 * ts
   }
   function drawPayment(start: number): number {
     if (!data.paymentMethod) return start
-    const y0 = fit(start, 12)
+    const y0 = fit(start, 12 * ts)
     const ref = data.paymentReference ? ` · réf. ${data.paymentReference}` : ''
-    text(`Mode de paiement : ${paymentMethodLabel(data.paymentMethod)}${ref}`, cLabel, y0 + 10, 8.5, { color: SLATE })
-    return y0 + 16
+    text(`Mode de paiement : ${paymentMethodLabel(data.paymentMethod)}${ref}`, cLabel, y0 + 10 * ts, 8.5 * ts, { color: SLATE })
+    return y0 + 16 * ts
+  }
+  /** Bandeau titré suivi de cases côte à côte (cumuls en colonnes, congés). */
+  function drawCells(y0: number, title: string, items: Array<[string, string]>): number {
+    const headH = 16 * ts, labelH = 9 * ts
+    const cellW = contentW / items.length
+    const labels = items.map(([l]) => wrapText(pdfSafe(l), font, 7 * ts, cellW - 12))
+    const bodyH = Math.max(...labels.map((l) => l.length)) * labelH + 18 * ts
+    const yy = fit(y0, 4 + headH + bodyH) + 4
+    page.drawRectangle({ x: ML, y: toY(yy + headH), width: contentW, height: headH, color: LIGHT })
+    text(title, cLabel, yy + 11.5 * ts, 8 * ts, { bold: true, color: NAVY })
+    items.forEach(([, value], i) => {
+      const x = ML + i * cellW + 6
+      labels[i]!.forEach((l, k) => text(l, x, yy + headH + 10 * ts + k * labelH, 7 * ts, { color: SLATE }))
+      text(value, x, yy + headH + bodyH - 5 * ts, 9 * ts, { bold: true, color: NAVY })
+    })
+    drawTableEnd(yy + headH + bodyH)
+    return yy + headH + bodyH + 10
+  }
+  // Congés dans un bloc séparé (sinon : mention du bloc identité)
+  function drawLeave(y0: number): number {
+    const lb = data.leaveBalance
+    if (!lb) return y0
+    return drawCells(y0, `Congés payés ${lb.year} (jours)`, [
+      ['Acquis', formatDays(lb.acquired)], ['Pris', formatDays(lb.taken)], ['Restant', formatDays(lb.remaining)],
+    ])
+  }
+  function drawSignature(start: number): number {
+    const h = 58, gap = 12
+    const y0 = fit(start, h + 4) + 4
+    const w = (contentW - gap) / 2
+    for (const [i, label] of ["Signature et cachet de l'employeur", 'Signature du salarié'].entries()) {
+      const x = ML + i * (w + gap)
+      page.drawRectangle({ x, y: toY(y0 + h), width: w, height: h, borderColor: LINE, borderWidth: 0.6 })
+      text(label, x + 6, y0 + 11, 8, { color: SLATE })
+    }
+    return y0 + h + 10
   }
   // Bloc cumuls annuels (YTD) — PAY-025
   function drawCumuls(y0: number): number {
     if (!data.annualCumuls) return y0
-    let yy = fit(y0, 4 + 16 + 4 * 14) + 4
     const cum = data.annualCumuls
-    page.drawRectangle({ x: ML, y: toY(yy + 16), width: contentW, height: 16, color: LIGHT })
-    text(`Cumuls annuels ${data.month.slice(0, 4)} (à fin ${formatMonthFr(data.month)})`, cLabel, yy + 11.5, 8, { bold: true, color: NAVY })
-    yy += 16
+    const title = `Cumuls annuels ${data.month.slice(0, 4)} (à fin ${formatMonthFr(data.month)})`
     const cumLines: Array<[string, number]> = [
       ['Cumul salaire brut', cum.grossSalary],
       [`Cumul cotisations salariales (${caisseShort})`, cum.totalCnpsSal],
       [`Cumul ${impotShort}`, cum.its],
       ['Cumul net payé', cum.netPayable],
     ]
+    if (cfg.cumulsLayout === 'columns') {
+      return drawCells(y0, title, cumLines.map(([label, val]) => [label, formatMoney(val, data.currency)]))
+    }
+    const headH = 16 * ts, lineH = 14 * ts
+    let yy = fit(y0, 4 + headH + 4 * lineH) + 4
+    page.drawRectangle({ x: ML, y: toY(yy + headH), width: contentW, height: headH, color: LIGHT })
+    text(title, cLabel, yy + 11.5 * ts, 8 * ts, { bold: true, color: NAVY })
+    yy += headH
     for (const [label, val] of cumLines) {
-      text(label, cLabel, yy + 10.5, 8, { color: SLATE })
-      textRight(formatMoney(val, data.currency), cRet, yy + 10.5, 8, { color: NAVY })
-      yy += 14
+      text(label, cLabel, yy + 10.5 * ts, 8 * ts, { color: SLATE })
+      textRight(formatMoney(val, data.currency), cRet, yy + 10.5 * ts, 8 * ts, { color: NAVY })
+      yy += lineH
     }
     return yy + 6
   }
@@ -436,15 +643,15 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
     if (!clean) return y0
     let yy = y0
     const put = (line: string) => {
-      yy = fit(yy, 12)
-      text(line, cLabel, yy + 10, 8, { color: SLATE })
-      yy += 12
+      yy = fit(yy, 12 * ts)
+      text(line, cLabel, yy + 10 * ts, 8 * ts, { color: SLATE })
+      yy += 12 * ts
     }
     for (const para of clean.split('\n')) {
       const words = para.split(/\s+/)
       let line = ''
       for (const w of words) {
-        if ((line + ' ' + w).trim().length > 95) { put(line); line = w }
+        if ((line + ' ' + w).trim().length > Math.floor(95 / Math.max(1, ts))) { put(line); line = w }
         else line = line ? `${line} ${w}` : w
       }
       if (line) put(line)
@@ -485,6 +692,8 @@ export async function renderPayslipPdf(data: PayslipPdfData): Promise<Uint8Array
       case 'employerCost': y = drawEmployerCost(y); break
       case 'payment':      y = drawPayment(y); break
       case 'cumuls':       y = drawCumuls(y); break
+      case 'leave':        y = drawLeave(y); break
+      case 'signature':    y = drawSignature(y); break
       case 'freeText':     y = drawFreeText(blk.text ?? '', y); break
       default: break
     }
