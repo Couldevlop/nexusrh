@@ -491,15 +491,15 @@ export default function PayslipBuilder() {
           )}
         </div>
 
-        {/* Colonne aperçu live */}
-        <div className="rounded-xl border border-border bg-muted/20 p-3">
+        {/* Colonne aperçu live : reste visible pendant le défilement des réglages */}
+        <div className="rounded-xl border border-border bg-muted/20 p-3 lg:sticky lg:top-4 lg:self-start">
           <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
             <Eye className="h-4 w-4" /> {t('payslipTemplate.preview', 'Aperçu en direct')}
             {previewing && <RefreshCw className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
           </div>
           {previewUrl
-            ? <iframe title="apercu-bulletin" src={previewUrl} className="h-[640px] w-full rounded-lg border border-border bg-white" />
-            : <div className="flex h-[640px] items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground">{t('payslipTemplate.previewLoading', 'Génération de l\'aperçu…')}</div>}
+            ? <iframe title="apercu-bulletin" src={previewUrl} className="h-[640px] w-full rounded-lg border border-border bg-white lg:h-[calc(100vh-12rem)]" />
+            : <div className="flex h-[640px] lg:h-[calc(100vh-12rem)] items-center justify-center rounded-lg border border-dashed border-border text-sm text-muted-foreground">{t('payslipTemplate.previewLoading', 'Génération de l\'aperçu…')}</div>}
         </div>
       </div>
     </div>
