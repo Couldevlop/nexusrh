@@ -17,6 +17,7 @@ import PayslipBuilder from './PayslipBuilder'
 const RESP = {
   multiCountry: false, countries: [], defaultCountry: 'CIV', defaultAccent: '#E85D04', assetBase: 'https://x/',
   effectiveFrom: null as string | null, minEffectiveMonth: '2026-11' as string | null,
+  rubrics: [{ code: '1000', label: 'Salaire de base' }, { code: '2000', label: 'Retraite' }],
   config: { blocks: [{ id: 'identity', enabled: true }, { id: 'net', enabled: false }] },
 }
 function show(over: Partial<typeof RESP> = {}) {
@@ -58,6 +59,40 @@ describe('PayslipBuilder — mois d’effet', () => {
     for (const id of ['identity', 'table', 'recap', 'net']) {
       expect(body().blocks.find((b) => b.id === id)?.enabled, id).toBe(true)
     }
+  })
+
+  it('ouvrir puis enregistrer un ancien modèle ne change pas sa présentation', async () => {
+    show()
+    await screen.findByText('payslipTemplate.save')
+    save()
+    await waitFor(() => expect(putMock).toHaveBeenCalled())
+    expect(body()).toMatchObject({
+      columns: null, tableStyle: 'standard', headerStyle: 'solid', logoPosition: 'left', textSize: 'normal',
+      cumulsLayout: 'rows', lineLabels: {},
+    })
+    for (const id of ['leave', 'signature']) expect(body().blocks.find((b) => b.id === id)?.enabled, id).toBe(false)
+  })
+
+  it('colonnes, style et intitulés choisis partent à l’enregistrement et à l’aperçu', async () => {
+    show()
+    const rate = await screen.findByLabelText<HTMLInputElement>('payslipTemplate.column.rate')
+    expect(screen.getByLabelText<HTMLInputElement>('payslipTemplate.column.gain').disabled).toBe(true)
+    fireEvent.click(rate)
+    fireEvent.click(screen.getByLabelText('payslipTemplate.moveUp : payslipTemplate.column.rate'))
+    fireEvent.change(screen.getByLabelText('payslipTemplate.tableStyle.title'), { target: { value: 'grid' } })
+    const label = screen.getByLabelText<HTMLInputElement>('1000 Salaire de base')
+    fireEvent.change(label, { target: { value: 'Appointements' } })
+    fireEvent.change(screen.getByLabelText('2000 Retraite'), { target: { value: '  ' } })
+    save()
+    await waitFor(() => expect(putMock).toHaveBeenCalled())
+    const wanted = {
+      columns: ['code', 'label', 'base', 'gain', 'rate', 'deduction'], tableStyle: 'grid', lineLabels: { 1000: 'Appointements' },
+    }
+    expect(body()).toMatchObject(wanted)
+    await waitFor(() => expect(postMock.mock.lastCall?.[1]).toMatchObject(wanted), { timeout: 3000 })
+    fireEvent.click(screen.getByText('payslipTemplate.columnsReset'))
+    save()
+    await waitFor(() => expect(body().columns).toBeNull())
   })
 
   it('affiche le refus du serveur', async () => {

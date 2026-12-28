@@ -13,7 +13,7 @@ import {
 import { resolvePayrollContext } from '../../services/payroll-context-resolver.js'
 import { VARIABLE_ELEMENTS_SQL, customItemsFromRows, treatmentFromRows, type VariableElementRow } from '../../services/payroll-variable-elements.js'
 import { paymentMethodLabel, renderPayslipPdf, type PayslipPdfLine } from './payslip-pdf.js'
-import { resolvePayslipTemplateConfig, type PayslipBlock } from './payslip-template.service.js'
+import { resolvePayslipTemplateConfig, toPayslipTemplate } from './payslip-template.service.js'
 import { scalarText } from '../../utils/scalar-text.js'
 import { COUNTRY_LABELS, getPackByCountry } from '../../services/legislation-packs.js'
 import { createPayslipLabelResolver, loadPayslipCountryLabels } from '../../services/payslip-labels.service.js'
@@ -1348,16 +1348,7 @@ const payrollRoutes: FastifyPluginAsync = async (fastify) => {
         caisseLabel: getPackByCountry(country)?.labelCaisseSociale ?? null,
         impotLabel: getPackByCountry(country)?.labelImpotSalaire ?? null,
         country, countryLabel: COUNTRY_LABELS[country] ?? null,
-        template: {
-          accentColor: typeof tpl.accentColor === 'string' ? tpl.accentColor : null,
-          logo,
-          showBaseColumn: tpl.showBaseColumn !== false,
-          showCodeColumn: tpl.showCodeColumn !== false,
-          showEmployerCost: tpl.showEmployerCost !== false,
-          showAnnualCumuls: tpl.showAnnualCumuls !== false,
-          footerText: typeof tpl.footerText === 'string' ? tpl.footerText : null,
-          blocks: Array.isArray(tpl.blocks) ? (tpl.blocks as PayslipBlock[]) : undefined,
-        },
+        template: toPayslipTemplate(tpl, logo),
       })
 
       return reply

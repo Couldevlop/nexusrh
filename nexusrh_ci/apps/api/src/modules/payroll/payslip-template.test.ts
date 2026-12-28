@@ -203,6 +203,30 @@ describe('PUT /settings/payslip-template', () => {
     }
   })
 
+  it('réglages de présentation : enregistrés, complétés, et utilisés par le bulletin du salarié', async () => {
+    const opts = { tableStyle: 'grid', headerStyle: 'light', logoPosition: 'right', textSize: 'large', cumulsLayout: 'columns' }
+    const res = await put({ ...opts, columns: ['code', 'rate'], lineLabels: { 1000: 'Appointements' } })
+    expect(res.statusCode).toBe(200)
+    const columns = ['code', 'label', 'rate', 'gain', 'deduction']
+    expect(stored).toMatchObject({ ...opts, columns, lineLabels: { 1000: 'Appointements' } })
+    await pdfColor('2026-11')
+    const { template } = renderMock.mock.lastCall![0] as { template: Record<string, unknown> & { lineLabels: Map<string, string> } }
+    expect(template).toMatchObject({ ...opts, columns })
+    expect(template.lineLabels.get('1000')).toBe('Appointements')
+    // Bulletin d'un mois clôturé : aucun de ces réglages.
+    await pdfColor('2026-10')
+    expect((renderMock.mock.lastCall![0] as { template: Record<string, unknown> }).template).toMatchObject({ columns: null, tableStyle: undefined })
+  })
+
+  it('refuse un réglage inconnu ou un intitulé vide, trop long ou au code invalide', async () => {
+    for (const bad of [
+      { columns: ['salaire'] }, { tableStyle: 'x' }, { textSize: 12 }, { lineLabels: { 1000: '  ' } },
+      { lineLabels: { 1000: 'x'.repeat(61) } }, { lineLabels: { 'a b': 'x' } },
+      { lineLabels: Object.fromEntries(Array.from({ length: 101 }, (_, i) => [String(i), 'x'])) },
+    ]) expect((await put(bad)).statusCode, JSON.stringify(bad).slice(0, 60)).toBe(400)
+    expect(stored).toEqual({ accentColor: '#aaaaaa' })
+  })
+
   it('réservé à l’admin', async () => {
     for (const role of ['hr_manager', 'hr_officer', 'employee']) expect((await put({}, role)).statusCode).toBe(403)
   })
@@ -215,6 +239,7 @@ describe('GET et aperçu', () => {
       .json() as { data: Record<string, unknown> }
     expect(data).toMatchObject({ effectiveFrom: '2026-11', minEffectiveMonth: '2026-11', config: { accentColor: '#bbbbbb' } })
     expect(JSON.stringify(data)).not.toContain('history')
+    expect(data.rubrics).toEqual(expect.arrayContaining([{ code: '1000', label: 'Salaire de base' }]))
   })
 
   it('aperçu : pays affiché dans le constructeur, sinon pays par défaut', async () => {
