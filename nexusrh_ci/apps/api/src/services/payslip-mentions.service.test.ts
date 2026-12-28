@@ -44,8 +44,18 @@ describe('loadPayslipMentions — mentions obligatoires du bulletin', () => {
   it('catégorie : repli sur le niveau de poste ; schéma non sûr refusé', async () => {
     const db = dbWith((sql) => sql.includes('employees') ? [{ hire_date: null, professional_category: null, job_level: 'agent_maitrise', weekly_hours: null }] : [])
     const m = await loadPayslipMentions(db, 'tenant_sotra', 'emp-1', '2026-10')
-    expect(m.employee.category).toBe('agent_maitrise')
+    expect(m.employee.category).toBe('Agent de maîtrise')
     await expect(loadPayslipMentions(db, 'x"; DROP', 'emp-1', '2026-10')).rejects.toThrow()
+  })
+
+  it('niveau de poste inconnu ou catégorie saisie librement : imprimés tels quels', async () => {
+    const category = async (professional_category: string | null, job_level: string | null) =>
+      (await loadPayslipMentions(
+        dbWith((sql) => sql.includes('employees') ? [{ hire_date: null, professional_category, job_level, weekly_hours: null }] : []),
+        'tenant_sotra', 'emp-1', '2026-10')).employee.category
+    expect(await category(null, 'niveau maison')).toBe('niveau maison')
+    expect(await category('cadre', 'ouvrier')).toBe('cadre')
+    expect(await category(null, null)).toBeNull()
   })
 })
 

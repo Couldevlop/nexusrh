@@ -11,6 +11,13 @@
  */
 import { assertValidSchemaName } from '../utils/schema-name.js'
 import { categoryDisplayLabel } from './category-minimum.service.js'
+import { JOB_LEVEL_LABELS } from './qualification-levels.service.js'
+
+/** Libellé imprimable d'un niveau de poste (« agent_maitrise » → « Agent de maîtrise »). */
+function jobLevelLabel(level: string): string {
+  const label = new Map<string, string>(Object.entries(JOB_LEVEL_LABELS)).get(level)
+  return label ? label.charAt(0).toUpperCase() + label.slice(1) : level
+}
 import { parseProfessionalCategories } from './professional-categories.service.js'
 
 interface Queryable {
@@ -60,6 +67,7 @@ export async function loadPayslipMentions(
   // 1. Fiche salarié : embauche, catégorie (classification conventionnelle,
   //    repli sur le niveau de poste), horaire hebdomadaire.
   let weeklyHours = 40
+  let fallbackLevel: string | null = null
   try {
     const r = await db.query<{ hire_date: unknown; professional_category: unknown; job_level: unknown; weekly_hours: unknown }>(
       `SELECT hire_date::text AS hire_date, professional_category, job_level, weekly_hours
@@ -68,7 +76,9 @@ export async function loadPayslipMentions(
     const e = r.rows[0]
     if (e) {
       out.employee.hireDate = str(e.hire_date)
-      out.employee.category = str(e.professional_category) ?? str(e.job_level)
+      const category = str(e.professional_category)
+      if (category === null) fallbackLevel = str(e.job_level)
+      out.employee.category = category ?? fallbackLevel
       weeklyHours = num(e.weekly_hours) ?? 40
     }
   } catch { /* mention indisponible */ }
@@ -134,6 +144,10 @@ export async function loadPayslipMentions(
       )
       out.employee.category = categoryDisplayLabel(out.employee.category, parseProfessionalCategories(r.rows[0]?.professional_categories))
     } catch { /* libellé brut */ }
+    // Repli sur le niveau de poste, absent de la grille : libellé, pas le code.
+    if (fallbackLevel !== null && out.employee.category === fallbackLevel) {
+      out.employee.category = jobLevelLabel(fallbackLevel)
+    }
   }
 
   return out
